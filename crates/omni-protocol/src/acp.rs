@@ -57,6 +57,11 @@ pub mod omni_method {
     pub const FS_LIST_DIRS: &str = "_omni/fs/list_dirs";
     pub const METRICS: &str = "_omni/metrics";
     pub const DAEMON_SLEEP: &str = "_omni/daemon/sleep";
+    pub const ROUTING_GET: &str = "_omni/routing/get";
+    pub const ROUTING_UPDATE: &str = "_omni/routing/update";
+    pub const ROUTING_RESOLVE: &str = "_omni/routing/resolve";
+    pub const ROUTING_SYNC: &str = "_omni/routing/sync";
+    pub const ROUTING_RESET_CATEGORY: &str = "_omni/routing/reset_category";
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -103,9 +108,13 @@ pub struct OmniSessionOptions {
     /// Optional human-readable title for the session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
-    /// Target model `<account_id>/<model_id>`.
+    /// Target model: explicit `<account_id>/<model_id>`, canonical query (`claude/opus/>4.5/high/fast`),
+    /// or work category (`design`, `code`, `research`, `fast`, `economy`, `open-weight`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// Ordered preference/fallback list of model queries, categories, or explicit `<account>/<model>` specs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub models: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
     /// Enable high-speed priority tier where supported by the target model.

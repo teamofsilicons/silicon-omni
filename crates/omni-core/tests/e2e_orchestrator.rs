@@ -1159,3 +1159,241 @@ async fn models_catalog_and_custom_model_spec_roundtrip_over_acp() {
     let _ = srv_handle.await;
     engine.shutdown().await;
 }
+
+
+#[tokio::test]
+async fn canonical_routing_tiers_round_robin_replacements_categories_and_restart_failover() {
+    let tmp = tempfile::tempdir().unwrap();
+    let engine = OmniEngine::open(OmniPaths::new(tmp.path().join("omni-home"))).unwrap();
+
+    let pkg_dir = stage_mock_plugin_dir(tmp.path());
+    engine.install_plugin(pkg_dir.to_str().unwrap()).await.unwrap();
+
+    // Create 3 accounts on the mock plugin: two 20x tier accounts + one 1x tier account.
+    for (id, label) in [
+        ("acct-20x-a", "Max 20x A"),
+        ("acct-20x-b", "Max 20x B"),
+        ("acct-1x", "Pro 1x"),
+    ] {
+        engine
+            .create_account(id.into(), "mock".into(), Some(label.into()))
+            .unwrap();
+        let step = engine
+            .auth_start(id, "primary".into(), "api_key".into())
+            .await
+            .unwrap();
+        let AuthStep::Form { step_id, .. } = step else {
+            panic!("expected form");
+        };
+        engine
+            .auth_submit(id, step_id, json!({ "api_key": format!("sk-{id}") }))
+            .await
+            .unwrap();
+    }
+
+    let (out_tx, mut out_rx) = mpsc::unbounded_channel::<String>();
+    let conn = AcpConnection::new(Arc::clone(&engine), out_tx);
+
+    let (init_res, _) = rpc_call(&conn, &mut out_rx, 1, "initialize", json!({ "protocolVersion": 1 })).await;
+    assert_eq!(init_res["agentCapabilities"]["_meta"]["omni"]["canonicalRouting"], true);
+    assert_eq!(init_res["agentCapabilities"]["_meta"]["omni"]["workCategories"], true);
+    assert_eq!(init_res["agentCapabilities"]["_meta"]["omni"]["replacementRules"], true);
+
+    // 1. Configure account tier overrides (two 20x accounts, one 1x account),
+    //    a replacement rule (`claude/opus/>4.5/x/y -> mock/smart/latest/x/y`),
+    //    and customize the `design` work category to use mock models.
+    let (mut routing_cfg, _) = rpc_call(&conn, &mut out_rx, 2, "_omni/routing/get", json!({})).await;
+    routing_cfg["accountTierOverrides"] = json!({
+        "acct-20x-a": "20x",
+        "acct-20x-b": "20x",
+        "acct-1x": "1x"
+    });
+    routing_cfg["replacements"] = json!([
+        {
+            "id": "opus-to-mock",
+            "from": "claude/opus/>4.5/x/y",
+            "to": "mock/smart/latest/x/y",
+            "enabled": true,
+            "note": "Redirect Opus >4.5 to mock smart"
+        }
+    ]);
+    routing_cfg["categories"]["design"]["models"] = json!([
+        "claude/opus/5.5/high/fast",
+        "mock/fast/latest/medium"
+    ]);
+
+    let (updated_cfg, _) = rpc_call(
+        &conn,
+        &mut out_rx,
+        3,
+        "_omni/routing/update",
+        json!({ "config": routing_cfg }),
+    )
+    .await;
+    assert_eq!(updated_cfg["replacements"].as_array().unwrap().len(), 1);
+
+    // 2. Test `_omni/routing/resolve` with space syntax + replacement rule + tier ranking (20x before 1x).
+    let (resolved, _) = rpc_call(
+        &conn,
+        &mut out_rx,
+        4,
+        "_omni/routing/resolve",
+        json!({ "query": "claude opus 5.5 high fast" }),
+    )
+    .await;
+    assert_eq!(resolved["matched"], true);
+    assert_eq!(resolved["selected"]["model"], "mock-smart");
+    assert_eq!(resolved["selected"]["effort"], "high");
+    assert_eq!(resolved["selected"]["fastMode"], true);
+    assert_eq!(resolved["selected"]["tier"], "20x");
+    assert!(
+        resolved["selected"]["rewrittenBy"]
+            .as_str()
+            .unwrap()
+            .contains("claude/opus/>4.5/x/y")
+    );
+    // 1x account must come AFTER both 20x accounts.
+    let cands = resolved["candidates"].as_array().unwrap();
+    assert_eq!(cands.len(), 3);
+    assert_eq!(cands[2]["accountId"], "acct-1x");
+
+    // 3. Per-session round-robin across the two equal-tier 20x accounts using work category `design`.
+    let (s1, _) = rpc_call(
+        &conn,
+        &mut out_rx,
+        5,
+        "session/new",
+        json!({
+            "cwd": tmp.path().display().to_string(),
+            "mcpServers": [],
+            "_meta": { "omni": { "model": "design" } }
+        }),
+    )
+    .await;
+    let (s2, _) = rpc_call(
+        &conn,
+        &mut out_rx,
+        6,
+        "session/new",
+        json!({
+            "cwd": tmp.path().display().to_string(),
+            "mcpServers": [],
+            "_meta": { "omni": { "model": "design" } }
+        }),
+    )
+    .await;
+    let first_acct = s1["_meta"]["omni"]["route"]["selected"]["accountId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let second_acct = s2["_meta"]["omni"]["route"]["selected"]["accountId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_ne!(
+        first_acct, second_acct,
+        "new sessions must round-robin across equal-tier 20x accounts"
+    );
+    assert!(matches!(first_acct.as_str(), "acct-20x-a" | "acct-20x-b"));
+    assert!(matches!(second_acct.as_str(), "acct-20x-a" | "acct-20x-b"));
+
+    // 4. Error cleanly when nothing in the fallback list can match.
+    conn.handle_line(
+        json!({
+            "jsonrpc": "2.0",
+            "id": 7,
+            "method": "session/new",
+            "params": {
+                "cwd": tmp.path().display().to_string(),
+                "mcpServers": [],
+                "_meta": { "omni": { "models": ["nonexistent/alpha", "nonexistent/beta"] } }
+            }
+        })
+        .to_string(),
+    );
+    let err_line = tokio::time::timeout(Duration::from_secs(5), out_rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    let err_json: Value = serde_json::from_str(&err_line).unwrap();
+    assert!(err_json.get("error").is_some(), "expected unmatched route error");
+
+    // 5. Ordered fallback list + restart-from-start on failure!
+    //    Suppose `models = ["claude/sonnet", "acct-1x/mock-fail-429"]`:
+    //    - When session is created, `claude/sonnet` is unavailable (no match), so Omni lands on
+    //      index 1 (`acct-1x/mock-fail-429`).
+    //    - Before the turn runs, `claude/sonnet` becomes available (via replacement rule -> `mock/smart`).
+    //    - When `acct-1x/mock-fail-429` fails with 429, Omni re-runs `route_chain` FROM THE START
+    //      (index 0), picks the newly available `claude/sonnet` (`mock-smart` on a 20x account),
+    //      and completes the turn seamlessly!
+    let (s_fo, _) = rpc_call(
+        &conn,
+        &mut out_rx,
+        8,
+        "session/new",
+        json!({
+            "cwd": tmp.path().display().to_string(),
+            "mcpServers": [],
+            "_meta": {
+                "omni": {
+                    "models": ["claude/sonnet", "acct-1x/mock-fail-429"]
+                }
+            }
+        }),
+    )
+    .await;
+    let fo_sid = s_fo["sessionId"].as_str().unwrap().to_owned();
+    assert_eq!(
+        s_fo["_meta"]["omni"]["route"]["selected"]["spec"],
+        "acct-1x/mock-fail-429"
+    );
+
+    // Now index 0 (`claude/sonnet`) becomes available!
+    let (mut cfg2, _) = rpc_call(&conn, &mut out_rx, 9, "_omni/routing/get", json!({})).await;
+    cfg2["replacements"] = json!([
+        {
+            "id": "sonnet-now-available",
+            "from": "claude/sonnet/latest/x/y",
+            "to": "mock/smart/latest/x/y",
+            "enabled": true
+        }
+    ]);
+    let _ = rpc_call(&conn, &mut out_rx, 10, "_omni/routing/update", json!({ "config": cfg2 })).await;
+
+    // Sending a prompt hits 429 on `acct-1x/mock-fail-429` -> restarts `route_chain` from index 0
+    // -> succeeds on `acct-20x-*/mock-smart`!
+    let (t1, _) = rpc_call(
+        &conn,
+        &mut out_rx,
+        11,
+        "session/prompt",
+        json!({
+            "sessionId": fo_sid,
+            "prompt": [{ "type": "text", "text": "restart from start failover" }]
+        }),
+    )
+    .await;
+    assert_eq!(t1["stopReason"], "end_turn");
+    let fo_to = t1["_meta"]["omni"]["failover"]["to"].as_str().unwrap();
+    assert!(
+        fo_to.ends_with("/mock-smart") && fo_to.starts_with("acct-20x-"),
+        "expected restart-from-start failover to 20x mock-smart, got: {fo_to}"
+    );
+
+    // 6. Reset `design` category back to upstream/default via `_omni/routing/reset_category`.
+    let (reset_cfg, _) = rpc_call(
+        &conn,
+        &mut out_rx,
+        12,
+        "_omni/routing/reset_category",
+        json!({ "categoryId": "design" }),
+    )
+    .await;
+    assert!(
+        reset_cfg["categories"]["design"]["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m.as_str().unwrap().contains("gemini/neon"))
+    );
+}

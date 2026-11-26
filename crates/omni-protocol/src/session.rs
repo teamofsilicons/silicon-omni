@@ -232,6 +232,10 @@ pub struct SessionMeta {
     /// Ordered fallback `<account>/<model>` targets used automatically on retryable quota/rate/availability errors.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fallback_targets: Vec<ModelTarget>,
+    /// Original ordered route selectors (canonical queries, work categories, or explicit targets)
+    /// re-evaluated from the start on failure so newly available higher-priority models are tried first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub route_chain: Vec<String>,
     #[serde(default)]
     pub mcp_servers: Vec<McpServerConfig>,
     /// Map from `account_id` -> native session binding + sync watermark.
@@ -264,6 +268,8 @@ pub struct SessionSummary {
     pub active_target: Option<ModelTarget>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fallback_targets: Vec<ModelTarget>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub route_chain: Vec<String>,
     pub event_count: u64,
     pub turn_count: u64,
     pub bound_accounts: Vec<String>,

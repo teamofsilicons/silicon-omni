@@ -84,11 +84,16 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
-    /// List available `<account>/<model>` targets across all accounts
+    /// List available `<account>/<model>` targets across all accounts (with canonical 4-key IDs & tiers)
     Models {
         account_id: Option<String>,
         #[arg(long)]
         json: bool,
+    },
+    /// Inspect and manage canonical routing, plan tiers, replacement rules, and work categories
+    Route {
+        #[command(subcommand)]
+        action: RouteCmd,
     },
     /// Inspect persisted canonical sessions
     Session {
@@ -182,6 +187,68 @@ enum ServiceCmd {
     Sleep {
         #[arg(long)]
         force: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum RouteCmd {
+    /// Print the current routing config (`~/.omni/routing.json`)
+    Show {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Resolve one or more canonical queries, work categories, or fallback selectors
+    Resolve {
+        /// Ordered selectors (e.g. `claude/opus/>4.5/high/fast` or `design` or `claude/opus` `gemini/neon`)
+        #[arg(required = true)]
+        selectors: Vec<String>,
+        #[arg(long)]
+        effort: Option<String>,
+        #[arg(long)]
+        fast: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// List configured work-based categories (`design`, `code`, `research`, `fast`, `economy`, `open-weight`)
+    Categories {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Sync work-based categories from upstream (`omni.teamofsilicons.com/categories.json`) using 3-way merge
+    Sync {
+        #[arg(long)]
+        url: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Manage replacement redirect rules (e.g. `claude/opus/>4.5/x/y -> gemini/neon/4/x/y`)
+    Replace {
+        #[command(subcommand)]
+        action: ReplaceCmd,
+    },
+    /// Override an account's plan tier (`20x`, `10x`, `team`, `1x`, `local`, `api`, or `auto`)
+    Tier {
+        account_id: String,
+        tier: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum ReplaceCmd {
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    Add {
+        from: String,
+        to: String,
+        #[arg(long)]
+        id: Option<String>,
+        #[arg(long)]
+        note: Option<String>,
+    },
+    Remove {
+        id: String,
     },
 }
 
@@ -423,7 +490,213 @@ async fn main() -> Result<()> {
                 println!("No models available.");
             } else {
                 for m in models {
-                    println!("{:<48} {} [{}]", m.spec, m.model.name, m.plugin_id);
+                    let canon = m
+                        .canonical
+                        .as_ref()
+                        .map(|c| c.canonical_id.as_str())
+                        .unwrap_or("-");
+                    let tier = m.plan_tier.map(|t| t.as_str()).unwrap_or("-");
+                    println!(
+                        "{:<44} {:<24} tier={:<5} [{}] {}",
+                        m.spec, canon, tier, m.plugin_id, m.model.name
+                    );
+                }
+            }
+            Ok(())
+        }
+
+        Commands::Route { action } => {
+            let engine = OmniEngine::open(paths)?;
+            match action {
+                RouteCmd::Show { json } => {
+                    let cfg = engine.get_routing_config();
+                    if json {
+                        println!("{}", serde_json::to_string_pretty(&cfg)?);
+                    } else {
+                        println!("Omni Routing Config (schema v{})", cfg.schema_version);
+                        println!("  Upstream:     {}", cfg.upstream_url);
+                        println!(
+                            "  Last synced:  {}",
+                            cfg.last_synced_at.as_deref().unwrap_or("never (built-in defaults)")
+                        );
+                        println!(
+                            "  Tier ladder:  {}",
+                            cfg.default_tier_order
+                                .iter()
+                                .map(|t| t.as_str())
+                                .collect::<Vec<_>>()
+                                .join(" > ")
+                        );
+                        println!("  Categories:   {}", cfg.categories.len());
+                        println!("  Replacements: {}", cfg.replacements.len());
+                        if !cfg.account_tier_overrides.is_empty() {
+                            println!("  Tier overrides:");
+                            for (acct, tier) in &cfg.account_tier_overrides {
+                                println!("    {acct:<24} -> {}", tier.as_str());
+                            }
+                        }
+                    }
+                }
+                RouteCmd::Resolve {
+                    selectors,
+                    effort,
+                    fast,
+                    json,
+                } => {
+                    let res = engine
+                        .resolve_route(
+                            &selectors,
+                            effort.as_deref(),
+                            fast.then_some(true),
+                            false,
+                        )
+                        .await
+                        .map_err(anyhow::Error::msg)?;
+                    if json {
+                        println!("{}", serde_json::to_string_pretty(&res)?);
+                    } else if !res.matched {
+                        eprintln!(
+                            "No match: {}",
+                            res.error.unwrap_or_else(|| "no available model matched".into())
+                        );
+                        std::process::exit(1);
+                    } else {
+                        if let Some(sel) = &res.selected {
+                            println!(
+                                "Selected: {}  (tier={}, effort={}, fast={})",
+                                sel.spec,
+                                sel.tier.as_str(),
+                                sel.effort.as_deref().unwrap_or("medium"),
+                                if sel.fast_mode { "on" } else { "off" }
+                            );
+                            if let Some(ref rule) = sel.rewritten_by {
+                                println!("  Rewritten by rule: {rule}");
+                            }
+                        }
+                        if res.candidates.len() > 1 {
+                            println!("
+Fallback order ({}):", res.candidates.len());
+                            for (i, c) in res.candidates.iter().enumerate() {
+                                println!(
+                                    "  {}. {:<40} tier={:<5} effort={:<6} fast={} healthy={}",
+                                    i + 1,
+                                    c.spec,
+                                    c.tier.as_str(),
+                                    c.effort.as_deref().unwrap_or("medium"),
+                                    if c.fast_mode { "on" } else { "off" },
+                                    c.healthy
+                                );
+                            }
+                        }
+                    }
+                }
+                RouteCmd::Categories { json } => {
+                    let cfg = engine.get_routing_config();
+                    if json {
+                        println!("{}", serde_json::to_string_pretty(&cfg.categories)?);
+                    } else {
+                        for cat in cfg.categories.values() {
+                            let conflict = if cfg.upstream_conflicts.contains_key(&cat.id) {
+                                " [upstream update pending]"
+                            } else {
+                                ""
+                            };
+                            println!("{:<14} {}{}", cat.id, cat.label, conflict);
+                            println!("  {}", cat.models.join(" -> "));
+                        }
+                    }
+                }
+                RouteCmd::Sync { url, json } => {
+                    let report = engine
+                        .sync_routing_categories(url.as_deref())
+                        .await
+                        .map_err(anyhow::Error::msg)?;
+                    if json {
+                        println!("{}", serde_json::to_string_pretty(&report)?);
+                    } else {
+                        println!(
+                            "Synced categories from {} (revision={})",
+                            report.source_url, report.revision
+                        );
+                        for entry in &report.results {
+                            println!(
+                                "  {:<14} {:?} — {}",
+                                entry.id,
+                                entry.outcome,
+                                entry.detail
+                            );
+                        }
+                    }
+                }
+                RouteCmd::Replace { action } => match action {
+                    ReplaceCmd::List { json } => {
+                        let cfg = engine.get_routing_config();
+                        if json {
+                            println!("{}", serde_json::to_string_pretty(&cfg.replacements)?);
+                        } else if cfg.replacements.is_empty() {
+                            println!("No replacement rules configured.");
+                        } else {
+                            for r in &cfg.replacements {
+                                println!(
+                                    "{:<16} [{}] {} -> {}",
+                                    r.id,
+                                    if r.enabled { "on" } else { "off" },
+                                    r.from,
+                                    r.to
+                                );
+                            }
+                        }
+                    }
+                    ReplaceCmd::Add { from, to, id, note } => {
+                        let mut cfg = engine.get_routing_config();
+                        let rule_id = id.unwrap_or_else(|| {
+                            format!("rule-{}", cfg.replacements.len() + 1)
+                        });
+                        cfg.replacements.push(omni_protocol::ReplacementRule {
+                            id: rule_id.clone(),
+                            from: from.clone(),
+                            to: to.clone(),
+                            enabled: true,
+                            note,
+                        });
+                        engine
+                            .update_routing_config(cfg)
+                            .map_err(anyhow::Error::msg)?;
+                        println!("Added replacement rule `{rule_id}`: {from} -> {to}");
+                    }
+                    ReplaceCmd::Remove { id } => {
+                        let mut cfg = engine.get_routing_config();
+                        let before = cfg.replacements.len();
+                        cfg.replacements.retain(|r| r.id != id);
+                        if cfg.replacements.len() == before {
+                            anyhow::bail!("replacement rule `{id}` not found");
+                        }
+                        engine
+                            .update_routing_config(cfg)
+                            .map_err(anyhow::Error::msg)?;
+                        println!("Removed replacement rule `{id}`");
+                    }
+                },
+                RouteCmd::Tier { account_id, tier } => {
+                    let mut cfg = engine.get_routing_config();
+                    if tier.eq_ignore_ascii_case("auto") || tier.eq_ignore_ascii_case("clear") {
+                        cfg.account_tier_overrides.remove(&account_id);
+                        engine
+                            .update_routing_config(cfg)
+                            .map_err(anyhow::Error::msg)?;
+                        println!("Cleared plan tier override for `{account_id}` (auto-detect)");
+                    } else {
+                        let parsed = omni_protocol::PlanTier::parse(&tier).ok_or_else(|| {
+                            anyhow::anyhow!(
+                                "unknown tier `{tier}`; expected 20x, 10x, team, 1x, local, api, or auto"
+                            )
+                        })?;
+                        cfg.account_tier_overrides.insert(account_id.clone(), parsed);
+                        engine
+                            .update_routing_config(cfg)
+                            .map_err(anyhow::Error::msg)?;
+                        println!("Set plan tier override for `{account_id}` -> {}", parsed.as_str());
+                    }
                 }
             }
             Ok(())

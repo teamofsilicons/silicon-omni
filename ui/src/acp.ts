@@ -252,11 +252,109 @@ export interface EffortFallbackEntry {
   note?: string;
 }
 
+export type PlanTier = "20x" | "10x" | "team" | "1x" | "local" | "api";
+
+export interface CanonicalModelInfo {
+  family: string;
+  name: string;
+  version?: string;
+  fixedEffort?: string;
+  supportsFastMode?: boolean;
+  isLocal?: boolean;
+  isOpenrouter?: boolean;
+  canonicalId: string;
+}
+
+export interface FamilyRoutingPolicy {
+  family: string;
+  tierOrder: PlanTier[];
+  roundRobinPerSession: boolean;
+  accountOrder?: string[];
+  disabledAccounts?: string[];
+  fallbackModels?: string[];
+}
+
+export interface WorkCategory {
+  id: string;
+  label: string;
+  description: string;
+  models: string[];
+  maintained: boolean;
+}
+
+export interface ReplacementRule {
+  id: string;
+  from: string;
+  to: string;
+  enabled: boolean;
+  note?: string;
+}
+
+export interface RoutingConfig {
+  schemaVersion: number;
+  upstreamUrl: string;
+  upstreamRevision?: string;
+  lastSyncedAt?: string;
+  defaultTierOrder: PlanTier[];
+  accountTierOverrides: Record<string, PlanTier>;
+  families: Record<string, FamilyRoutingPolicy>;
+  categories: Record<string, WorkCategory>;
+  replacements: ReplacementRule[];
+  upstreamSnapshot?: Record<string, WorkCategory>;
+  upstreamConflicts?: Record<string, WorkCategory>;
+}
+
+export interface ResolvedCandidate {
+  spec: string;
+  accountId: string;
+  accountLabel: string;
+  pluginId: string;
+  model: string;
+  effort?: string;
+  fastMode: boolean;
+  tier: PlanTier;
+  canonical?: CanonicalModelInfo;
+  matchedSelector: string;
+  rewrittenBy?: string;
+  category?: string;
+  healthy: boolean;
+}
+
+export interface RouteStepTrace {
+  input: string;
+  expandedFromCategory?: string;
+  rewrittenTo?: string;
+  ruleId?: string;
+  matchedCount: number;
+  note?: string;
+}
+
+export interface RouteResolution {
+  matched: boolean;
+  selected?: ResolvedCandidate;
+  candidates: ResolvedCandidate[];
+  steps: RouteStepTrace[];
+  error?: string;
+}
+
+export interface CategoriesSyncReport {
+  sourceUrl: string;
+  revision: string;
+  syncedAt: string;
+  results: Array<{
+    id: string;
+    outcome: "added" | "updated" | "merged" | "kept_local" | "conflict_kept_local" | "unchanged";
+    detail: string;
+  }>;
+}
+
 export interface ModelEntry {
   spec: string;
   accountId: string;
   accountLabel: string;
   pluginId: string;
+  canonical?: CanonicalModelInfo;
+  planTier?: PlanTier;
   model: {
     id: string;
     name: string;
@@ -305,6 +403,7 @@ export interface SessionSummary {
   updatedAt: string;
   activeTarget?: ModelTarget;
   fallbackTargets?: ModelTarget[];
+  routeChain?: string[];
   eventCount: number;
   turnCount: number;
   boundAccounts: string[];
@@ -374,6 +473,7 @@ export interface SessionDetail {
     deliveryMode: "inject" | "queue";
     activeTarget?: ModelTarget;
     fallbackTargets?: ModelTarget[];
+    routeChain?: string[];
     mcpServers?: unknown[];
     bindings?: Record<string, AccountBinding>;
   };

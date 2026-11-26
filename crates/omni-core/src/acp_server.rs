@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use futures::future::join_all;
 use omni_protocol::{
     ACP_PROTOCOL_VERSION, DeliveryMode, ImplementationInfo, InitializeResult, ModelTarget,
-    OmniSessionOptions, PermissionMode, PermissionOutcome, RequestPermissionParams,
+    OmniSessionOptions, PermissionMode, PermissionOutcome, RequestPermissionParams, RoutingConfig,
     RequestPermissionResult, RpcError, RpcId, RpcMessage, RpcNotification, RpcRequest, RpcResponse,
     SessionCancelParams, SessionLoadParams, SessionLoadResult, SessionNewParams, SessionNewResult,
     SessionPromptParams, SessionSetConfigOptionParams, SessionSetConfigOptionResult,
@@ -260,6 +260,8 @@ impl AcpConnection {
                     | omni_method::SESSIONS_LIST
                     | omni_method::SESSIONS_INSPECT
                     | omni_method::FS_LIST_DIRS
+                    | omni_method::ROUTING_GET
+                    | omni_method::ROUTING_RESOLVE
             );
         let trace_id = uuid::Uuid::now_v7().to_string();
         if should_trace {
@@ -343,6 +345,9 @@ impl AcpConnection {
                                 "detachedTurns": true,
                                 "providerCacheTtl": true,
                                 "customModels": true,
+                                "canonicalRouting": true,
+                                "workCategories": true,
+                                "replacementRules": true,
                                 "failover": true,
                                 "preWarm": true,
                                 "permissionForwarding": true,
@@ -379,21 +384,40 @@ impl AcpConnection {
                     .or(omni_opts.system_prompt);
                 let permission_mode = omni_opts.permission_mode.unwrap_or_default();
                 let delivery_mode = omni_opts.delivery_mode.unwrap_or_default();
-                let target = match omni_opts.model {
-                    Some(spec) => {
-                        let mut t = ModelTarget::parse_spec(&spec)
-                            .map_err(RpcError::invalid_params)?;
-                        t.effort = omni_opts.effort;
-                        t.fast_mode = omni_opts.fast_mode.unwrap_or(false);
-                        Some(t)
-                    }
-                    None => None,
-                };
-                let mut fallback_targets = Vec::new();
-                for fb_spec in omni_opts.fallback_targets {
-                    fallback_targets
-                        .push(ModelTarget::parse_spec(&fb_spec).map_err(RpcError::invalid_params)?);
+                let mut selectors: Vec<String> = Vec::new();
+                if !omni_opts.models.is_empty() {
+                    selectors.extend(omni_opts.models.into_iter().filter(|s| !s.trim().is_empty()));
+                } else if let Some(spec) = omni_opts.model
+                    && !spec.trim().is_empty()
+                {
+                    selectors.push(spec);
                 }
+                for fb_spec in omni_opts.fallback_targets {
+                    if !fb_spec.trim().is_empty() {
+                        selectors.push(fb_spec);
+                    }
+                }
+
+                let (target, fallback_targets, route_chain, route_meta) = if !selectors.is_empty() {
+                    let (primary, fallbacks, resolution) = self
+                        .engine
+                        .resolve_session_targets(
+                            &selectors,
+                            omni_opts.effort.as_deref(),
+                            omni_opts.fast_mode,
+                            true,
+                        )
+                        .await
+                        .map_err(RpcError::invalid_params)?;
+                    (
+                        Some(primary),
+                        fallbacks,
+                        selectors,
+                        Some(json!({ "omni": { "route": resolution } })),
+                    )
+                } else {
+                    (None, Vec::new(), Vec::new(), None)
+                };
 
                 if let Some(ref custom_id) = omni_opts.session_id {
                     omni_protocol::validate_session_id(custom_id)
@@ -402,7 +426,7 @@ impl AcpConnection {
 
                 let conductor = self
                     .engine
-                    .create_session_full(
+                    .create_session_with_route(
                         omni_opts.session_id,
                         omni_opts.title,
                         p.cwd,
@@ -411,6 +435,7 @@ impl AcpConnection {
                         delivery_mode,
                         target,
                         fallback_targets,
+                        route_chain,
                         p.mcp_servers,
                     )
                     .await
@@ -430,7 +455,7 @@ impl AcpConnection {
                 to_json(SessionNewResult {
                     session_id: sid,
                     config_options,
-                    meta: None,
+                    meta: route_meta,
                 })
             }
 
@@ -493,16 +518,79 @@ impl AcpConnection {
                 let meta = match p.config_id.as_str() {
                     "model" => {
                         let existing_target = conductor.meta_snapshot().await.active_target;
-                        let mut target = ModelTarget::parse_spec(&p.value)
-                            .map_err(RpcError::invalid_params)?;
-                        if let Some(prev) = existing_target {
-                            target.effort = prev.effort;
-                            target.fast_mode = prev.fast_mode;
+                        let prev_effort = existing_target.as_ref().and_then(|t| t.effort.clone());
+                        let prev_fast = existing_target.as_ref().map(|t| t.fast_mode);
+                        let accounts = self.engine.list_accounts().unwrap_or_default();
+                        let is_explicit_known = p
+                            .value
+                            .split_once('/')
+                            .is_some_and(|(a, m)| !m.is_empty() && accounts.iter().any(|acc| acc.id == a));
+                        if is_explicit_known {
+                            let mut target = ModelTarget::parse_spec(&p.value)
+                                .map_err(RpcError::invalid_params)?;
+                            target.effort = prev_effort;
+                            target.fast_mode = prev_fast.unwrap_or(false);
+                            conductor
+                                .set_model_target(target)
+                                .await
+                                .map_err(RpcError::invalid_params)?
+                        } else {
+                            let chain = vec![p.value.clone()];
+                            let (primary, fallbacks, _) = self
+                                .engine
+                                .resolve_session_targets(
+                                    &chain,
+                                    prev_effort.as_deref(),
+                                    prev_fast,
+                                    true,
+                                )
+                                .await
+                                .map_err(RpcError::invalid_params)?;
+                            let updated = conductor
+                                .set_route(chain, primary, fallbacks)
+                                .await
+                                .map_err(RpcError::invalid_params)?;
+                            self.engine.notify_state("sessions");
+                            updated
                         }
-                        conductor
-                            .set_model_target(target)
+                    }
+                    "route" => {
+                        let specs: Vec<String> = if p.value.trim().is_empty() {
+                            Vec::new()
+                        } else if p.value.trim_start().starts_with('[') {
+                            serde_json::from_str(&p.value)
+                                .map_err(|e| RpcError::invalid_params(e.to_string()))?
+                        } else {
+                            p.value
+                                .split(',')
+                                .map(|s| s.trim().to_owned())
+                                .filter(|s| !s.is_empty())
+                                .collect()
+                        };
+                        if specs.is_empty() {
+                            return Err(RpcError::invalid_params(
+                                "`route` requires at least one model selector or work category",
+                            ));
+                        }
+                        let existing_target = conductor.meta_snapshot().await.active_target;
+                        let prev_effort = existing_target.as_ref().and_then(|t| t.effort.clone());
+                        let prev_fast = existing_target.as_ref().map(|t| t.fast_mode);
+                        let (primary, fallbacks, _) = self
+                            .engine
+                            .resolve_session_targets(
+                                &specs,
+                                prev_effort.as_deref(),
+                                prev_fast,
+                                true,
+                            )
                             .await
-                            .map_err(RpcError::invalid_params)?
+                            .map_err(RpcError::invalid_params)?;
+                        let updated = conductor
+                            .set_route(specs, primary, fallbacks)
+                            .await
+                            .map_err(RpcError::invalid_params)?;
+                        self.engine.notify_state("sessions");
+                        updated
                     }
                     "effort" => {
                         let normalized = p.value.trim().to_lowercase();
@@ -639,12 +727,32 @@ impl AcpConnection {
                                 .filter(|s| !s.is_empty())
                                 .collect()
                         };
-                        let mut targets = Vec::new();
-                        for spec in specs {
-                            targets.push(
-                                ModelTarget::parse_spec(&spec).map_err(RpcError::invalid_params)?,
-                            );
-                        }
+                        let targets = if specs.is_empty() {
+                            Vec::new()
+                        } else {
+                            let existing_target = conductor.meta_snapshot().await.active_target;
+                            let prev_effort = existing_target.as_ref().and_then(|t| t.effort.clone());
+                            let prev_fast = existing_target.as_ref().map(|t| t.fast_mode);
+                            let res = self
+                                .engine
+                                .resolve_route(&specs, prev_effort.as_deref(), prev_fast, false)
+                                .await
+                                .map_err(RpcError::invalid_params)?;
+                            if !res.matched {
+                                return Err(RpcError::invalid_params(
+                                    res.error.unwrap_or_else(|| "no fallback targets matched".into()),
+                                ));
+                            }
+                            res.candidates
+                                .into_iter()
+                                .map(|c| ModelTarget {
+                                    account_id: c.account_id,
+                                    model: c.model,
+                                    effort: c.effort,
+                                    fast_mode: c.fast_mode,
+                                })
+                                .collect()
+                        };
                         let updated = conductor
                             .set_fallback_targets(targets)
                             .await
@@ -1101,13 +1209,14 @@ impl AcpConnection {
                 let new_title = p.get("title").and_then(Value::as_str).map(ToOwned::to_owned);
                 let new_target = match p.get("model").and_then(Value::as_str) {
                     Some(spec) if !spec.trim().is_empty() => {
-                        let mut t =
-                            ModelTarget::parse_spec(spec).map_err(RpcError::invalid_params)?;
-                        t.effort = p
-                            .get("effort")
-                            .and_then(Value::as_str)
-                            .map(ToOwned::to_owned);
-                        Some(t)
+                        let effort = p.get("effort").and_then(Value::as_str);
+                        let fast = p.get("fastMode").and_then(Value::as_bool);
+                        let (primary, _, _) = self
+                            .engine
+                            .resolve_session_targets(&[spec.to_owned()], effort, fast, true)
+                            .await
+                            .map_err(RpcError::invalid_params)?;
+                        Some(primary)
                     }
                     _ => None,
                 };
@@ -1230,6 +1339,96 @@ impl AcpConnection {
                 self.attach_permission_forwarder(&conductor).await;
                 self.engine.enforce_warm_cap(5, Some(session_id)).await;
                 conductor.warm().await.map_err(RpcError::internal)
+            }
+
+            omni_method::ROUTING_GET => to_json(self.engine.get_routing_config()),
+
+            omni_method::ROUTING_UPDATE => {
+                let raw = params.unwrap_or(Value::Null);
+                let cfg_val = raw.get("config").cloned().unwrap_or(raw);
+                let cfg: RoutingConfig = serde_json::from_value(cfg_val)
+                    .map_err(|e| RpcError::invalid_params(e.to_string()))?;
+                to_json(
+                    self.engine
+                        .update_routing_config(cfg)
+                        .map_err(RpcError::invalid_params)?,
+                )
+            }
+
+            omni_method::ROUTING_RESOLVE => {
+                let p = params.unwrap_or(Value::Null);
+                let mut selectors: Vec<String> = Vec::new();
+                if let Some(arr) = p
+                    .get("selectors")
+                    .or_else(|| p.get("models"))
+                    .and_then(Value::as_array)
+                {
+                    for item in arr {
+                        if let Some(s) = item.as_str()
+                            && !s.trim().is_empty()
+                        {
+                            selectors.push(s.trim().to_owned());
+                        }
+                    }
+                }
+                if selectors.is_empty()
+                    && let Some(q) = p
+                        .get("query")
+                        .or_else(|| p.get("model"))
+                        .and_then(Value::as_str)
+                {
+                    let trimmed = q.trim();
+                    if !trimmed.is_empty() {
+                        if trimmed.contains(',') {
+                            selectors.extend(
+                                trimmed
+                                    .split(',')
+                                    .map(|s| s.trim().to_owned())
+                                    .filter(|s| !s.is_empty()),
+                            );
+                        } else {
+                            selectors.push(trimmed.to_owned());
+                        }
+                    }
+                }
+                let effort = p.get("effort").and_then(Value::as_str);
+                let fast = p.get("fastMode").and_then(Value::as_bool);
+                let advance_rr = p
+                    .get("advanceRoundRobin")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                to_json(
+                    self.engine
+                        .resolve_route(&selectors, effort, fast, advance_rr)
+                        .await
+                        .map_err(RpcError::invalid_params)?,
+                )
+            }
+
+            omni_method::ROUTING_SYNC => {
+                let url = params
+                    .as_ref()
+                    .and_then(|p| p.get("url"))
+                    .and_then(Value::as_str);
+                to_json(
+                    self.engine
+                        .sync_routing_categories(url)
+                        .await
+                        .map_err(RpcError::internal)?,
+                )
+            }
+
+            omni_method::ROUTING_RESET_CATEGORY => {
+                let p = params.unwrap_or(Value::Null);
+                let category_id = p
+                    .get("categoryId")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| RpcError::invalid_params("missing `categoryId`"))?;
+                to_json(
+                    self.engine
+                        .reset_routing_category(category_id)
+                        .map_err(RpcError::invalid_params)?,
+                )
             }
 
             omni_method::TRACES_LIST => {

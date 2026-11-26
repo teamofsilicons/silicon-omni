@@ -972,6 +972,10 @@ fn parse_claude_usage(usage: Option<&Value>, now: &str) -> (Option<PlanInfo>, Ve
         .get("subscription_type")
         .and_then(Value::as_str)
         .map(ToOwned::to_owned);
+    let rate_limit_tier = u
+        .get("rate_limit_tier")
+        .and_then(Value::as_str)
+        .map(|s| s.to_lowercase());
     let rl = u.get("rate_limits").unwrap_or(&Value::Null);
     let spend = rl.get("spend");
     let extra_enabled = spend
@@ -979,15 +983,36 @@ fn parse_claude_usage(usage: Option<&Value>, now: &str) -> (Option<PlanInfo>, Ve
         .and_then(Value::as_bool)
         .or_else(|| rl.pointer("/extra_usage/is_enabled").and_then(Value::as_bool));
 
-    let display_name = sub_type.as_deref().map(|t| match t {
-        "pro" => "Claude Pro".into(),
-        "max" => "Claude Max".into(),
-        "ultra" => "Claude Ultra".into(),
-        "team" => "Claude Team".into(),
-        "enterprise" => "Claude Enterprise".into(),
-        "free" => "Claude Free".into(),
-        other => format!("Claude {other}"),
+    let tier_suffix = rate_limit_tier.as_deref().and_then(|r| {
+        if r.contains("20x") {
+            Some("20x")
+        } else if r.contains("10x") {
+            Some("10x")
+        } else if r.contains("5x") {
+            Some("5x")
+        } else {
+            None
+        }
     });
+    let tier_id = match (sub_type.as_deref(), tier_suffix) {
+        (Some(sub), Some(mult)) if !sub.contains(mult) => Some(format!("{sub}_{mult}")),
+        (Some(sub), _) => Some(sub.to_owned()),
+        (None, Some(mult)) => Some(format!("max_{mult}")),
+        (None, None) => None,
+    };
+    let display_name = match (sub_type.as_deref(), tier_suffix) {
+        (Some("max"), Some(mult)) => Some(format!("Claude Max ({mult})")),
+        (Some("pro"), _) => Some("Claude Pro".into()),
+        (Some("max"), None) => Some("Claude Max".into()),
+        (Some("ultra"), _) => Some("Claude Ultra".into()),
+        (Some("team"), _) => Some("Claude Team".into()),
+        (Some("enterprise"), _) => Some("Claude Enterprise".into()),
+        (Some("free"), _) => Some("Claude Free".into()),
+        (Some(other), Some(mult)) => Some(format!("Claude {other} ({mult})")),
+        (Some(other), None) => Some(format!("Claude {other}")),
+        (None, Some(mult)) => Some(format!("Claude Max ({mult})")),
+        (None, None) => None,
+    };
     let billing_model = if extra_enabled == Some(true) {
         BillingModel::HybridOverage
     } else if sub_type.as_deref() == Some("enterprise") {
@@ -998,7 +1023,7 @@ fn parse_claude_usage(usage: Option<&Value>, now: &str) -> (Option<PlanInfo>, Ve
         BillingModel::Subscription
     };
     let plan = Some(PlanInfo {
-        tier_id: sub_type,
+        tier_id,
         display_name,
         billing_model,
         extra_usage_enabled: extra_enabled,

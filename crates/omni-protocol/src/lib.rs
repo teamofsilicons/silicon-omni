@@ -9,6 +9,7 @@ pub mod event;
 pub mod jsonrpc;
 pub mod limits;
 pub mod plugin;
+pub mod routing;
 pub mod session;
 
 pub use acp::*;
@@ -17,4 +18,5 @@ pub use event::*;
 pub use jsonrpc::*;
 pub use limits::*;
 pub use plugin::*;
+pub use routing::*;
 pub use session::*;

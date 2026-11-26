@@ -27,6 +27,102 @@ export interface EffortFallbackEntry {
   note?: string;
 }
 
+export type PlanTier = "20x" | "10x" | "team" | "1x" | "local" | "api";
+
+export interface CanonicalModelInfo {
+  family: string;
+  name: string;
+  version?: string;
+  fixedEffort?: string;
+  supportsFastMode?: boolean;
+  isLocal?: boolean;
+  isOpenrouter?: boolean;
+  canonicalId: string;
+}
+
+export interface FamilyRoutingPolicy {
+  family: string;
+  tierOrder: PlanTier[];
+  roundRobinPerSession: boolean;
+  accountOrder?: string[];
+  disabledAccounts?: string[];
+  fallbackModels?: string[];
+}
+
+export interface WorkCategory {
+  id: string;
+  label: string;
+  description: string;
+  models: string[];
+  maintained: boolean;
+}
+
+export interface ReplacementRule {
+  id: string;
+  from: string;
+  to: string;
+  enabled: boolean;
+  note?: string;
+}
+
+export interface RoutingConfig {
+  schemaVersion: number;
+  upstreamUrl: string;
+  upstreamRevision?: string;
+  lastSyncedAt?: string;
+  defaultTierOrder: PlanTier[];
+  accountTierOverrides: Record<string, PlanTier>;
+  families: Record<string, FamilyRoutingPolicy>;
+  categories: Record<string, WorkCategory>;
+  replacements: ReplacementRule[];
+  upstreamSnapshot?: Record<string, WorkCategory>;
+  upstreamConflicts?: Record<string, WorkCategory>;
+}
+
+export interface ResolvedCandidate {
+  spec: string;
+  accountId: string;
+  accountLabel: string;
+  pluginId: string;
+  model: string;
+  effort?: string;
+  fastMode: boolean;
+  tier: PlanTier;
+  canonical?: CanonicalModelInfo;
+  matchedSelector: string;
+  rewrittenBy?: string;
+  category?: string;
+  healthy: boolean;
+}
+
+export interface RouteStepTrace {
+  input: string;
+  expandedFromCategory?: string;
+  rewrittenTo?: string;
+  ruleId?: string;
+  matchedCount: number;
+  note?: string;
+}
+
+export interface RouteResolution {
+  matched: boolean;
+  selected?: ResolvedCandidate;
+  candidates: ResolvedCandidate[];
+  steps: RouteStepTrace[];
+  error?: string;
+}
+
+export interface CategoriesSyncReport {
+  sourceUrl: string;
+  revision: string;
+  syncedAt: string;
+  results: Array<{
+    id: string;
+    outcome: "added" | "updated" | "merged" | "kept_local" | "conflict_kept_local" | "unchanged";
+    detail: string;
+  }>;
+}
+
 export interface ModelTarget {
   accountId: string;
   model: string;
@@ -39,6 +135,8 @@ export interface ModelEntry {
   accountId: string;
   accountLabel: string;
   pluginId: string;
+  canonical?: CanonicalModelInfo;
+  planTier?: PlanTier;
   model: {
     id: string;
     name: string;
@@ -177,6 +275,7 @@ export interface SessionSummary {
   updatedAt: string;
   activeTarget?: ModelTarget;
   fallbackTargets?: ModelTarget[];
+  routeChain?: string[];
   eventCount: number;
   turnCount: number;
   boundAccounts: string[];
@@ -256,11 +355,13 @@ export interface CreateSessionOptions {
   cwd: string;
   sessionId?: string;
   title?: string;
-  /** Target `<account_id>/<model_id>` */
+  /** Target canonical selector (`claude/opus/>4.5/high/fast`), work category (`design`), or `<account_id>/<model_id>` */
   model?: string;
+  /** Ordered fallback list of canonical selectors, work categories, or explicit targets. Retries from the start on failure. */
+  models?: string[];
   effort?: CanonicalEffort | string;
   fastMode?: boolean;
-  /** Ordered fallback `<account_id>/<model_id>` targets for automatic quota/crash failover */
+  /** Ordered fallback selectors or `<account_id>/<model_id>` targets for automatic quota/crash failover */
   fallbackTargets?: string[];
   permissionMode?: PermissionMode;
   deliveryMode?: DeliveryMode;
@@ -593,6 +694,7 @@ export class OmniClient {
   async createSession(opts: CreateSessionOptions): Promise<{
     sessionId: string;
     configOptions: unknown[];
+    _meta?: { omni?: { route?: RouteResolution } };
   }> {
     const params: Record<string, unknown> = {
       cwd: opts.cwd,
@@ -602,6 +704,7 @@ export class OmniClient {
           ...(opts.sessionId ? { sessionId: opts.sessionId } : {}),
           ...(opts.title ? { title: opts.title } : {}),
           ...(opts.model ? { model: opts.model } : {}),
+          ...(opts.models?.length ? { models: opts.models } : {}),
           ...(opts.effort ? { effort: opts.effort } : {}),
           ...(opts.fastMode !== undefined ? { fastMode: opts.fastMode } : {}),
           ...(opts.fallbackTargets?.length ? { fallbackTargets: opts.fallbackTargets } : {}),
@@ -698,6 +801,53 @@ export class OmniClient {
 
   setFallbackTargets(sessionId: string, specs: string[]) {
     return this.setConfigOption(sessionId, "fallback_targets", JSON.stringify(specs));
+  }
+
+  /** Set the session's ordered canonical route chain (categories, 4-key queries, or explicit specs). */
+  setRoute(sessionId: string, selectors: string[]) {
+    return this.setConfigOption(sessionId, "route", JSON.stringify(selectors));
+  }
+
+  /** Get the current Omni routing config (tier ladders, work categories, replacement rules). */
+  getRouting(): Promise<RoutingConfig> {
+    return this.request("_omni/routing/get");
+  }
+
+  /** Save an updated Omni routing config. */
+  updateRouting(config: RoutingConfig): Promise<RoutingConfig> {
+    return this.request("_omni/routing/update", { config });
+  }
+
+  /** Preview how Omni resolves a canonical query, work category, or ordered fallback list. */
+  resolveRoute(
+    input:
+      | string
+      | string[]
+      | {
+          query?: string;
+          selectors?: string[];
+          effort?: CanonicalEffort | string;
+          fastMode?: boolean;
+          advanceRoundRobin?: boolean;
+        }
+  ): Promise<RouteResolution> {
+    const params =
+      typeof input === "string"
+        ? { query: input }
+        : Array.isArray(input)
+        ? { selectors: input }
+        : (input as Record<string, unknown>);
+    return this.request("_omni/routing/resolve", params);
+  }
+
+  /** Sync work categories from upstream (`omni.teamofsilicons.com/categories.json`) using 3-way merge. */
+  syncCategories(url?: string): Promise<CategoriesSyncReport> {
+    return this.request("_omni/routing/sync", url ? { url } : {});
+  }
+
+  /** Reset a work category back to its upstream / built-in default (clearing any pending merge conflict). */
+  resetCategory(categoryId: string): Promise<RoutingConfig> {
+    return this.request("_omni/routing/reset_category", { categoryId });
   }
 
   setPermissionMode(sessionId: string, mode: PermissionMode) {

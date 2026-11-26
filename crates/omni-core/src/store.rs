@@ -105,6 +105,34 @@ impl SessionStore {
         fallback_targets: Vec<ModelTarget>,
         mcp_servers: Vec<McpServerConfig>,
     ) -> Result<SessionMeta, StoreError> {
+        self.create_session_with_route(
+            session_id,
+            title,
+            cwd,
+            system_prompt,
+            permission_mode,
+            delivery_mode,
+            active_target,
+            fallback_targets,
+            Vec::new(),
+            mcp_servers,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_session_with_route(
+        &self,
+        session_id: Option<String>,
+        title: Option<String>,
+        cwd: String,
+        system_prompt: Option<SystemPromptConfig>,
+        permission_mode: PermissionMode,
+        delivery_mode: DeliveryMode,
+        active_target: Option<ModelTarget>,
+        fallback_targets: Vec<ModelTarget>,
+        route_chain: Vec<String>,
+        mcp_servers: Vec<McpServerConfig>,
+    ) -> Result<SessionMeta, StoreError> {
         self.paths.ensure_layout()?;
         let id = match session_id {
             Some(raw) => {
@@ -128,6 +156,7 @@ impl SessionStore {
             delivery_mode,
             active_target,
             fallback_targets,
+            route_chain,
             mcp_servers,
             bindings: BTreeMap::new(),
             next_seq: 1,
@@ -324,6 +353,7 @@ impl SessionStore {
             delivery_mode: source.delivery_mode,
             active_target: new_target.or(source.active_target),
             fallback_targets: source.fallback_targets,
+            route_chain: source.route_chain,
             mcp_servers: source.mcp_servers,
             // Clean bindings so any target harness seeds full canonical history on first turn.
             bindings: BTreeMap::new(),
@@ -494,6 +524,7 @@ impl SessionStore {
                 updated_at: meta.updated_at,
                 active_target: meta.active_target,
                 fallback_targets: meta.fallback_targets,
+                route_chain: meta.route_chain,
                 event_count: meta.next_seq.saturating_sub(1),
                 turn_count: meta.next_turn,
                 bound_accounts: meta.bindings.keys().cloned().collect(),

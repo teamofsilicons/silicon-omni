@@ -48,6 +48,10 @@ impl OmniPaths {
         self.root.join("accounts.json")
     }
 
+    pub fn routing_file(&self) -> PathBuf {
+        self.root.join("routing.json")
+    }
+
     pub fn session_log(&self, session_id: &str) -> PathBuf {
         self.sessions_dir().join(format!("{session_id}.jsonl"))
     }

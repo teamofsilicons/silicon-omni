@@ -1,7 +1,9 @@
 //! Per-session conductor owning the turn state machine, warm parked harnesses,
 //! cross-provider re-attachment & delta seeding, and immediate mid-turn injection.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::future::Future;
+use std::pin::Pin;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -33,6 +35,18 @@ pub enum SessionBroadcast {
     /// Durable canonical event committed to `<session_id>.jsonl`.
     CanonicalEvent(Event),
 }
+
+/// Callback invoked by [`SessionConductor`] on failover to re-evaluate the session's
+/// `route_chain` from the very start against live models, limits, replacement rules, and tiers.
+pub type RouteResolverFn = Arc<
+    dyn Fn(
+            Vec<String>,
+            Option<String>,
+            Option<bool>,
+        ) -> Pin<Box<dyn Future<Output = Result<Vec<ModelTarget>, String>> + Send>>
+        + Send
+        + Sync,
+>;
 
 /// Live tool call progress inside an in-flight turn snapshot.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -152,6 +166,7 @@ pub struct SessionConductor {
     traces: TraceStore,
     tx: broadcast::Sender<SessionBroadcast>,
     permission_forwarder: RwLock<Option<PermissionCallback>>,
+    route_resolver: RwLock<Option<RouteResolverFn>>,
     turn_settled: Notify,
 }
 
@@ -177,6 +192,7 @@ impl SessionConductor {
             traces,
             tx,
             permission_forwarder: RwLock::new(None),
+            route_resolver: RwLock::new(None),
             turn_settled: Notify::new(),
         })
     }
@@ -224,6 +240,10 @@ impl SessionConductor {
         for h in warm.values() {
             h.client.set_permission_forwarder(cb.clone()).await;
         }
+    }
+
+    pub async fn set_route_resolver(&self, cb: Option<RouteResolverFn>) {
+        *self.route_resolver.write().await = cb;
     }
 
     pub async fn meta_snapshot(&self) -> SessionMeta {
@@ -437,6 +457,7 @@ impl SessionConductor {
         let mut meta = self.meta.lock().await;
         let prev = meta.active_target.clone();
         meta.active_target = Some(target.clone());
+        meta.route_chain.clear();
         meta.updated_at = now_iso();
         let seq = meta.next_seq;
         meta.next_seq += 1;
@@ -461,6 +482,71 @@ impl SessionConductor {
                 detail: json!({
                     "previous": prev,
                     "current": target,
+                    "pluginId": account.plugin_id,
+                }),
+            },
+        )
+        .with_origin(&target.account_id, &account.plugin_id, &target.model);
+        let _ = self.store.append_event(&ev);
+        let _ = self.tx.send(SessionBroadcast::CanonicalEvent(ev));
+        Ok(meta.clone())
+    }
+
+    /// Update the session's canonical `route_chain`, resolved primary `active_target`,
+    /// and ordered `fallback_targets` atomically.
+    pub async fn set_route(
+        &self,
+        route_chain: Vec<String>,
+        target: ModelTarget,
+        fallback_targets: Vec<ModelTarget>,
+    ) -> Result<SessionMeta, String> {
+        let account = self
+            .registry
+            .get_account(&target.account_id)
+            .map_err(|e| e.to_string())?;
+        for fb in &fallback_targets {
+            self.registry
+                .get_account(&fb.account_id)
+                .map_err(|e| e.to_string())?;
+        }
+        let mut meta = self.meta.lock().await;
+        let prev = meta.active_target.clone();
+        meta.route_chain = route_chain.clone();
+        meta.active_target = Some(target.clone());
+        meta.fallback_targets = fallback_targets;
+        meta.updated_at = now_iso();
+        let seq = meta.next_seq;
+        meta.next_seq += 1;
+        let turn = meta.next_turn;
+        self.store.save_meta(&meta).map_err(|e| e.to_string())?;
+
+        let meta_kind = if prev
+            .as_ref()
+            .is_some_and(|p| p.account_id != target.account_id)
+        {
+            MetaKind::AccountSwitched
+        } else {
+            MetaKind::ConfigChanged
+        };
+        let ev = Event::new(
+            seq,
+            turn,
+            self.session_id(),
+            EventPayload::Meta {
+                kind: meta_kind,
+                message: if route_chain.is_empty() {
+                    format!("target set to {}", target.to_spec())
+                } else {
+                    format!(
+                        "route [{}] resolved to {}",
+                        route_chain.join(" -> "),
+                        target.to_spec()
+                    )
+                },
+                detail: json!({
+                    "previous": prev,
+                    "current": target,
+                    "routeChain": route_chain,
                     "pluginId": account.plugin_id,
                 }),
             },
@@ -716,22 +802,22 @@ impl SessionConductor {
         canonical_blocks: Vec<Block>,
         raw_acp_blocks: Vec<AcpContentBlock>,
     ) -> Result<SessionPromptResult, String> {
-        let (primary_target, fallback_targets) = {
+        let (primary_target, fallback_targets, route_chain) = {
             let meta = self.meta.lock().await;
             let primary = meta.active_target.clone().ok_or_else(|| {
                 "no active model target set for session; call session/set_config_option(model, \"<account>/<model>\") first".to_owned()
             })?;
-            (primary, meta.fallback_targets.clone())
+            (primary, meta.fallback_targets.clone(), meta.route_chain.clone())
         };
 
-        let mut candidates: Vec<ModelTarget> = Vec::with_capacity(1 + fallback_targets.len());
-        candidates.push(primary_target.clone());
+        let mut candidates: VecDeque<ModelTarget> = VecDeque::with_capacity(1 + fallback_targets.len());
+        candidates.push_back(primary_target.clone());
         for fb in fallback_targets {
             if !candidates
                 .iter()
                 .any(|c| c.account_id == fb.account_id && c.model == fb.model)
             {
-                candidates.push(fb);
+                candidates.push_back(fb);
             }
         }
 
@@ -749,10 +835,16 @@ impl SessionConductor {
         let mut turn_id_opt: Option<u64> = None;
         let mut user_committed_seq: Option<u64> = None;
         let mut failover_record: Option<Value> = None;
+        let mut attempted_this_turn: HashSet<(String, String)> = HashSet::new();
+        let mut attempt_idx: usize = 0;
 
-        for idx in 0..candidates.len() {
-            let target = &candidates[idx];
-            let has_next_fallback = idx + 1 < candidates.len();
+        while let Some(target) = candidates.pop_front() {
+            let target_key = (target.account_id.clone(), target.model.clone());
+            if !attempted_this_turn.insert(target_key) {
+                continue;
+            }
+            let idx = attempt_idx;
+            attempt_idx += 1;
 
             // 1. Resolve account/plugin, delta-seed foreign history, and ensure warm ACP harness.
             let setup: Result<(omni_protocol::AccountRecord, LoadedPlugin, Option<String>, Arc<AcpClient>, String, bool), String> = async {
@@ -785,7 +877,7 @@ impl SessionConductor {
                         &account.id,
                         &plugin,
                         &account_dir,
-                        target,
+                        &target,
                         native_seed_id,
                         needs_reload,
                     )
@@ -799,23 +891,32 @@ impl SessionConductor {
                     Ok(v) => v,
                     Err(msg) => {
                         let kind = classify_error(&msg);
-                        if has_next_fallback && is_failover_error(&kind) {
-                            let next = &candidates[idx + 1];
-                            let sid = self.session_id();
-                            tracing::warn!(
-                                session_id = %sid,
-                                from = %target.to_spec(),
-                                to = %next.to_spec(),
-                                error = %msg,
-                                "auto-failing over to fallback target during setup"
-                            );
-                            self.record_failover(target, next, &msg).await;
-                            failover_record = Some(json!({
-                                "from": target.to_spec(),
-                                "to": next.to_spec(),
-                                "reason": msg,
-                            }));
-                            continue;
+                        if is_failover_error(&kind) {
+                            self.refresh_candidates_from_route_start(
+                                &route_chain,
+                                target.effort.clone(),
+                                Some(target.fast_mode),
+                                &attempted_this_turn,
+                                &mut candidates,
+                            )
+                            .await;
+                            if let Some(next) = candidates.front().cloned() {
+                                let sid = self.session_id();
+                                tracing::warn!(
+                                    session_id = %sid,
+                                    from = %target.to_spec(),
+                                    to = %next.to_spec(),
+                                    error = %msg,
+                                    "auto-failing over to fallback target during setup"
+                                );
+                                self.record_failover(&target, &next, &msg).await;
+                                failover_record = Some(json!({
+                                    "from": target.to_spec(),
+                                    "to": next.to_spec(),
+                                    "reason": msg,
+                                }));
+                                continue;
+                            }
                         }
                         return Err(msg);
                     }
@@ -1240,49 +1341,59 @@ impl SessionConductor {
                     }
 
                     // Seamless automatic failover if zero output has been emitted yet!
+                    // Re-evaluate `route_chain` from index 0 so previously unavailable higher-priority
+                    // candidates are tried first while skipping targets already attempted this turn.
                     if collected_payloads.is_empty()
                         && !was_preempted
-                        && has_next_fallback
                         && is_failover_error(&kind)
                     {
-                        let next = &candidates[idx + 1];
-                        let sid = self.session_id();
-                        tracing::warn!(
-                            session_id = %sid,
-                            from = %target.to_spec(),
-                            to = %next.to_spec(),
-                            error = %msg,
-                            "auto-failing over to fallback target after prompt error"
-                        );
-                        let err_ev = self
-                            .commit_event_for_turn(
-                                turn_id,
-                                EventPayload::Error {
-                                    kind,
-                                    message: msg.clone(),
-                                    retryable: true,
-                                },
-                                Some((&account.id, &plugin.manifest.id, &target.model)),
-                                false,
-                            )
-                            .await?;
-                        let _ = self.tx.send(SessionBroadcast::CanonicalEvent(err_ev));
-                        self.traces.finish(
-                            &trace_id,
-                            duration_ms,
-                            "failover",
-                            Some("error"),
-                            None,
-                            None,
-                            Some(&msg),
-                        );
-                        self.record_failover(target, next, &msg).await;
-                        failover_record = Some(json!({
-                            "from": target.to_spec(),
-                            "to": next.to_spec(),
-                            "reason": msg,
-                        }));
-                        continue;
+                        self.refresh_candidates_from_route_start(
+                            &route_chain,
+                            target.effort.clone(),
+                            Some(target.fast_mode),
+                            &attempted_this_turn,
+                            &mut candidates,
+                        )
+                        .await;
+                        if let Some(next) = candidates.front().cloned() {
+                            let sid = self.session_id();
+                            tracing::warn!(
+                                session_id = %sid,
+                                from = %target.to_spec(),
+                                to = %next.to_spec(),
+                                error = %msg,
+                                "auto-failing over to fallback target after prompt error"
+                            );
+                            let err_ev = self
+                                .commit_event_for_turn(
+                                    turn_id,
+                                    EventPayload::Error {
+                                        kind,
+                                        message: msg.clone(),
+                                        retryable: true,
+                                    },
+                                    Some((&account.id, &plugin.manifest.id, &target.model)),
+                                    false,
+                                )
+                                .await?;
+                            let _ = self.tx.send(SessionBroadcast::CanonicalEvent(err_ev));
+                            self.traces.finish(
+                                &trace_id,
+                                duration_ms,
+                                "failover",
+                                Some("error"),
+                                None,
+                                None,
+                                Some(&msg),
+                            );
+                            self.record_failover(&target, &next, &msg).await;
+                            failover_record = Some(json!({
+                                "from": target.to_spec(),
+                                "to": next.to_spec(),
+                                "reason": msg,
+                            }));
+                            continue;
+                        }
                     }
 
                     collected_payloads.push(EventPayload::Error {
@@ -1322,6 +1433,44 @@ impl SessionConductor {
         }
 
         Err("all target and fallback candidates exhausted".to_owned())
+    }
+
+    /// Re-run the session's `route_chain` from the start on failure so any higher-priority
+    /// provider/model that recovered since an earlier turn is retried first, while avoiding
+    /// repeating candidates already attempted during this turn.
+    async fn refresh_candidates_from_route_start(
+        &self,
+        route_chain: &[String],
+        effort: Option<String>,
+        fast_mode: Option<bool>,
+        attempted_this_turn: &HashSet<(String, String)>,
+        candidates: &mut VecDeque<ModelTarget>,
+    ) {
+        if route_chain.is_empty() {
+            return;
+        }
+        let resolver = self.route_resolver.read().await.clone();
+        let Some(resolve_fn) = resolver else {
+            return;
+        };
+        if let Ok(fresh) = resolve_fn(route_chain.to_vec(), effort, fast_mode).await {
+            let mut rebuilt: VecDeque<ModelTarget> = VecDeque::new();
+            let mut seen: HashSet<(String, String)> = HashSet::new();
+            for cand in fresh {
+                let key = (cand.account_id.clone(), cand.model.clone());
+                if !attempted_this_turn.contains(&key) && seen.insert(key) {
+                    rebuilt.push_back(cand);
+                }
+            }
+            // Keep any remaining static fallback candidates that weren't in `fresh` at the tail.
+            for existing in candidates.drain(..) {
+                let key = (existing.account_id.clone(), existing.model.clone());
+                if !attempted_this_turn.contains(&key) && seen.insert(key) {
+                    rebuilt.push_back(existing);
+                }
+            }
+            *candidates = rebuilt;
+        }
     }
 
     async fn record_failover(&self, from: &ModelTarget, to: &ModelTarget, reason: &str) {

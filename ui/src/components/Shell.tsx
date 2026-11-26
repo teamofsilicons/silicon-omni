@@ -5,6 +5,7 @@ import {
   Home,
   Menu,
   MessageSquare,
+  Route,
   Search,
   Users,
 } from "lucide-react";
@@ -17,7 +18,7 @@ import { NavItem, NavList } from "@teamofsilicons/silicon-ui/nav-list";
 import { ThemeSwitch, type Theme } from "@teamofsilicons/silicon-ui/theme-switch";
 import type { ConnectionState } from "../acp";
 
-export type TabKey = "overview" | "plugins" | "accounts" | "sessions" | "requests";
+export type TabKey = "overview" | "plugins" | "accounts" | "routing" | "sessions" | "requests";
 
 interface ShellProps {
   activeTab: TabKey;
@@ -28,6 +29,7 @@ interface ShellProps {
   counts: {
     plugins: number;
     accounts: number;
+    routing?: number;
     sessions: number;
   };
   commands: CommandItem[];
@@ -147,6 +149,20 @@ export function Shell({
             }
           >
             Accounts
+          </NavItem>
+          <NavItem
+            icon={<Route strokeWidth={2} aria-hidden="true" />}
+            active={activeTab === "routing"}
+            onSelect={() => onSelectTab("routing")}
+            trailing={
+              counts.routing ? (
+                <Badge tone="neutral" size="sm">
+                  {counts.routing}
+                </Badge>
+              ) : undefined
+            }
+          >
+            Routing
           </NavItem>
           <NavItem
             icon={<MessageSquare strokeWidth={2} aria-hidden="true" />}

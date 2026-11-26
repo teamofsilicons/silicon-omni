@@ -5,6 +5,7 @@ import {
   Home,
   MessageSquare,
   RefreshCw,
+  Route,
   Users,
 } from "lucide-react";
 import type { CommandItem } from "@teamofsilicons/silicon-ui/command-palette";
@@ -27,7 +28,10 @@ import {
   type PermissionRequestParams,
   type PluginActionDescriptor,
   type ProviderModelCapabilities,
+  type CategoriesSyncReport,
   type RequestTrace,
+  type RouteResolution,
+  type RoutingConfig,
   type RunActionResult,
   type SessionDetail,
   type SessionSummary,
@@ -43,6 +47,7 @@ import { AccountsPage } from "./pages/AccountsPage";
 import { OverviewPage } from "./pages/OverviewPage";
 import { PluginsPage } from "./pages/PluginsPage";
 import { RequestsPage } from "./pages/RequestsPage";
+import { RoutingPage } from "./pages/RoutingPage";
 import { SessionsPage, type LiveStreamState } from "./pages/SessionsPage";
 
 function DashboardApp() {
@@ -51,7 +56,7 @@ function DashboardApp() {
   const [tab, setTab] = useState<TabKey>(() => {
     try {
       const saved = window.sessionStorage.getItem("omni.activeTab") as TabKey | null;
-      if (saved && ["overview", "plugins", "accounts", "sessions", "requests"].includes(saved)) {
+      if (saved && ["overview", "plugins", "accounts", "routing", "sessions", "requests"].includes(saved)) {
         return saved;
       }
     } catch {
@@ -69,6 +74,7 @@ function DashboardApp() {
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [traces, setTraces] = useState<RequestTrace[]>([]);
   const [limits, setLimits] = useState<AccountLimitsReport[]>([]);
+  const [routing, setRouting] = useState<RoutingConfig | null>(null);
   const [pollingLimits, setPollingLimits] = useState(false);
 
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(() => {
@@ -184,13 +190,14 @@ function DashboardApp() {
       const client = clientRef.current;
       if (!client) return;
       try {
-        const [h, p, a, catalog, s, t] = await Promise.all([
+        const [h, p, a, catalog, s, t, r] = await Promise.all([
           client.request<HealthInfo>("_omni/health", {}),
           client.request<InstalledPluginView[]>("_omni/plugins/list", {}),
           client.request<AccountView[]>("_omni/accounts/list", { includeAuth: true }),
           client.request<ModelsCatalogReport>("_omni/models/catalog", {}),
           client.request<SessionSummary[]>("_omni/sessions/list", {}),
           client.request<RequestTrace[]>("_omni/traces/list", { limit: 150 }),
+          client.request<RoutingConfig>("_omni/routing/get", {}),
         ]);
         setHealth(h);
         setPlugins(p ?? []);
@@ -199,6 +206,7 @@ function DashboardApp() {
         setModelProviders(catalog?.providers ?? []);
         setSessions(s ?? []);
         setTraces(t ?? []);
+        setRouting(r ?? null);
         if (pollLimits) {
           setPollingLimits(true);
           try {
@@ -405,6 +413,7 @@ function DashboardApp() {
       { id: "nav:overview", label: "Overview & Usage Limits", group: "Navigate", icon: <Home size={15} /> },
       { id: "nav:plugins", label: "Plugins", group: "Navigate", icon: <Blocks size={15} /> },
       { id: "nav:accounts", label: "Accounts & Auth", group: "Navigate", icon: <Users size={15} /> },
+      { id: "nav:routing", label: "Routing, Tiers & Categories", group: "Navigate", icon: <Route size={15} /> },
       { id: "nav:sessions", label: "Sessions & Console", group: "Navigate", icon: <MessageSquare size={15} /> },
       { id: "nav:requests", label: "Requests & ACP Wire Log", group: "Navigate", icon: <Activity size={15} /> },
       { id: "act:poll", label: "Poll usage limits across all accounts", group: "Actions", icon: <RefreshCw size={15} /> },
@@ -444,6 +453,7 @@ function DashboardApp() {
       counts={{
         plugins: plugins.length,
         accounts: accounts.length,
+        routing: routing ? Object.keys(routing.categories).length : 0,
         sessions: sessions.length,
       }}
       commands={commands}
@@ -519,6 +529,47 @@ function DashboardApp() {
             await refreshAll(true);
           }}
           onRunAction={handleTriggerAction}
+        />
+      )}
+
+      {tab === "routing" && (
+        <RoutingPage
+          routing={routing}
+          accounts={accounts}
+          models={models}
+          limits={limits}
+          onSaveRouting={async (next) => {
+            const saved = await clientRef.current!.request<RoutingConfig>("_omni/routing/update", {
+              config: next,
+            });
+            setRouting(saved);
+            toast({ type: "success", title: "Routing configuration saved" });
+          }}
+          onResolveRoute={async (query) => {
+            return await clientRef.current!.request<RouteResolution>("_omni/routing/resolve", {
+              query,
+            });
+          }}
+          onSyncCategories={async (url) => {
+            const report = await clientRef.current!.request<CategoriesSyncReport>(
+              "_omni/routing/sync",
+              url ? { url } : {}
+            );
+            await refreshAll(false);
+            toast({
+              type: "success",
+              title: `Synced categories (${report.revision})`,
+            });
+            return report;
+          }}
+          onResetCategory={async (categoryId) => {
+            const updated = await clientRef.current!.request<RoutingConfig>(
+              "_omni/routing/reset_category",
+              { categoryId }
+            );
+            setRouting(updated);
+            toast({ type: "success", title: `Updated category "${categoryId}" from upstream` });
+          }}
         />
       )}
 

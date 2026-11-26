@@ -987,6 +987,7 @@ dependencies = [
  "hex",
  "libc",
  "omni-protocol",
+ "reqwest",
  "rusqlite",
  "serde",
  "serde_json",

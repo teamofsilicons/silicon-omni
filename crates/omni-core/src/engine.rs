@@ -1,7 +1,7 @@
 //! Top-level [`OmniEngine`] uniting Registry, Plugin Host, Session Conductors, and Trace Store.
 
-use std::collections::HashMap;
-use std::sync::Arc;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, OnceLock, Weak};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
@@ -9,19 +9,21 @@ use chrono::{DateTime, Utc};
 use futures::future::join_all;
 use omni_protocol::{
     AccountAuthReport, AccountLimitsReport, AccountRecord, AuthLogoutParams, AuthMethodDescriptor,
-    AuthStartParams, AuthStep, AuthSubmitParams, ConfigOptionChoice, CustomModelHint, DeliveryMode,
-    Event, InstalledPluginView, McpServerConfig, MeterState, ModelDescriptor, ModelTarget,
-    PermissionMode, PluginActionDescriptor, QuotaKind, RunActionParams, RunActionResult,
+    AuthStartParams, AuthStep, AuthSubmitParams, CanonicalModelInfo, CategoriesSyncReport,
+    ConfigOptionChoice, CustomModelHint, DeliveryMode, Event, InstalledPluginView, McpServerConfig,
+    MeterState, ModelDescriptor, ModelTarget, PermissionMode, PlanTier, PluginActionDescriptor,
+    QuotaKind, RouteResolution, RoutingConfig, RunActionParams, RunActionResult,
     SessionConfigOption, SessionMeta, SessionSummary, SessionUpdateParams, SystemPromptConfig,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::{Mutex, broadcast};
 
-use crate::conductor::{SessionBroadcast, SessionConductor};
+use crate::conductor::{RouteResolverFn, SessionBroadcast, SessionConductor};
 use crate::paths::{OmniPaths, atomic_write_private};
 use crate::plugin_client::PluginClientPool;
 use crate::registry::{LoadedPlugin, Registry};
+use crate::routing::{RoutingStore, classify_model_descriptor, detect_plan_tier, resolve_route};
 use crate::store::SessionStore;
 use crate::trace::{RequestTrace, TraceStore};
 
@@ -84,6 +86,12 @@ pub struct AccountModelEntry {
     pub account_label: String,
     pub plugin_id: String,
     pub model: ModelDescriptor,
+    /// Canonical 4-key classification (`family`, `name`, `version`, `fixed_effort`, `supports_fast_mode`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub canonical: Option<CanonicalModelInfo>,
+    /// Inferred or user-overridden plan tier (`20x > 10x > team > 1x > local > api`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_tier: Option<PlanTier>,
 }
 
 /// Per-account model-selection capabilities, including whether arbitrary / private custom model IDs
@@ -123,6 +131,8 @@ pub struct OmniEngine {
     pub store: SessionStore,
     pub plugins: PluginClientPool,
     pub traces: TraceStore,
+    pub routing: Arc<RoutingStore>,
+    self_weak: OnceLock<Weak<OmniEngine>>,
     pub started_at: std::time::Instant,
     sleep_after: Duration,
     connected_clients: AtomicUsize,
@@ -156,6 +166,7 @@ impl OmniEngine {
         let registry = Registry::new(paths.clone());
         let store = SessionStore::new(paths.clone());
         let traces = TraceStore::open(&paths)?;
+        let routing = Arc::new(RoutingStore::open(paths.clone()));
         let persisted_limits = load_persisted_limits_cache(&paths);
         let (dashboard_tx, _) = broadcast::channel(1024);
 
@@ -165,6 +176,8 @@ impl OmniEngine {
             store,
             plugins: PluginClientPool::new(),
             traces,
+            routing,
+            self_weak: OnceLock::new(),
             started_at: std::time::Instant::now(),
             sleep_after,
             connected_clients: AtomicUsize::new(0),
@@ -180,6 +193,8 @@ impl OmniEngine {
             limits_fetch_lock: Mutex::new(()),
             dashboard_tx,
         });
+
+        let _ = engine.self_weak.set(Arc::downgrade(&engine));
 
         // Background lifecycle supervisor:
         // - Transitions to Sleep mode when idle (no connected clients, no active turns) for `sleep_after`,
@@ -1091,7 +1106,9 @@ impl OmniEngine {
                 .iter()
                 .all(|a| cache.get(&a.id).is_some_and(|e| now < e.expires_at));
             if all_fresh {
-                return Ok(build_models_catalog(&accounts, &cache));
+                let lim_map = self.cached_limits_snapshot().await;
+                let routing_cfg = self.routing.get_config();
+                return Ok(build_models_catalog(&accounts, &cache, &lim_map, &routing_cfg));
             }
         }
 
@@ -1124,12 +1141,17 @@ impl OmniEngine {
                         let entries: Vec<AccountModelEntry> = res
                             .models
                             .into_iter()
-                            .map(|model| AccountModelEntry {
-                                spec: format!("{}/{}", acct.id, model.id),
-                                account_id: acct.id.clone(),
-                                account_label: acct.label.clone(),
-                                plugin_id: acct.plugin_id.clone(),
-                                model,
+                            .map(|model| {
+                                let canonical = classify_model_descriptor(&acct.plugin_id, &model);
+                                AccountModelEntry {
+                                    spec: format!("{}/{}", acct.id, model.id),
+                                    account_id: acct.id.clone(),
+                                    account_label: acct.label.clone(),
+                                    plugin_id: acct.plugin_id.clone(),
+                                    model,
+                                    canonical: Some(canonical),
+                                    plan_tier: None,
+                                }
                             })
                             .collect();
                         (acct.id, ttl, entries, allows_custom, custom_hints)
@@ -1155,7 +1177,116 @@ impl OmniEngine {
         }
 
         let cache = self.models_cache.lock().await;
-        Ok(build_models_catalog(&accounts, &cache))
+        let lim_map = self.cached_limits_snapshot().await;
+        let routing_cfg = self.routing.get_config();
+        Ok(build_models_catalog(&accounts, &cache, &lim_map, &routing_cfg))
+    }
+
+    async fn cached_limits_snapshot(&self) -> HashMap<String, AccountLimitsReport> {
+        self.limits_cache
+            .lock()
+            .await
+            .iter()
+            .map(|(k, v)| (k.clone(), v.report.clone()))
+            .collect()
+    }
+
+    // ---- Canonical Routing, Work Categories, Replacement Rules & Tiers ----
+
+    pub fn get_routing_config(&self) -> RoutingConfig {
+        self.routing.get_config()
+    }
+
+    pub fn update_routing_config(&self, cfg: RoutingConfig) -> Result<RoutingConfig, String> {
+        let updated = self.routing.update_config(cfg)?;
+        self.notify_state("routing");
+        Ok(updated)
+    }
+
+    pub fn reset_routing_category(&self, category_id: &str) -> Result<RoutingConfig, String> {
+        let updated = self.routing.reset_category(category_id)?;
+        self.notify_state("routing");
+        Ok(updated)
+    }
+
+    pub async fn sync_routing_categories(
+        &self,
+        override_url: Option<&str>,
+    ) -> Result<CategoriesSyncReport, String> {
+        let report = self.routing.sync_from_upstream(override_url).await?;
+        self.notify_state("routing");
+        Ok(report)
+    }
+
+    /// Resolve one or more canonical model selectors, work categories, or explicit `<account>/<model>`
+    /// specs into concrete ranked candidates using replacement rules, plan tiers (`20x > 10x > team > 1x > local > api`),
+    /// per-session round-robin, and live limits.
+    pub async fn resolve_route(
+        &self,
+        selectors: &[String],
+        effort: Option<&str>,
+        fast: Option<bool>,
+        advance_rr: bool,
+    ) -> Result<RouteResolution, String> {
+        let accounts = self.list_accounts()?;
+        let known_ids: HashSet<String> = accounts
+            .iter()
+            .filter(|a| a.enabled)
+            .map(|a| a.id.clone())
+            .collect();
+
+        // Populate limits lazily (uses per-provider TTL cache so repeated resolves are instant).
+        let limits_list = self.limits_cached(None, false).await.unwrap_or_default();
+        let limits_map: HashMap<String, AccountLimitsReport> = limits_list
+            .into_iter()
+            .map(|r| (r.account_id.clone(), r))
+            .collect();
+
+        let models = self.list_models_cached(None, false).await.unwrap_or_default();
+        let cfg = self.routing.get_config();
+
+        Ok(resolve_route(
+            selectors,
+            effort,
+            fast,
+            &models,
+            &known_ids,
+            &limits_map,
+            &cfg,
+            &self.routing,
+            advance_rr,
+        ))
+    }
+
+    /// Resolve selectors into `(primary_target, fallback_targets, full_resolution)`.
+    /// Returns a descriptive error if nothing in the list matches any available model/account.
+    pub async fn resolve_session_targets(
+        &self,
+        selectors: &[String],
+        effort: Option<&str>,
+        fast: Option<bool>,
+        advance_rr: bool,
+    ) -> Result<(ModelTarget, Vec<ModelTarget>, RouteResolution), String> {
+        let res = self
+            .resolve_route(selectors, effort, fast, advance_rr)
+            .await?;
+        if !res.matched || res.candidates.is_empty() {
+            return Err(res.error.unwrap_or_else(|| {
+                format!(
+                    "no available model matched [{}]",
+                    selectors.join(", ")
+                )
+            }));
+        }
+        let mut iter = res.candidates.iter().map(|c| ModelTarget {
+            account_id: c.account_id.clone(),
+            model: c.model.clone(),
+            effort: c.effort.clone(),
+            fast_mode: c.fast_mode,
+        });
+        let primary = iter.next().unwrap();
+        let fallbacks: Vec<ModelTarget> = iter.collect();
+        Ok((primary, fallbacks, res))
     }
 
     // ---- Sessions ----
@@ -1194,8 +1325,37 @@ impl OmniEngine {
         system_prompt: Option<SystemPromptConfig>,
         permission_mode: PermissionMode,
         delivery_mode: DeliveryMode,
+        active_target: Option<ModelTarget>,
+        fallback_targets: Vec<ModelTarget>,
+        mcp_servers: Vec<McpServerConfig>,
+    ) -> Result<Arc<SessionConductor>, String> {
+        self.create_session_with_route(
+            session_id,
+            title,
+            cwd,
+            system_prompt,
+            permission_mode,
+            delivery_mode,
+            active_target,
+            fallback_targets,
+            Vec::new(),
+            mcp_servers,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn create_session_with_route(
+        &self,
+        session_id: Option<String>,
+        title: Option<String>,
+        cwd: String,
+        system_prompt: Option<SystemPromptConfig>,
+        permission_mode: PermissionMode,
+        delivery_mode: DeliveryMode,
         mut active_target: Option<ModelTarget>,
         fallback_targets: Vec<ModelTarget>,
+        route_chain: Vec<String>,
         mcp_servers: Vec<McpServerConfig>,
     ) -> Result<Arc<SessionConductor>, String> {
         let cwd = crate::conductor::resolve_cwd(&cwd, false).unwrap_or(cwd);
@@ -1220,7 +1380,7 @@ impl OmniEngine {
 
         let meta = self
             .store
-            .create_session_full(
+            .create_session_with_route(
                 session_id,
                 title,
                 cwd,
@@ -1229,6 +1389,7 @@ impl OmniEngine {
                 delivery_mode,
                 active_target,
                 fallback_targets,
+                route_chain,
                 mcp_servers,
             )
             .map_err(|e| e.to_string())?;
@@ -1348,6 +1509,35 @@ impl OmniEngine {
             self.plugins.clone(),
             self.traces.clone(),
         );
+        if let Some(weak_eng) = self.self_weak.get().cloned() {
+            let resolver: RouteResolverFn = Arc::new(move |selectors, effort, fast| {
+                let weak_eng = weak_eng.clone();
+                Box::pin(async move {
+                    let Some(eng) = weak_eng.upgrade() else {
+                        return Err("omni engine shut down".to_owned());
+                    };
+                    let res = eng
+                        .resolve_route(&selectors, effort.as_deref(), fast, false)
+                        .await?;
+                    if !res.matched || res.candidates.is_empty() {
+                        return Err(res
+                            .error
+                            .unwrap_or_else(|| "no matching model candidate available".to_owned()));
+                    }
+                    Ok(res
+                        .candidates
+                        .into_iter()
+                        .map(|c| ModelTarget {
+                            account_id: c.account_id,
+                            model: c.model,
+                            effort: c.effort,
+                            fast_mode: c.fast_mode,
+                        })
+                        .collect())
+                })
+            });
+            conductor.set_route_resolver(Some(resolver)).await;
+        }
         // Forward both live ACP stream chunks and committed canonical events to the dashboard WS.
         let mut rx = conductor.subscribe();
         let dash_tx = self.dashboard_tx.clone();
@@ -1394,14 +1584,35 @@ impl OmniEngine {
 
     pub async fn session_config_options(&self, meta: &SessionMeta) -> Vec<SessionConfigOption> {
         let models = self.list_models(None).await.unwrap_or_default();
-        let mut model_choices: Vec<ConfigOptionChoice> = models
-            .into_iter()
-            .map(|m| ConfigOptionChoice {
+        let mut model_choices: Vec<ConfigOptionChoice> = Vec::new();
+        let routing_cfg = self.routing.get_config();
+        for cat in routing_cfg.categories.values() {
+            model_choices.push(ConfigOptionChoice {
+                value: cat.id.clone(),
+                name: format!("Category: {}", cat.label),
+                description: Some(format!(
+                    "{} ({})",
+                    cat.description,
+                    cat.models.join(" -> ")
+                )),
+            });
+        }
+        model_choices.extend(models.into_iter().map(|m| {
+            let tier_str = m
+                .plan_tier
+                .map(|t| format!(" · {}", t.as_str()))
+                .unwrap_or_default();
+            let canon_str = m
+                .canonical
+                .as_ref()
+                .map(|c| format!(" · {}", c.canonical_id))
+                .unwrap_or_default();
+            ConfigOptionChoice {
                 value: m.spec,
                 name: format!("{} ({})", m.model.name, m.account_label),
-                description: Some(format!("plugin: {}", m.plugin_id)),
-            })
-            .collect();
+                description: Some(format!("plugin: {}{}{}", m.plugin_id, tier_str, canon_str)),
+            }
+        }));
         let current_model = meta
             .active_target
             .as_ref()
@@ -1552,12 +1763,27 @@ impl OmniEngine {
 fn build_models_catalog(
     accounts: &[AccountRecord],
     cache: &HashMap<String, CachedModelsEntry>,
+    limits_map: &HashMap<String, AccountLimitsReport>,
+    routing_cfg: &RoutingConfig,
 ) -> ModelsCatalogReport {
     let mut models = Vec::new();
     let mut providers = Vec::with_capacity(accounts.len());
     for acct in accounts {
+        let lim = limits_map.get(&acct.id);
         if let Some(entry) = cache.get(&acct.id) {
-            models.extend(entry.entries.iter().cloned());
+            for item in &entry.entries {
+                let mut cloned = item.clone();
+                let is_local = cloned.canonical.as_ref().is_some_and(|c| c.is_local);
+                cloned.plan_tier = Some(detect_plan_tier(
+                    &acct.id,
+                    &acct.plugin_id,
+                    cloned.model.slot.as_deref(),
+                    is_local,
+                    lim,
+                    routing_cfg,
+                ));
+                models.push(cloned);
+            }
             providers.push(ProviderModelCapabilities {
                 account_id: acct.id.clone(),
                 account_label: acct.label.clone(),
