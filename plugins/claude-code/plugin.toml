@@ -1,0 +1,20 @@
+id = "claude-code"
+name = "Claude Code"
+version = "0.1.0"
+protocol_version = 1
+entrypoint = "./omni-plugin-claude-code"
+description = "Drives Claude Code over ACP (native claude-agent-acp or built-in stream-json ACP bridge) with multi-account CLAUDE_CONFIG_DIR isolation, OAuth & API key auth, 5h/7d usage limits, and native JSONL session seeding."
+isolation = "account_dir"
+
+[capabilities]
+multi_account = true
+multi_auth_slots = false
+system_prompt_override = true
+mid_turn_steer = false
+native_seed = true
+custom_block_transform = false
+limits = true
+
+[harness]
+binary = "claude"
+install_hint = "Install Claude Code (`claude`) and optionally `@zed-industries/claude-agent-acp`."

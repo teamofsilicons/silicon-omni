@@ -1,29 +1,53 @@
 [workspace]
-resolver = "3"
+resolver = "2"
 members = [
+    "crates/omni-protocol",
+    "crates/omni-plugin-sdk",
     "crates/omni-core",
-    "crates/omni-daemon",
-    "crates/omni-client",
+    "crates/omni-dashboard",
     "crates/omni-cli",
+    "plugins/mock",
+    "plugins/claude-code",
+    "plugins/codex",
+    "plugins/antigravity",
+    "plugins/opencode",
+    "plugins/pi",
 ]
 
 [workspace.package]
-version = "0.10.5"
+version = "0.1.0"
 edition = "2024"
-rust-version = "1.88"
 license = "MIT"
 repository = "https://github.com/teamofsilicons/silicon-omni"
-homepage = "https://omni.teamofsilicons.com"
-readme = "README.md"
 
 [workspace.dependencies]
-omni-core = { path = "crates/omni-core", version = "0.10.5" }
-silicon-omni = { path = "crates/omni-client", version = "0.10.5" }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+anyhow = "1.0"
+async-trait = "0.1"
+axum = { version = "0.8", features = ["ws"] }
+base64 = "0.22"
+chrono = { version = "0.4", features = ["serde"] }
+clap = { version = "4.6", features = ["derive"] }
+futures = "0.3"
+hex = "0.4"
 libc = "0.2"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+rusqlite = { version = "0.37", features = ["bundled"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+tempfile = "3"
+thiserror = "2.0"
+tokio = { version = "1", features = ["full"] }
+tokio-stream = "0.1"
+tokio-util = "0.7"
+toml = "0.8"
+tower-http = { version = "0.6", features = ["cors", "trace"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+url = "2.5"
+uuid = { version = "1", features = ["v4", "v7"] }
 
-[profile.release]
-lto = true
-codegen-units = 1
-strip = true
+omni-protocol = { path = "crates/omni-protocol" }
+omni-plugin-sdk = { path = "crates/omni-plugin-sdk" }
+omni-core = { path = "crates/omni-core" }
+omni-dashboard = { path = "crates/omni-dashboard" }

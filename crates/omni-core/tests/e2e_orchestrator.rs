@@ -1,0 +1,1161 @@
+//! End-to-end integration tests exercising the complete Omni v2 stack with the real
+//! out-of-process `omni-plugin-mock` binary:
+//!
+//! - Out-of-process plugin install & health check
+//! - Multi-account creation & schema-driven auth wizard (API key + OAuth)
+//! - Normalized usage limits across accounts
+//! - Northbound ACP v1 server (`initialize`, `session/new`, `session/prompt`, `session/set_config_option`, `session/load`)
+//! - Custom system prompt overwrite & default `allow_all` permission auto-approval
+//! - Mid-conversation switching `acct-a -> acct-b -> acct-a` with Omni-owned block transform,
+//!   native delta seeding, and re-attachment to `acct-a`'s original `native_session_id`
+//! - Immediate mid-turn injection (cancel-and-resend preemption without waiting for slow turn)
+
+use std::fs;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use omni_core::acp_server::AcpConnection;
+use omni_core::{OmniEngine, OmniPaths};
+use omni_protocol::{AuthStatus, AuthStep, EventPayload, RpcMessage};
+use serde_json::{Value, json};
+use tokio::sync::mpsc;
+
+fn mock_plugin_binary() -> PathBuf {
+    // Workspace target/debug/omni-plugin-mock built alongside integration tests.
+    let exe = std::env::current_exe().unwrap();
+    let target_dir = exe
+        .parent()
+        .and_then(|p| p.parent())
+        .expect("target/debug dir");
+    let bin = target_dir.join("omni-plugin-mock");
+    assert!(
+        bin.is_file(),
+        "expected compiled mock plugin binary at {}; run `cargo build --bin omni-plugin-mock` first",
+        bin.display()
+    );
+    bin
+}
+
+fn stage_mock_plugin_dir(root: &std::path::Path) -> PathBuf {
+    let dir = root.join("mock-plugin-pkg");
+    fs::create_dir_all(&dir).unwrap();
+    let bin = mock_plugin_binary();
+    let dest_bin = dir.join("omni-plugin-mock");
+    fs::copy(&bin, &dest_bin).unwrap();
+    let manifest = r#"
+id = "mock"
+name = "Mock ACP Harness"
+version = "0.1.0"
+protocol_version = 1
+entrypoint = "./omni-plugin-mock"
+isolation = "account_dir"
+
+[capabilities]
+multi_account = true
+multi_auth_slots = false
+system_prompt_override = true
+mid_turn_steer = false
+native_seed = true
+custom_block_transform = true
+limits = true
+"#;
+    fs::write(dir.join("plugin.toml"), manifest).unwrap();
+    dir
+}
+
+async fn rpc_call(
+    conn: &Arc<AcpConnection>,
+    rx: &mut mpsc::UnboundedReceiver<String>,
+    id: i64,
+    method: &str,
+    params: Value,
+) -> (Value, Vec<Value>) {
+    let req = json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "method": method,
+        "params": params,
+    });
+    conn.handle_line(req.to_string());
+
+    let mut notifications = Vec::new();
+    let result = tokio::time::timeout(Duration::from_secs(15), async {
+        while let Some(line) = rx.recv().await {
+            match RpcMessage::parse_line(&line).unwrap() {
+                RpcMessage::Notification(n) => {
+                    notifications.push(serde_json::to_value(n).unwrap());
+                }
+                RpcMessage::Response(r) if r.id == id.into() => {
+                    if let Some(err) = r.error {
+                        panic!("RPC `{method}` returned error: {err:?}");
+                    }
+                    return r.result.unwrap_or(Value::Null);
+                }
+                _ => {}
+            }
+        }
+        panic!("ACP channel closed before response for `{method}`");
+    })
+    .await
+    .expect("RPC call timed out");
+
+    (result, notifications)
+}
+
+#[tokio::test]
+async fn end_to_end_multi_account_switching_seeding_and_immediate_inject() {
+    let tmp = tempfile::tempdir().unwrap();
+    let engine = OmniEngine::open(OmniPaths::new(tmp.path().join("omni-home"))).unwrap();
+
+    // 1. Install out-of-process mock plugin.
+    let pkg_dir = stage_mock_plugin_dir(tmp.path());
+    let installed = engine
+        .install_plugin(pkg_dir.to_str().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(installed.manifest.id, "mock");
+    assert!(installed.health.ready);
+
+    // 2. Create two isolated accounts on the SAME plugin & authenticate each with a different flow.
+    engine
+        .create_account("acct-a".into(), "mock".into(), Some("Claude-like Account".into()))
+        .unwrap();
+    engine
+        .create_account("acct-b".into(), "mock".into(), Some("Agy-like Account".into()))
+        .unwrap();
+
+    // Authenticate acct-a via FormStep (API key).
+    let step = engine
+        .auth_start("acct-a", "mock".into(), "api_key".into())
+        .await
+        .unwrap();
+    let step_id = match step {
+        AuthStep::Form { step_id, fields, .. } => {
+            assert_eq!(fields[0].name, "api_key");
+            step_id
+        }
+        other => panic!("expected Form step, got {other:?}"),
+    };
+    let done = engine
+        .auth_submit("acct-a", step_id, json!({ "api_key": "sk-test-12345" }))
+        .await
+        .unwrap();
+    assert!(matches!(
+        done,
+        AuthStep::Done {
+            status: AuthStatus::Authenticated,
+            ..
+        }
+    ));
+
+    // Authenticate acct-b via OAuthStep (paste code).
+    let step_b = engine
+        .auth_start("acct-b", "mock".into(), "oauth".into())
+        .await
+        .unwrap();
+    let step_b_id = match step_b {
+        AuthStep::OAuth { step_id, .. } => step_id,
+        other => panic!("expected OAuth step, got {other:?}"),
+    };
+    let done_b = engine
+        .auth_submit("acct-b", step_b_id, json!({ "code": "oauth-code-99" }))
+        .await
+        .unwrap();
+    assert!(matches!(
+        done_b,
+        AuthStep::Done {
+            status: AuthStatus::Authenticated,
+            ..
+        }
+    ));
+
+    // Verify normalized limits across both accounts.
+    let limits = engine.limits(None).await.unwrap();
+    assert_eq!(limits.len(), 2);
+    assert!(limits.iter().all(|l| l.authenticated && l.meters.len() == 2));
+
+    // 3. Connect via Northbound ACP v1 server.
+    let (out_tx, mut out_rx) = mpsc::unbounded_channel::<String>();
+    let conn = AcpConnection::new(Arc::clone(&engine), out_tx);
+
+    let (init_res, _) = rpc_call(
+        &conn,
+        &mut out_rx,
+        1,
+        "initialize",
+        json!({ "protocolVersion": 1, "clientCapabilities": {} }),
+    )
+    .await;
+    assert_eq!(init_res["protocolVersion"], 1);
+    assert_eq!(init_res["agentCapabilities"]["loadSession"], true);
+
+    // Create session with custom system prompt (overwrite default) on acct-a/mock-smart.
+    let (new_res, _) = rpc_call(
+        &conn,
+        &mut out_rx,
+        2,
+        "session/new",
+        json!({
+            "cwd": tmp.path().display().to_string(),
+            "mcpServers": [],
+            "systemPrompt": "Use reply tool for user output.",
+            "_meta": { "omni": { "model": "acct-a/mock-smart" } }
+        }),
+    )
+    .await;
+    let session_id = new_res["sessionId"].as_str().unwrap().to_owned();
+
+    // 4. Turn 1 on acct-a: triggers thought + tool_call + permission request (auto-approved!) + streaming text.
+    let (t1_res, t1_notifs) = rpc_call(
+        &conn,
+        &mut out_rx,
+        3,
+        "session/prompt",
+        json!({
+            "sessionId": session_id,
+            "prompt": [{ "type": "text", "text": "make the buttons red" }]
+        }),
+    )
+    .await;
+    assert_eq!(t1_res["stopReason"], "end_turn");
+    assert!(
+        t1_notifs.iter().any(|n| n["params"]["update"]["sessionUpdate"] == "tool_call"),
+        "expected streamed tool_call update"
+    );
+    assert!(
+        t1_notifs
+            .iter()
+            .any(|n| n["params"]["update"]["sessionUpdate"] == "agent_message_chunk"),
+        "expected streamed text chunk"
+    );
+
+    let meta_after_t1 = engine.load_session(&session_id).await.unwrap().meta_snapshot().await;
+    let acct_a_native_id = meta_after_t1.bindings["acct-a"].native_session_id.clone();
+    assert!(!acct_a_native_id.is_empty());
+
+    // 5. Switch model mid-conversation to acct-b/mock-fast.
+    let _ = rpc_call(
+        &conn,
+        &mut out_rx,
+        4,
+        "session/set_config_option",
+        json!({
+            "sessionId": session_id,
+            "configId": "model",
+            "value": "acct-b/mock-fast"
+        }),
+    )
+    .await;
+
+    let (t2_res, t2_notifs) = rpc_call(
+        &conn,
+        &mut out_rx,
+        5,
+        "session/prompt",
+        json!({
+            "sessionId": session_id,
+            "prompt": [{ "type": "text", "text": "which all buttons were they?" }]
+        }),
+    )
+    .await;
+    assert_eq!(t2_res["stopReason"], "end_turn");
+    let t2_text: String = t2_notifs
+        .iter()
+        .filter_map(|n| {
+            let u = &n["params"]["update"];
+            (u["sessionUpdate"] == "agent_message_chunk")
+                .then(|| u["content"]["text"].as_str())
+                .flatten()
+        })
+        .collect();
+    assert!(
+        t2_text.contains("mockNativeTool") && t2_text.contains("PrimaryButton"),
+        "acct-b should have received Omni-transformed + natively seeded history from acct-a; got: {t2_text}"
+    );
+    assert!(
+        t2_text.contains("sp=Use reply tool for user output."),
+        "custom system prompt should carry across provider switch; got: {t2_text}"
+    );
+
+    // 6. Switch BACK to acct-a/mock-smart -> MUST re-attach to acct-a's existing native_session_id
+    //    and delta-seed only what happened on acct-b!
+    let _ = rpc_call(
+        &conn,
+        &mut out_rx,
+        6,
+        "session/set_config_option",
+        json!({
+            "sessionId": session_id,
+            "configId": "model",
+            "value": "acct-a/mock-smart"
+        }),
+    )
+    .await;
+    let (t3_res, t3_notifs) = rpc_call(
+        &conn,
+        &mut out_rx,
+        7,
+        "session/prompt",
+        json!({
+            "sessionId": session_id,
+            "prompt": [{ "type": "text", "text": "confirm we are back on acct-a" }]
+        }),
+    )
+    .await;
+    assert_eq!(t3_res["stopReason"], "end_turn");
+    let t3_text: String = t3_notifs
+        .iter()
+        .filter_map(|n| {
+            let u = &n["params"]["update"];
+            (u["sessionUpdate"] == "agent_message_chunk")
+                .then(|| u["content"]["text"].as_str())
+                .flatten()
+        })
+        .collect();
+    assert!(
+        t3_text.contains(&format!("ns={acct_a_native_id}")),
+        "expected re-attachment to original acct-a native session `{acct_a_native_id}`; got: {t3_text}"
+    );
+    assert!(
+        t3_text.contains("which all buttons were they?"),
+        "acct-a should have received delta seed from acct-b; got: {t3_text}"
+    );
+
+    // 7. Immediate mid-turn injection: fire a slow turn and immediately send a second prompt!
+    conn.handle_line(
+        json!({
+            "jsonrpc": "2.0",
+            "id": 8,
+            "method": "session/prompt",
+            "params": {
+                "sessionId": session_id,
+                "prompt": [{ "type": "text", "text": "do a slow task" }]
+            }
+        })
+        .to_string(),
+    );
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    conn.handle_line(
+        json!({
+            "jsonrpc": "2.0",
+            "id": 9,
+            "method": "session/prompt",
+            "params": {
+                "sessionId": session_id,
+                "prompt": [{ "type": "text", "text": "urgent immediate message" }]
+            }
+        })
+        .to_string(),
+    );
+
+    let mut resp8: Option<Value> = None;
+    let mut resp9: Option<Value> = None;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while resp8.is_none() || resp9.is_none() {
+            let line = out_rx.recv().await.unwrap();
+            if let Ok(RpcMessage::Response(r)) = RpcMessage::parse_line(&line) {
+                if r.id == 8.into() {
+                    resp8 = r.result;
+                } else if r.id == 9.into() {
+                    resp9 = r.result;
+                }
+            }
+        }
+    })
+    .await
+    .expect("mid-turn inject + preemption should finish well under 3s slow timer");
+
+    assert_eq!(resp8.as_ref().unwrap()["stopReason"], "cancelled");
+    assert_eq!(
+        resp8.as_ref().unwrap()["_meta"]["omni"]["reason"],
+        "preempted_by_inject"
+    );
+    assert_eq!(resp9.as_ref().unwrap()["stopReason"], "end_turn");
+
+    // 8. Verify canonical session log and traces.
+    let events = engine.read_session_events(&session_id, None).unwrap();
+    assert!(events.iter().any(|e| matches!(e.payload, EventPayload::ToolCall { .. })));
+    assert!(events.iter().any(|e| matches!(e.payload, EventPayload::ToolResult { .. })));
+    let traces = engine.traces.list(Some(&session_id), 50);
+    assert!(traces.len() >= 4, "expected recorded turn traces");
+
+    // 9. Verify session/load replays canonical superset history on a fresh ACP connection.
+    let (out_tx2, mut out_rx2) = mpsc::unbounded_channel::<String>();
+    let conn2 = AcpConnection::new(Arc::clone(&engine), out_tx2);
+    let (_, replay_notifs) = rpc_call(
+        &conn2,
+        &mut out_rx2,
+        1,
+        "session/load",
+        json!({
+            "sessionId": session_id,
+            "cwd": tmp.path().display().to_string(),
+            "mcpServers": []
+        }),
+    )
+    .await;
+    assert!(
+        replay_notifs.len() >= 6,
+        "expected session/load to replay canonical history updates, got {}",
+        replay_notifs.len()
+    );
+
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn large_system_prompt_travels_over_acp_and_file_without_arg_max_failure() {
+    let tmp = tempfile::tempdir().unwrap();
+    let engine = OmniEngine::open(OmniPaths::new(tmp.path().join("omni-home"))).unwrap();
+    let pkg_dir = stage_mock_plugin_dir(tmp.path());
+    engine.install_plugin(pkg_dir.to_str().unwrap()).await.unwrap();
+    engine
+        .create_account("acct-big".into(), "mock".into(), None)
+        .unwrap();
+
+    // 300 KB system prompt — exceeds macOS ARG_MAX (256 KB) if passed via CLI argv!
+    let huge_prompt = format!("PREFIX-{}SUFFIX", "x".repeat(300 * 1024));
+
+    let (out_tx, mut out_rx) = mpsc::unbounded_channel::<String>();
+    let conn = AcpConnection::new(Arc::clone(&engine), out_tx);
+    let _ = rpc_call(
+        &conn,
+        &mut out_rx,
+        1,
+        "initialize",
+        json!({ "protocolVersion": 1, "clientCapabilities": {} }),
+    )
+    .await;
+    let (new_res, _) = rpc_call(
+        &conn,
+        &mut out_rx,
+        2,
+        "session/new",
+        json!({
+            "cwd": tmp.path().display().to_string(),
+            "mcpServers": [],
+            "systemPrompt": huge_prompt,
+            "_meta": { "omni": { "model": "acct-big/mock-smart" } }
+        }),
+    )
+    .await;
+    let sid = new_res["sessionId"].as_str().unwrap().to_owned();
+    let (res, notifs) = rpc_call(
+        &conn,
+        &mut out_rx,
+        3,
+        "session/prompt",
+        json!({
+            "sessionId": sid,
+            "prompt": [{ "type": "text", "text": "ping" }]
+        }),
+    )
+    .await;
+    assert_eq!(res["stopReason"], "end_turn");
+    let text: String = notifs
+        .iter()
+        .filter_map(|n| {
+            let u = &n["params"]["update"];
+            (u["sessionUpdate"] == "agent_message_chunk")
+                .then(|| u["content"]["text"].as_str())
+                .flatten()
+        })
+        .collect();
+    assert!(text.contains("sp=PREFIX-") && text.contains("SUFFIX"));
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn permission_forwarding_fork_delete_failover_and_prewarm() {
+    let tmp = tempfile::tempdir().unwrap();
+    let engine = OmniEngine::open(OmniPaths::new(tmp.path().join("omni-home"))).unwrap();
+    let pkg_dir = stage_mock_plugin_dir(tmp.path());
+    engine.install_plugin(pkg_dir.to_str().unwrap()).await.unwrap();
+    engine
+        .create_account("acct-primary".into(), "mock".into(), Some("Primary".into()))
+        .unwrap();
+    engine
+        .create_account("acct-backup".into(), "mock".into(), Some("Backup".into()))
+        .unwrap();
+
+    // Authenticate both accounts so recommend_account ranks them.
+    for (aid, quota) in [("acct-primary", 85), ("acct-backup", 10)] {
+        let step = engine
+            .auth_start(aid, "mock".into(), "api_key".into())
+            .await
+            .unwrap();
+        let step_id = match step {
+            AuthStep::Form { step_id, .. } => step_id,
+            _ => panic!("expected form"),
+        };
+        engine
+            .auth_submit(aid, step_id, json!({ "api_key": "sk-ok-123456" }))
+            .await
+            .unwrap();
+        engine
+            .run_plugin_action("mock", "set_quota".into(), Some(aid), json!({ "used_percent": quota }))
+            .await
+            .unwrap();
+    }
+
+    let (out_tx, mut out_rx) = mpsc::unbounded_channel::<String>();
+    let conn = AcpConnection::new(Arc::clone(&engine), out_tx);
+    let _ = rpc_call(
+        &conn,
+        &mut out_rx,
+        1,
+        "initialize",
+        json!({ "protocolVersion": 1, "clientCapabilities": {} }),
+    )
+    .await;
+
+    // 1. Account recommendation should prefer `acct-backup` (90% free) over `acct-primary` (15% free).
+    let (rec, _) = rpc_call(
+        &conn,
+        &mut out_rx,
+        2,
+        "_omni/accounts/recommend",
+        json!({ "force": true }),
+    )
+    .await;
+    assert_eq!(rec["recommended"]["accountId"], "acct-backup");
+
+    // 2. Bidirectional PermissionMode::Forward round-trip!
+    let (new_res, _) = rpc_call(
+        &conn,
+        &mut out_rx,
+        3,
+        "session/new",
+        json!({
+            "cwd": tmp.path().display().to_string(),
+            "mcpServers": [],
+            "_meta": {
+                "omni": {
+                    "title": "Supervised Session",
+                    "model": "acct-primary/mock-smart",
+                    "permissionMode": "forward",
+                    "fallbackTargets": ["acct-backup/mock-fast"]
+                }
+            }
+        }),
+    )
+    .await;
+    let sid = new_res["sessionId"].as_str().unwrap().to_owned();
+
+    // Pre-warm the session harness and verify warmHarnesses >= 1 in _omni/metrics.
+    let (warm_res, _) = rpc_call(&conn, &mut out_rx, 4, "_omni/sessions/warm", json!({ "sessionId": sid })).await;
+    assert_eq!(warm_res["warmed"], true);
+    let (metrics, _) = rpc_call(&conn, &mut out_rx, 5, "_omni/metrics", json!({})).await;
+    assert!(metrics["warmHarnesses"].as_u64().unwrap_or(0) >= 1);
+
+    // Trigger a tool call while in `forward` mode and answer Omni's northbound `session/request_permission`!
+    conn.handle_line(
+        json!({
+            "jsonrpc": "2.0",
+            "id": 6,
+            "method": "session/prompt",
+            "params": {
+                "sessionId": sid,
+                "prompt": [{ "type": "text", "text": "use tool to edit button" }]
+            }
+        })
+        .to_string(),
+    );
+
+    let mut saw_perm_request = false;
+    let mut prompt_resp: Option<Value> = None;
+    tokio::time::timeout(Duration::from_secs(15), async {
+        while prompt_resp.is_none() {
+            let line = out_rx.recv().await.unwrap();
+            match RpcMessage::parse_line(&line).unwrap() {
+                RpcMessage::Request(srv_req)
+                    if srv_req.method == "session/request_permission" =>
+                {
+                    saw_perm_request = true;
+                    let params = srv_req.params.unwrap();
+                    assert_eq!(params["sessionId"], sid);
+                    let opt_id = params["options"][0]["optionId"].as_str().unwrap().to_owned();
+                    conn.handle_line(
+                        json!({
+                            "jsonrpc": "2.0",
+                            "id": srv_req.id,
+                            "result": { "outcome": { "outcome": "selected", "optionId": opt_id } }
+                        })
+                        .to_string(),
+                    );
+                }
+                RpcMessage::Response(r) if r.id == 6.into() => {
+                    prompt_resp = Some(r.result.unwrap());
+                }
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("forwarded permission prompt should complete once approved");
+    assert!(saw_perm_request, "expected Omni to forward session/request_permission to client");
+    assert_eq!(prompt_resp.unwrap()["stopReason"], "end_turn");
+
+    // 3. Automatic failover: switch primary to `acct-primary/mock-fail-429`; fallback `acct-backup/mock-fast` succeeds!
+    let _ = rpc_call(
+        &conn,
+        &mut out_rx,
+        7,
+        "session/set_config_option",
+        json!({ "sessionId": sid, "configId": "model", "value": "acct-primary/mock-fail-429" }),
+    )
+    .await;
+    let (fo_res, _) = rpc_call(
+        &conn,
+        &mut out_rx,
+        8,
+        "session/prompt",
+        json!({
+            "sessionId": sid,
+            "prompt": [{ "type": "text", "text": "hello after 429 failover" }]
+        }),
+    )
+    .await;
+    assert_eq!(fo_res["stopReason"], "end_turn");
+    assert_eq!(fo_res["_meta"]["omni"]["failover"]["to"], "acct-backup/mock-fast");
+
+    // 4. Fork session onto acct-primary/mock-smart and verify history carries over independently.
+    let (fork_res, _) = rpc_call(
+        &conn,
+        &mut out_rx,
+        9,
+        "_omni/sessions/fork",
+        json!({
+            "sessionId": sid,
+            "model": "acct-primary/mock-smart",
+            "title": "Forked Branch"
+        }),
+    )
+    .await;
+    let forked_id = fork_res["sessionId"].as_str().unwrap().to_owned();
+    assert_ne!(forked_id, sid);
+    assert_eq!(fork_res["meta"]["title"], "Forked Branch");
+
+    let (fork_turn, fork_notifs) = rpc_call(
+        &conn,
+        &mut out_rx,
+        10,
+        "session/prompt",
+        json!({
+            "sessionId": forked_id,
+            "prompt": [{ "type": "text", "text": "check forked history" }]
+        }),
+    )
+    .await;
+    assert_eq!(fork_turn["stopReason"], "end_turn");
+    let fork_text: String = fork_notifs
+        .iter()
+        .filter_map(|n| {
+            let u = &n["params"]["update"];
+            (u["sessionUpdate"] == "agent_message_chunk")
+                .then(|| u["content"]["text"].as_str())
+                .flatten()
+        })
+        .collect();
+    assert!(
+        fork_text.contains("hello after 429 failover"),
+        "forked session should seed parent history; got: {fork_text}"
+    );
+
+    // 5. Delete both sessions and verify warm harnesses & disk state are cleaned up.
+    let _ = rpc_call(&conn, &mut out_rx, 11, "_omni/sessions/delete", json!({ "sessionId": sid })).await;
+    let _ = rpc_call(&conn, &mut out_rx, 12, "_omni/sessions/delete", json!({ "sessionId": forked_id })).await;
+    let (list_after, _) = rpc_call(&conn, &mut out_rx, 13, "_omni/sessions/list", json!({})).await;
+    assert_eq!(list_after.as_array().unwrap().len(), 0);
+    let (metrics_after, _) = rpc_call(&conn, &mut out_rx, 14, "_omni/metrics", json!({})).await;
+    assert_eq!(metrics_after["warmHarnesses"], 0);
+
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn custom_session_id_and_live_rename_preserves_native_bindings() {
+    let tmp = tempfile::tempdir().unwrap();
+    let engine = OmniEngine::open(OmniPaths::new(tmp.path().join("omni-home"))).unwrap();
+    let pkg_dir = stage_mock_plugin_dir(tmp.path());
+    engine.install_plugin(pkg_dir.to_str().unwrap()).await.unwrap();
+    engine
+        .create_account("acct-a".into(), "mock".into(), Some("Mock A".into()))
+        .unwrap();
+
+    let (out_tx, mut out_rx) = mpsc::unbounded_channel::<String>();
+    let conn = AcpConnection::new(Arc::clone(&engine), out_tx);
+    let _ = rpc_call(
+        &conn,
+        &mut out_rx,
+        1,
+        "initialize",
+        json!({ "protocolVersion": 1, "clientCapabilities": {} }),
+    )
+    .await;
+
+    // 1. Create a session with a custom username ID (`alice`).
+    let (new_res, _) = rpc_call(
+        &conn,
+        &mut out_rx,
+        2,
+        "session/new",
+        json!({
+            "cwd": tmp.path().display().to_string(),
+            "mcpServers": [],
+            "_meta": {
+                "omni": {
+                    "sessionId": "alice",
+                    "model": "acct-a/mock-smart"
+                }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(new_res["sessionId"], "alice");
+
+    // Duplicate custom session ID must be rejected cleanly without overwriting.
+    conn.handle_line(
+        json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "session/new",
+            "params": {
+                "cwd": tmp.path().display().to_string(),
+                "mcpServers": [],
+                "_meta": { "omni": { "sessionId": "alice", "model": "acct-a/mock-smart" } }
+            }
+        })
+        .to_string(),
+    );
+    let dup_line = tokio::time::timeout(Duration::from_secs(5), out_rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    let dup_json: Value = serde_json::from_str(&dup_line).unwrap();
+    assert!(
+        dup_json.get("error").is_some(),
+        "expected error on duplicate sessionId, got: {dup_json}"
+    );
+
+    // 2. Run a turn on `alice` to bind a native harness session and warm it.
+    let (t1, _) = rpc_call(
+        &conn,
+        &mut out_rx,
+        4,
+        "session/prompt",
+        json!({
+            "sessionId": "alice",
+            "prompt": [{ "type": "text", "text": "remember secret-42" }]
+        }),
+    )
+    .await;
+    assert_eq!(t1["stopReason"], "end_turn");
+
+    let (insp1, _) = rpc_call(
+        &conn,
+        &mut out_rx,
+        5,
+        "_omni/sessions/inspect",
+        json!({ "sessionId": "alice" }),
+    )
+    .await;
+    let native_id_before = insp1["meta"]["bindings"]["acct-a"]["nativeSessionId"]
+        .as_str()
+        .expect("acct-a binding should exist")
+        .to_owned();
+
+    // 3. Rename `alice` -> `alice-archive-2026-11-25` while warm harness is alive.
+    let (ren_res, _) = rpc_call(
+        &conn,
+        &mut out_rx,
+        6,
+        "_omni/sessions/rename",
+        json!({
+            "sessionId": "alice",
+            "newSessionId": "alice-archive-2026-11-25"
+        }),
+    )
+    .await;
+    assert_eq!(ren_res["sessionId"], "alice-archive-2026-11-25");
+    assert_eq!(ren_res["previousSessionId"], "alice");
+    assert_eq!(
+        ren_res["meta"]["bindings"]["acct-a"]["nativeSessionId"],
+        native_id_before
+    );
+
+    // 4. Send a follow-up prompt to `alice-archive-2026-11-25` and confirm:
+    //    - Streaming `session/update` notifications carry the NEW session ID
+    //    - The exact same native binding & warm harness are reused seamlessly
+    let (t2, t2_notifs) = rpc_call(
+        &conn,
+        &mut out_rx,
+        7,
+        "session/prompt",
+        json!({
+            "sessionId": "alice-archive-2026-11-25",
+            "prompt": [{ "type": "text", "text": "still mapped?" }]
+        }),
+    )
+    .await;
+    assert_eq!(t2["stopReason"], "end_turn");
+    assert!(
+        !t2_notifs.is_empty()
+            && t2_notifs
+                .iter()
+                .all(|n| n["params"]["sessionId"] == "alice-archive-2026-11-25"),
+        "all live stream updates after rename must carry new sessionId: {t2_notifs:?}"
+    );
+    let (insp2, _) = rpc_call(
+        &conn,
+        &mut out_rx,
+        8,
+        "_omni/sessions/inspect",
+        json!({ "sessionId": "alice-archive-2026-11-25" }),
+    )
+    .await;
+    assert_eq!(
+        insp2["meta"]["bindings"]["acct-a"]["nativeSessionId"],
+        native_id_before
+    );
+
+    // 5. Creating a brand-new `alice` session now succeeds cleanly with empty history!
+    let (fresh_alice, _) = rpc_call(
+        &conn,
+        &mut out_rx,
+        9,
+        "session/new",
+        json!({
+            "cwd": tmp.path().display().to_string(),
+            "mcpServers": [],
+            "_meta": {
+                "omni": {
+                    "sessionId": "alice",
+                    "model": "acct-a/mock-smart"
+                }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(fresh_alice["sessionId"], "alice");
+    let (list, _) = rpc_call(&conn, &mut out_rx, 10, "_omni/sessions/list", json!({})).await;
+    assert_eq!(list.as_array().unwrap().len(), 2);
+
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn detached_turn_sleep_wake_ping_and_provider_ttl_cache() {
+    use omni_core::acp_server::serve_acp_stream;
+    use omni_core::engine::PowerState;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    let tmp = tempfile::tempdir().unwrap();
+    // Short 1s idle sleep timeout so we can test auto-sleep deterministically.
+    let engine = OmniEngine::open_with_sleep_timeout(
+        OmniPaths::new(tmp.path().join("omni-home")),
+        Duration::from_secs(1),
+    )
+    .unwrap();
+    let pkg_dir = stage_mock_plugin_dir(tmp.path());
+    engine.install_plugin(pkg_dir.to_str().unwrap()).await.unwrap();
+    engine
+        .create_account("acct-ttl".into(), "mock".into(), Some("TTL Mock".into()))
+        .unwrap();
+
+    // Authenticate account and configure a 2-second provider-declared cache TTL.
+    let step = engine
+        .auth_start("acct-ttl", "mock".into(), "api_key".into())
+        .await
+        .unwrap();
+    let step_id = match step {
+        AuthStep::Form { step_id, .. } => step_id,
+        _ => panic!("expected form"),
+    };
+    engine
+        .auth_submit("acct-ttl", step_id, json!({ "api_key": "sk-ttl-ok" }))
+        .await
+        .unwrap();
+    let acct_dir = engine.registry.account_dir("acct-ttl");
+    std::fs::write(acct_dir.join("mock_cache_ttl"), "2").unwrap();
+    std::fs::write(acct_dir.join("mock_quota_5h"), "25").unwrap();
+
+    // 1. Provider-declared lazy TTL cache + `force: true` fresh query + expiry!
+    let r1 = engine.limits_cached(Some("acct-ttl"), false).await.unwrap();
+    assert_eq!(r1.len(), 1);
+    assert!(!r1[0].from_cache);
+    assert_eq!(r1[0].cache_ttl_secs, Some(2));
+    assert!((r1[0].meters[0].used_ratio.unwrap() - 0.25).abs() < 0.01);
+
+    // Change underlying quota on disk; within 2s TTL, normal read must serve valid cache (zero RPC).
+    std::fs::write(acct_dir.join("mock_quota_5h"), "80").unwrap();
+    let r2 = engine.limits_cached(Some("acct-ttl"), false).await.unwrap();
+    assert!(r2[0].from_cache, "expected cached reading while within TTL");
+    assert!((r2[0].meters[0].used_ratio.unwrap() - 0.25).abs() < 0.01);
+
+    // Explicit fresh query (`force: true`) must bypass cache immediately.
+    let r3 = engine.limits_cached(Some("acct-ttl"), true).await.unwrap();
+    assert!(!r3[0].from_cache, "force=true must query provider freshly");
+    assert!((r3[0].meters[0].used_ratio.unwrap() - 0.80).abs() < 0.01);
+
+    // Update again and wait past the 2s TTL; next normal read knows cache expired and refreshes!
+    std::fs::write(acct_dir.join("mock_quota_5h"), "55").unwrap();
+    tokio::time::sleep(Duration::from_millis(2200)).await;
+    let r4 = engine.limits_cached(Some("acct-ttl"), false).await.unwrap();
+    assert!(!r4[0].from_cache, "expired cache entry should fetch freshly on demand");
+    assert!((r4[0].meters[0].used_ratio.unwrap() - 0.55).abs() < 0.01);
+
+    // 2. Verify active plugin ping-pong works while Omni is active.
+    let (alive, evicted) = engine.plugins.ping_warm_processes().await;
+    assert!(alive >= 1, "expected at least 1 warm mock plugin helper responding to ping");
+    assert_eq!(evicted, 0);
+
+    // 3. Detached turn completion across abrupt client disconnect over `serve_acp_stream`!
+    let (client_io, server_io) = tokio::io::duplex(64 * 1024);
+    let eng_srv = Arc::clone(&engine);
+    let srv_handle = tokio::spawn(async move {
+        let (r, w) = tokio::io::split(server_io);
+        serve_acp_stream(eng_srv, BufReader::new(r), w).await
+    });
+
+    let (cli_r, mut cli_w) = tokio::io::split(client_io);
+    let mut cli_lines = BufReader::new(cli_r).lines();
+
+    // Initialize + create session + fire a 3-second "slow" prompt.
+    cli_w
+        .write_all(
+            format!(
+                "{}\n",
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "initialize",
+                    "params": { "protocolVersion": 1, "clientCapabilities": {} }
+                })
+            )
+            .as_bytes(),
+        )
+        .await
+        .unwrap();
+    let _ = cli_lines.next_line().await.unwrap();
+    assert_eq!(engine.connected_clients(), 1);
+
+    cli_w
+        .write_all(
+            format!(
+                "{}\n",
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "session/new",
+                    "params": {
+                        "cwd": tmp.path().display().to_string(),
+                        "mcpServers": [],
+                        "_meta": { "omni": { "sessionId": "detach-test", "model": "acct-ttl/mock-smart" } }
+                    }
+                })
+            )
+            .as_bytes(),
+        )
+        .await
+        .unwrap();
+    let _ = cli_lines.next_line().await.unwrap();
+
+    cli_w
+        .write_all(
+            format!(
+                "{}\n",
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": 3,
+                    "method": "session/prompt",
+                    "params": {
+                        "sessionId": "detach-test",
+                        "prompt": [{ "type": "text", "text": "slow detached work" }]
+                    }
+                })
+            )
+            .as_bytes(),
+        )
+        .await
+        .unwrap();
+    cli_w.flush().await.unwrap();
+
+    // Wait until the first streaming chunk arrives (proving turn is actively running), then DISCONNECT client abruptly!
+    let first_chunk = tokio::time::timeout(Duration::from_secs(5), cli_lines.next_line())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert!(first_chunk.contains("session/update"));
+    drop(cli_w);
+    drop(cli_lines);
+
+    // Server stream must exit immediately without waiting for the 3s turn, releasing client count to 0.
+    tokio::time::timeout(Duration::from_secs(1), srv_handle)
+        .await
+        .expect("serve_acp_stream should tear down immediately on client disconnect")
+        .unwrap()
+        .unwrap();
+    assert_eq!(engine.connected_clients(), 0);
+
+    // Wait for detached turn to finish in the background (Omni must NOT sleep while turn is running!).
+    let mut completed = false;
+    for _ in 0..45 {
+        let events = engine.read_session_events("detach-test", None).unwrap();
+        if events
+            .iter()
+            .any(|e| matches!(e.payload, omni_protocol::EventPayload::TurnEnd { .. }))
+        {
+            completed = true;
+            break;
+        }
+        assert_eq!(
+            engine.power_state(),
+            PowerState::Active,
+            "Omni must remain active while detached turn is running"
+        );
+        tokio::time::sleep(Duration::from_millis(120)).await;
+    }
+    assert!(completed, "detached turn must finish and commit after client disconnect");
+
+    // Immediately after completion, warm harness is still warm for quick reconnects.
+    let m_warm = engine.metrics().await;
+    assert!(
+        m_warm["warmHarnesses"].as_u64().unwrap_or(0) >= 1,
+        "harness should remain warm before idle sleep timeout"
+    );
+
+    // 4. Now with 0 clients & 0 busy turns, wait >1s for automatic Sleep Mode!
+    let mut slept = false;
+    for _ in 0..30 {
+        if engine.power_state() == PowerState::Sleeping {
+            slept = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(150)).await;
+    }
+    assert!(slept, "Omni daemon should enter Sleep mode after idle timeout");
+    let m_sleep = engine.metrics().await;
+    assert_eq!(m_sleep["powerState"], "sleeping");
+    assert_eq!(m_sleep["warmHarnesses"], 0, "sleep mode must shut down all warm harnesses");
+    assert_eq!(m_sleep["warmPlugins"], 0, "sleep mode must shut down all warm plugin helpers");
+
+    // 5. Any new client connection wakes Omni immediately back to Active!
+    let _guard = engine.register_client();
+    assert_eq!(engine.power_state(), PowerState::Active);
+    drop(_guard);
+
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn models_catalog_and_custom_model_spec_roundtrip_over_acp() {
+    use omni_core::acp_server::serve_acp_stream;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let engine = OmniEngine::open(OmniPaths::new(tmp.path().join("omni-home"))).unwrap();
+    let pkg_dir = stage_mock_plugin_dir(tmp.path());
+    engine.install_plugin(pkg_dir.to_str().unwrap()).await.unwrap();
+    engine
+        .create_account("acct-custom".into(), "mock".into(), Some("Mock Acct".into()))
+        .unwrap();
+    let step = engine
+        .auth_start("acct-custom", "mock".into(), "api_key".into())
+        .await
+        .unwrap();
+    let step_id = match step {
+        AuthStep::Form { step_id, .. } => step_id,
+        _ => panic!("expected form"),
+    };
+    engine
+        .auth_submit("acct-custom", step_id, json!({ "api_key": "sk-custom" }))
+        .await
+        .unwrap();
+
+    let (client_io, server_io) = tokio::io::duplex(64 * 1024);
+    let eng_srv = Arc::clone(&engine);
+    let srv_handle = tokio::spawn(async move {
+        let (r, w) = tokio::io::split(server_io);
+        serve_acp_stream(eng_srv, BufReader::new(r), w).await
+    });
+
+    let (cli_r, mut cli_w) = tokio::io::split(client_io);
+    let mut cli_lines = BufReader::new(cli_r).lines();
+
+    async fn rpc(
+        w: &mut tokio::io::WriteHalf<tokio::io::DuplexStream>,
+        lines: &mut tokio::io::Lines<BufReader<tokio::io::ReadHalf<tokio::io::DuplexStream>>>,
+        id: i64,
+        method: &str,
+        params: Value,
+    ) -> Value {
+        let frame = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
+        w.write_all(format!("{frame}\n").as_bytes()).await.unwrap();
+        w.flush().await.unwrap();
+        loop {
+            let line = lines.next_line().await.unwrap().unwrap();
+            let val: Value = serde_json::from_str(&line).unwrap();
+            if val.get("id").and_then(Value::as_i64) == Some(id) {
+                assert!(val.get("error").is_none(), "rpc error for {method}: {val}");
+                return val["result"].clone();
+            }
+        }
+    }
+
+    let init = rpc(
+        &mut cli_w,
+        &mut cli_lines,
+        1,
+        "initialize",
+        json!({ "protocolVersion": 1, "clientCapabilities": {} }),
+    )
+    .await;
+    assert_eq!(init["agentCapabilities"]["_meta"]["omni"]["customModels"], true);
+
+    let catalog = rpc(&mut cli_w, &mut cli_lines, 2, "_omni/models/catalog", json!({})).await;
+    let models = catalog["models"].as_array().unwrap();
+    let providers = catalog["providers"].as_array().unwrap();
+    assert!(!models.is_empty());
+    assert_eq!(providers.len(), 1);
+    assert_eq!(providers[0]["accountId"], "acct-custom");
+    assert_eq!(providers[0]["allowsCustomModels"], false);
+
+    // Create a session with an unlisted custom / private OpenRouter-style model ID.
+    let custom_spec = "acct-custom/openrouter/acme-private/secret-v1:nitro";
+    let created = rpc(
+        &mut cli_w,
+        &mut cli_lines,
+        3,
+        "session/new",
+        json!({
+            "cwd": tmp.path().display().to_string(),
+            "mcpServers": [],
+            "_meta": { "omni": { "sessionId": "custom-model-sess", "model": custom_spec } }
+        }),
+    )
+    .await;
+    assert_eq!(created["sessionId"], "custom-model-sess");
+    let model_opt = created["configOptions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|o| o["id"] == "model")
+        .unwrap();
+    assert_eq!(model_opt["currentValue"], custom_spec);
+    assert!(
+        model_opt["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|o| o["value"] == custom_spec),
+        "active custom model should be surfaced in ACP configOptions"
+    );
+
+    drop(cli_w);
+    drop(cli_lines);
+    let _ = srv_handle.await;
+    engine.shutdown().await;
+}

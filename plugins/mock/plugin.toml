@@ -1,0 +1,19 @@
+id = "mock"
+name = "Mock ACP Harness"
+version = "0.1.0"
+protocol_version = 1
+entrypoint = "./omni-plugin-mock"
+description = "Deterministic mock ACP harness plugin for testing multi-account auth, limits, switching, seeding, and mid-turn injection."
+isolation = "account_dir"
+
+[capabilities]
+multi_account = true
+multi_auth_slots = false
+system_prompt_override = true
+mid_turn_steer = false
+native_seed = true
+custom_block_transform = true
+limits = true
+
+[harness]
+binary = "omni-plugin-mock"

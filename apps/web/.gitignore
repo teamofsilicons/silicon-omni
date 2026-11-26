@@ -1,7 +1,0 @@
-node_modules/
-.next/
-next-env.d.ts
-.vercel
-.env*.local
-tsconfig.tsbuildinfo
-.plate-cache/

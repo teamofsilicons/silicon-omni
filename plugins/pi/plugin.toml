@@ -1,0 +1,20 @@
+id = "pi"
+name = "Pi Coding Agent"
+version = "0.1.0"
+protocol_version = 1
+entrypoint = "./omni-plugin-pi"
+description = "Lightweight bare-bones general-purpose harness over `pi --mode rpc` (<1k token core, isolated PI_CODING_AGENT_DIR, file-backed system prompt overwrite, Ollama, OpenRouter, custom OpenAI-compatible endpoints, and direct API keys)."
+isolation = "account_dir"
+
+[capabilities]
+multi_account = true
+multi_auth_slots = true
+system_prompt_override = true
+mid_turn_steer = false
+native_seed = false
+custom_block_transform = false
+limits = true
+
+[harness]
+binary = "pi"
+install_hint = "Install Pi Coding Agent (`npm i -g @mariozechner/pi-coding-agent` or ensure `pi` is on PATH / ~/bin/pi)."

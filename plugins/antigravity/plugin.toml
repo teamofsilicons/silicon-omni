@@ -1,0 +1,20 @@
+id = "antigravity"
+name = "Google Antigravity (agy)"
+version = "0.1.0"
+protocol_version = 1
+entrypoint = "./omni-plugin-antigravity"
+description = "Drives Google Antigravity (`agy acp`) over native ACP with Google OAuth / Gemini API key auth and 5h/7d usage window reporting."
+isolation = "system_home"
+
+[capabilities]
+multi_account = false
+multi_auth_slots = false
+system_prompt_override = false
+mid_turn_steer = false
+native_seed = false
+custom_block_transform = false
+limits = true
+
+[harness]
+binary = "agy"
+install_hint = "Install Google Antigravity CLI (`agy`) and ensure it is on PATH."

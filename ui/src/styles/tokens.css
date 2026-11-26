@@ -1,0 +1,105 @@
+/*
+ * Silicon Accounts semantic token layer mapped onto @teamofsilicons/silicon-ui/styles.css.
+ * Calm neutral light paper (#FCFCFC / white page box on neutral-2 canvas), near-black ink
+ * and filled primary buttons, subtle hairline borders, and crisp blue link/focus accent.
+ */
+
+:root {
+  --font-geist: "Geist Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-hanken-grotesk: "Hanken Grotesk Variable", "Geist Variable", -apple-system, sans-serif;
+  --font-body: var(--font-geist);
+  --font-display: var(--font-hanken-grotesk);
+  --font-mono: "Geist Mono Variable", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --page-narrow: 720px;
+  --page-max: 1080px;
+  --gutter: clamp(20px, 3vw, 36px);
+  --page-end: 72px;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+}
+
+:root,
+[data-theme="light"] {
+  color-scheme: light;
+  --background: #fcfcfc;
+  --surface: var(--neutral-0);
+  --surface-raised: var(--neutral-0);
+  --surface-muted: var(--neutral-3);
+  --canvas: var(--neutral-2);
+  --surface-pressed: var(--neutral-4);
+
+  --foreground: #1b1b1b;
+  --text-soft: #353535;
+  --text-secondary: #505050;
+  --text-muted: #6b6b6b;
+  --text-faint: var(--neutral-6);
+
+  --border: oklch(93.5% 0 0);
+  --border-subtle: oklch(96.5% 0 0);
+  --border-strong: oklch(82% 0 0);
+
+  --accent-ink: #3460f0;
+  --primary: #181818;
+  --primary-foreground: #ffffff;
+
+  --success: #2b7148;
+  --warning: #8f560d;
+  --danger: #b42318;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --canvas: oklch(13% 0 0);
+  --surface: oklch(17% 0 0);
+  --background: oklch(15% 0 0);
+  --text-soft: oklch(82% 0 0);
+  --accent-ink: #7aa2ff;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  min-height: 100dvh;
+  background: var(--canvas);
+  color: var(--foreground);
+  font-family: var(--font-body);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+h1,
+h2,
+h3,
+h4,
+p {
+  margin: 0;
+}
+
+code,
+pre,
+.mono {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+  font-variant-ligatures: none;
+}
+
+a {
+  color: var(--accent-ink);
+  text-decoration-thickness: from-font;
+  text-underline-offset: 0.2em;
+}

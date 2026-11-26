@@ -1,30 +1,21 @@
 [package]
-name = "silicon-omni-cli"
-description = "Command-line client for the silicon omni daemon."
+name = "omni-cli"
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
 license.workspace = true
-repository.workspace = true
-homepage.workspace = true
-readme.workspace = true
-
-[[bin]]
-name = "silicon-omni"
-path = "src/bin/silicon-omni.rs"
-
-[[bin]]
-name = "so"
-path = "src/bin/so.rs"
 
 [[bin]]
 name = "omni"
-path = "src/bin/omni.rs"
+path = "src/main.rs"
 
 [dependencies]
-silicon-omni.workspace = true
+anyhow.workspace = true
+clap.workspace = true
 omni-core.workspace = true
+omni-dashboard.workspace = true
+omni-protocol.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-libc.workspace = true
-ureq = { version = "3", default-features = false, features = ["rustls"] }
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

@@ -1,0 +1,1405 @@
+//! Unified `omni` binary: daemon + ACP bridge + plugin/account/auth/limits CLI + local dashboard.
+
+use std::io::{self, Write};
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::{Context, Result};
+use clap::{Parser, Subcommand};
+use omni_core::acp_server::{serve_acp_stdio, serve_acp_stream};
+use omni_core::{OmniEngine, OmniPaths};
+use omni_protocol::{AuthStep, OAuthCallback};
+use serde_json::{Map, Value};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::{UnixListener, UnixStream};
+
+#[derive(Parser)]
+#[command(
+    name = "omni",
+    version,
+    about = "ACP-native multi-harness agent orchestrator"
+)]
+struct Cli {
+    /// Override OMNI_HOME state directory
+    #[arg(long, global = true)]
+    home: Option<PathBuf>,
+
+    #[command(subcommand)]
+    command: Commands,
+}
+
+#[derive(Subcommand)]
+enum Commands {
+    /// Run the persistent Omni daemon (Unix socket ACP + embedded local dashboard)
+    Daemon {
+        #[arg(long, default_value = "127.0.0.1")]
+        host: String,
+        #[arg(long, default_value_t = 4242)]
+        port: u16,
+        #[arg(long)]
+        no_dashboard: bool,
+        /// Idle seconds with zero connected clients & zero active turns before entering Sleep mode (0 = never sleep)
+        #[arg(long, default_value_t = omni_core::engine::DEFAULT_SLEEP_AFTER_SECS)]
+        sleep_after_secs: u64,
+    },
+    /// Install and manage Omni as an independent always-alive background OS service
+    Service {
+        #[command(subcommand)]
+        action: ServiceCmd,
+    },
+    /// Speak ACP v1 over stdio (bridges to the local daemon, or runs standalone)
+    Acp {
+        /// Run in-process without connecting to the persistent daemon
+        #[arg(long)]
+        standalone: bool,
+    },
+    /// Manage out-of-process harness plugins
+    Plugin {
+        #[command(subcommand)]
+        action: PluginCmd,
+    },
+    /// Manage multi-account isolated profiles per plugin
+    Account {
+        #[command(subcommand)]
+        action: AccountCmd,
+    },
+    /// Authenticate accounts using each plugin's schema-driven auth steps
+    Auth {
+        #[command(subcommand)]
+        action: AuthCmd,
+    },
+    /// Show normalized usage limits across all accounts
+    Limits {
+        /// Optional specific account ID
+        account_id: Option<String>,
+        #[arg(long)]
+        force: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Diagnose Omni daemon, plugins, harnesses, and accounts
+    Doctor {
+        #[arg(long)]
+        json: bool,
+    },
+    /// List available `<account>/<model>` targets across all accounts
+    Models {
+        account_id: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Inspect persisted canonical sessions
+    Session {
+        #[command(subcommand)]
+        action: SessionCmd,
+    },
+    /// Run the standalone local web dashboard (talks to Omni purely over ACP)
+    Dashboard {
+        #[arg(long, default_value = "127.0.0.1")]
+        host: String,
+        #[arg(long, default_value_t = 4242)]
+        port: u16,
+        /// Optional path to Omni's ACP Unix socket (defaults to $OMNI_HOME/omni.sock)
+        #[arg(long)]
+        socket: Option<PathBuf>,
+    },
+}
+
+#[derive(Subcommand)]
+enum PluginCmd {
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Install a plugin from a local directory or git URL
+    Install { source: String },
+    /// Remove an installed plugin
+    Remove { plugin_id: String },
+}
+
+#[derive(Subcommand)]
+enum AccountCmd {
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    Create {
+        id: String,
+        #[arg(long)]
+        plugin: String,
+        #[arg(long)]
+        label: Option<String>,
+    },
+    Delete { id: String },
+}
+
+#[derive(Subcommand)]
+enum AuthCmd {
+    Status {
+        account_id: String,
+        #[arg(long)]
+        json: bool,
+    },
+    Login {
+        account_id: String,
+        #[arg(long)]
+        slot: Option<String>,
+        #[arg(long)]
+        method: Option<String>,
+    },
+    Logout {
+        account_id: String,
+        #[arg(long)]
+        slot: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum ServiceCmd {
+    /// Install & start Omni as a persistent background LaunchAgent (macOS) or systemd user service (Linux)
+    Install {
+        #[arg(long, default_value = "127.0.0.1")]
+        host: String,
+        #[arg(long, default_value_t = 4242)]
+        port: u16,
+        #[arg(long)]
+        no_dashboard: bool,
+        #[arg(long, default_value_t = omni_core::engine::DEFAULT_SLEEP_AFTER_SECS)]
+        sleep_after_secs: u64,
+    },
+    /// Stop and remove the installed Omni background service
+    Uninstall,
+    /// Show background service status, live power state (active/sleeping), and warm process counts
+    Status {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Restart the installed Omni background service
+    Restart,
+    /// Put an idle running Omni daemon into Sleep mode immediately (shuts down warm harnesses & plugins)
+    Sleep {
+        #[arg(long)]
+        force: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum SessionCmd {
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    Inspect { session_id: String },
+    Rename {
+        session_id: String,
+        new_session_id: String,
+        #[arg(long)]
+        title: Option<String>,
+    },
+    Delete { session_id: String },
+    Fork {
+        session_id: String,
+        #[arg(long)]
+        new_id: Option<String>,
+        #[arg(long)]
+        at_seq: Option<u64>,
+        #[arg(long)]
+        cwd: Option<String>,
+        #[arg(long)]
+        model: Option<String>,
+        #[arg(long)]
+        title: Option<String>,
+    },
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let cli = Cli::parse();
+    let is_acp = matches!(cli.command, Commands::Acp { .. });
+
+    // Never emit logs onto stdout when speaking ACP over stdio.
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(if is_acp { "warn" } else { "info" }));
+    tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_writer(io::stderr)
+        .init();
+
+    let paths = match cli.home {
+        Some(dir) => OmniPaths::new(dir),
+        None => OmniPaths::from_env(),
+    };
+
+    match cli.command {
+        Commands::Daemon {
+            host,
+            port,
+            no_dashboard,
+            sleep_after_secs,
+        } => run_daemon(paths, &host, port, !no_dashboard, sleep_after_secs).await,
+
+        Commands::Service { action } => run_service_cmd(paths, action).await,
+
+        Commands::Acp { standalone } => {
+            if standalone {
+                let engine = OmniEngine::open(paths)?;
+                serve_acp_stdio(engine).await?;
+                Ok(())
+            } else {
+                bridge_stdio_to_daemon(paths).await
+            }
+        }
+
+        Commands::Plugin { action } => {
+            let engine = OmniEngine::open(paths)?;
+            match action {
+                PluginCmd::List { json } => {
+                    let plugins = engine.list_plugins_detailed().await.map_err(anyhow::Error::msg)?;
+                    if json {
+                        println!("{}", serde_json::to_string_pretty(&plugins)?);
+                    } else if plugins.is_empty() {
+                        println!("No plugins installed. Install with: omni plugin install <path-or-git-url>");
+                    } else {
+                        for p in plugins {
+                            let status = if p.health.ready { "ready" } else { "not-ready" };
+                            println!(
+                                "{:<16} v{:<8} [{:<9}] {} ({})",
+                                p.manifest.id,
+                                p.manifest.version,
+                                status,
+                                p.manifest.name,
+                                p.health.harness_version.unwrap_or_else(|| "missing harness".into())
+                            );
+                        }
+                    }
+                }
+                PluginCmd::Install { source } => {
+                    let p = engine.install_plugin(&source).await.map_err(anyhow::Error::msg)?;
+                    println!("Installed plugin `{}` v{} -> {}", p.manifest.id, p.manifest.version, p.path);
+                }
+                PluginCmd::Remove { plugin_id } => {
+                    engine.remove_plugin(&plugin_id).await.map_err(anyhow::Error::msg)?;
+                    println!("Removed plugin `{plugin_id}`");
+                }
+            }
+            Ok(())
+        }
+
+        Commands::Account { action } => {
+            let engine = OmniEngine::open(paths)?;
+            match action {
+                AccountCmd::List { json } => {
+                    let accounts = engine.list_accounts().map_err(anyhow::Error::msg)?;
+                    if json {
+                        println!("{}", serde_json::to_string_pretty(&accounts)?);
+                    } else if accounts.is_empty() {
+                        println!("No accounts configured. Create one with: omni account create <id> --plugin <plugin>");
+                    } else {
+                        for a in accounts {
+                            println!("{:<20} plugin={:<14} label={}", a.id, a.plugin_id, a.label);
+                        }
+                    }
+                }
+                AccountCmd::Create { id, plugin, label } => {
+                    let rec = engine
+                        .create_account(id, plugin, label)
+                        .map_err(anyhow::Error::msg)?;
+                    println!("Created account `{}` (plugin: {})", rec.id, rec.plugin_id);
+                }
+                AccountCmd::Delete { id } => {
+                    engine.delete_account(&id).map_err(anyhow::Error::msg)?;
+                    println!("Deleted account `{id}`");
+                }
+            }
+            Ok(())
+        }
+
+        Commands::Auth { action } => {
+            let engine = OmniEngine::open(paths)?;
+            match action {
+                AuthCmd::Status { account_id, json } => {
+                    let report = engine.auth_status(&account_id).await.map_err(anyhow::Error::msg)?;
+                    if json {
+                        println!("{}", serde_json::to_string_pretty(&report)?);
+                    } else {
+                        println!("Account `{account_id}`: {:?}", report.status);
+                        for s in report.slots {
+                            println!(
+                                "  slot={:<14} status={:?} identity={}",
+                                s.slot,
+                                s.status,
+                                s.identity.unwrap_or_else(|| "-".into())
+                            );
+                        }
+                    }
+                }
+                AuthCmd::Login {
+                    account_id,
+                    slot,
+                    method,
+                } => run_cli_auth_wizard(&engine, &account_id, slot, method).await?,
+                AuthCmd::Logout { account_id, slot } => {
+                    engine
+                        .auth_logout(&account_id, slot)
+                        .await
+                        .map_err(anyhow::Error::msg)?;
+                    println!("Logged out `{account_id}`");
+                }
+            }
+            Ok(())
+        }
+
+        Commands::Limits {
+            account_id,
+            force,
+            json,
+        } => {
+            let engine = OmniEngine::open(paths)?;
+            let reports = engine
+                .limits_cached(account_id.as_deref(), force)
+                .await
+                .map_err(anyhow::Error::msg)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&reports)?);
+            } else if reports.is_empty() {
+                println!("No accounts configured.");
+            } else {
+                for r in reports {
+                    let plan_tag = r
+                        .plan
+                        .as_ref()
+                        .and_then(|p| p.display_name.as_deref())
+                        .map(|n| format!(" [{n}]"))
+                        .unwrap_or_default();
+                    println!(
+                        "{} ({}){} — {}",
+                        r.account_id,
+                        r.plugin_id,
+                        plan_tag,
+                        if r.authenticated {
+                            "authenticated"
+                        } else {
+                            "unauthenticated"
+                        }
+                    );
+                    if let Some(err) = r.error {
+                        println!("  error: {err}");
+                    }
+                    for m in r.meters {
+                        let pct = m
+                            .used_ratio
+                            .map(|v| format!("{:.1}%", v * 100.0))
+                            .or_else(|| m.remaining.map(|v| format!("{v:.2} {} left", m.unit)))
+                            .unwrap_or_else(|| format!("{:?}", m.kind));
+                        let state = if m.state != omni_protocol::MeterState::Active {
+                            format!(" ({:?})", m.state)
+                        } else {
+                            String::new()
+                        };
+                        let reset = m
+                            .reset_at
+                            .map(|r| format!(" (resets {r})"))
+                            .unwrap_or_default();
+                        println!("  - {:<28} {pct}{state}{reset}", m.label);
+                    }
+                }
+            }
+            Ok(())
+        }
+
+        Commands::Doctor { json } => run_doctor(paths, json).await,
+
+        Commands::Models { account_id, json } => {
+            let engine = OmniEngine::open(paths)?;
+            let models = engine
+                .list_models(account_id.as_deref())
+                .await
+                .map_err(anyhow::Error::msg)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&models)?);
+            } else if models.is_empty() {
+                println!("No models available.");
+            } else {
+                for m in models {
+                    println!("{:<48} {} [{}]", m.spec, m.model.name, m.plugin_id);
+                }
+            }
+            Ok(())
+        }
+
+        Commands::Session { action } => {
+            let engine = OmniEngine::open(paths)?;
+            match action {
+                SessionCmd::List { json } => {
+                    let list = engine.list_sessions().await.map_err(anyhow::Error::msg)?;
+                    if json {
+                        println!("{}", serde_json::to_string_pretty(&list)?);
+                    } else if list.is_empty() {
+                        println!("No sessions yet.");
+                    } else {
+                        for s in list {
+                            let target = s
+                                .active_target
+                                .map(|t| t.to_spec())
+                                .unwrap_or_else(|| "-".into());
+                            println!(
+                                "{}  turns={:<3} events={:<4} target={}  cwd={}",
+                                s.session_id, s.turn_count, s.event_count, target, s.cwd
+                            );
+                        }
+                    }
+                }
+                SessionCmd::Inspect { session_id } => {
+                    let c = engine
+                        .load_session(&session_id)
+                        .await
+                        .map_err(anyhow::Error::msg)?;
+                    let meta = c.meta_snapshot().await;
+                    let events = engine
+                        .read_session_events(&session_id, None)
+                        .map_err(anyhow::Error::msg)?;
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&serde_json::json!({
+                            "meta": meta,
+                            "events": events,
+                        }))?
+                    );
+                }
+                SessionCmd::Rename {
+                    session_id,
+                    new_session_id,
+                    title,
+                } => {
+                    let meta = engine
+                        .rename_session_id(&session_id, &new_session_id)
+                        .await
+                        .map_err(anyhow::Error::msg)?;
+                    if let Some(t) = title {
+                        let c = engine
+                            .load_session(&meta.session_id)
+                            .await
+                            .map_err(anyhow::Error::msg)?;
+                        let _ = c.set_title(Some(t)).await.map_err(anyhow::Error::msg)?;
+                    }
+                    println!(
+                        "Renamed session `{session_id}` -> `{}` (preserved {} native binding(s))",
+                        meta.session_id,
+                        meta.bindings.len()
+                    );
+                }
+                SessionCmd::Delete { session_id } => {
+                    engine
+                        .delete_session(&session_id)
+                        .await
+                        .map_err(anyhow::Error::msg)?;
+                    println!("Deleted session `{session_id}`");
+                }
+                SessionCmd::Fork {
+                    session_id,
+                    new_id,
+                    at_seq,
+                    cwd,
+                    model,
+                    title,
+                } => {
+                    let target = match model {
+                        Some(spec) => Some(
+                            omni_protocol::ModelTarget::parse_spec(&spec)
+                                .map_err(anyhow::Error::msg)?,
+                        ),
+                        None => None,
+                    };
+                    let forked = engine
+                        .fork_session(&session_id, new_id, at_seq, cwd, target, title)
+                        .await
+                        .map_err(anyhow::Error::msg)?;
+                    println!("Forked `{session_id}` -> `{}`", forked.session_id());
+                }
+            }
+            Ok(())
+        }
+
+        Commands::Dashboard { host, port, socket } => {
+            let sock = socket.unwrap_or_else(|| paths.socket_path());
+            let addr: SocketAddr = format!("{host}:{port}").parse()?;
+            println!(
+                "Starting standalone Omni ACP dashboard at http://{addr} -> ACP socket {}",
+                sock.display()
+            );
+            omni_dashboard::serve(omni_dashboard::AcpUpstream::UnixSocket(sock), addr).await
+        }
+    }
+}
+
+async fn run_doctor(paths: OmniPaths, as_json: bool) -> Result<()> {
+    let sock = paths.socket_path();
+    let daemon_running = UnixStream::connect(&sock).await.is_ok();
+    let engine = OmniEngine::open(paths.clone())?;
+    let plugins = engine.list_plugins_detailed().await.unwrap_or_default();
+    let accounts = engine.list_accounts().unwrap_or_default();
+    let mut auth_reports = Vec::new();
+    for acct in &accounts {
+        let report = engine.auth_status(&acct.id).await.ok();
+        auth_reports.push(serde_json::json!({
+            "id": acct.id,
+            "pluginId": acct.plugin_id,
+            "label": acct.label,
+            "enabled": acct.enabled,
+            "status": report.as_ref().map(|r| &r.status),
+        }));
+    }
+    let sessions = engine.list_sessions().await.unwrap_or_default();
+
+    if as_json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "version": env!("CARGO_PKG_VERSION"),
+                "omniHome": paths.root.display().to_string(),
+                "socketPath": sock.display().to_string(),
+                "daemonRunning": daemon_running,
+                "plugins": plugins,
+                "accounts": auth_reports,
+                "sessionCount": sessions.len(),
+            }))?
+        );
+        return Ok(());
+    }
+
+    println!("Omni Doctor v{}", env!("CARGO_PKG_VERSION"));
+    println!("  OMNI_HOME: {}", paths.root.display());
+    println!(
+        "  Daemon:    {} ({})",
+        if daemon_running { "running" } else { "stopped" },
+        sock.display()
+    );
+    println!("  Sessions:  {}", sessions.len());
+    println!("\nPlugins ({}):", plugins.len());
+    for p in &plugins {
+        println!(
+            "  {} {:<14} v{:<6} {}",
+            if p.health.ready { "✓" } else { "✗" },
+            p.manifest.id,
+            p.manifest.version,
+            p.health
+                .harness_version
+                .as_deref()
+                .or(p.health.message.as_deref())
+                .unwrap_or("-")
+        );
+    }
+    println!("\nAccounts ({}):", auth_reports.len());
+    for a in &auth_reports {
+        let status = a
+            .get("status")
+            .and_then(|s| s.as_str())
+            .unwrap_or("unknown");
+        println!(
+            "  {} {:<18} plugin={:<14} status={}",
+            if status == "authenticated" { "✓" } else { "!" },
+            a["id"].as_str().unwrap_or(""),
+            a["pluginId"].as_str().unwrap_or(""),
+            status,
+        );
+    }
+    Ok(())
+}
+
+async fn run_daemon(
+    paths: OmniPaths,
+    host: &str,
+    port: u16,
+    with_dashboard: bool,
+    sleep_after_secs: u64,
+) -> Result<()> {
+    paths.ensure_layout()?;
+    let sock_path = paths.socket_path();
+    if sock_path.exists() {
+        // Refuse to clobber a live running daemon socket; only clean up stale sockets.
+        if UnixStream::connect(&sock_path).await.is_ok() {
+            anyhow::bail!(
+                "an omni daemon is already listening on {}",
+                sock_path.display()
+            );
+        }
+        let _ = std::fs::remove_file(&sock_path);
+    }
+    let _ = std::fs::write(paths.pid_file(), std::process::id().to_string());
+
+    let engine = OmniEngine::open_with_sleep_timeout(
+        paths.clone(),
+        Duration::from_secs(sleep_after_secs),
+    )?;
+    let listener = UnixListener::bind(&sock_path)
+        .with_context(|| format!("failed to bind unix socket {}", sock_path.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&sock_path, std::fs::Permissions::from_mode(0o600));
+    }
+    tracing::info!(
+        socket = %sock_path.display(),
+        sleep_after_secs,
+        "omni ACP unix socket listening"
+    );
+
+    let accept_engine = Arc::clone(&engine);
+    let unix_task = tokio::spawn(async move {
+        loop {
+            match listener.accept().await {
+                Ok((stream, _)) => {
+                    let eng = Arc::clone(&accept_engine);
+                    tokio::spawn(async move {
+                        let (r, w) = stream.into_split();
+                        let _ = serve_acp_stream(eng, BufReader::new(r), w).await;
+                    });
+                }
+                Err(err) => {
+                    tracing::error!("unix socket accept error: {err}");
+                    break;
+                }
+            }
+        }
+    });
+
+    let dash_task = if with_dashboard {
+        let addr: SocketAddr = format!("{host}:{port}").parse()?;
+        // Even when hosted inside `omni daemon`, the dashboard connects over the real ACP Unix socket
+        // so there is only ONE protocol path shared by the GUI and external ACP clients.
+        let upstream = omni_dashboard::AcpUpstream::UnixSocket(sock_path.clone());
+        Some(tokio::spawn(async move {
+            if let Err(err) = omni_dashboard::serve(upstream, addr).await {
+                tracing::error!("dashboard server failed: {err}");
+            }
+        }))
+    } else {
+        None
+    };
+
+    wait_for_shutdown_signal().await;
+    tracing::info!("shutting down omni daemon");
+    unix_task.abort();
+    if let Some(t) = dash_task {
+        t.abort();
+    }
+    engine.shutdown().await;
+    let _ = std::fs::remove_file(&sock_path);
+    let _ = std::fs::remove_file(paths.pid_file());
+    Ok(())
+}
+
+async fn wait_for_shutdown_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        let mut sigterm = signal(SignalKind::terminate()).ok();
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = async {
+                if let Some(ref mut s) = sigterm {
+                    let _ = s.recv().await;
+                } else {
+                    std::future::pending::<()>().await;
+                }
+            } => {}
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
+}
+
+/// Connect `omni acp` stdio to the persistent local daemon (auto-spawning it if absent).
+async fn bridge_stdio_to_daemon(paths: OmniPaths) -> Result<()> {
+    let sock_path = paths.socket_path();
+    let stream = match UnixStream::connect(&sock_path).await {
+        Ok(s) => s,
+        Err(_) => {
+            // Auto-spawn detached daemon in its own process group so it stays alive
+            // independently even after the calling editor/application exits.
+            let installed_bin = paths.bin_dir().join("omni");
+            let exe = if installed_bin.exists() {
+                installed_bin
+            } else {
+                std::env::current_exe()?
+            };
+            let mut cmd = std::process::Command::new(exe);
+            cmd.args(["--home", &paths.root.display().to_string(), "daemon"])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
+            #[cfg(unix)]
+            {
+                use std::os::unix::process::CommandExt;
+                cmd.process_group(0);
+            }
+            let _ = cmd.spawn();
+
+            let mut connected = None;
+            for _ in 0..40 {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                if let Ok(s) = UnixStream::connect(&sock_path).await {
+                    connected = Some(s);
+                    break;
+                }
+            }
+            connected.context("failed to connect to auto-started omni daemon")?
+        }
+    };
+
+    let (sock_r, mut sock_w) = stream.into_split();
+    let mut stdin_lines = BufReader::new(tokio::io::stdin()).lines();
+    let mut sock_lines = BufReader::new(sock_r).lines();
+    let mut stdout = tokio::io::stdout();
+
+    let to_daemon = tokio::spawn(async move {
+        while let Ok(Some(mut line)) = stdin_lines.next_line().await {
+            line.push('\n');
+            if sock_w.write_all(line.as_bytes()).await.is_err() {
+                break;
+            }
+            let _ = sock_w.flush().await;
+        }
+    });
+
+    let from_daemon = tokio::spawn(async move {
+        while let Ok(Some(mut line)) = sock_lines.next_line().await {
+            line.push('\n');
+            if stdout.write_all(line.as_bytes()).await.is_err() {
+                break;
+            }
+            let _ = stdout.flush().await;
+        }
+    });
+
+    tokio::select! {
+        _ = to_daemon => {}
+        _ = from_daemon => {}
+    }
+    Ok(())
+}
+
+async fn run_cli_auth_wizard(
+    engine: &Arc<OmniEngine>,
+    account_id: &str,
+    slot_arg: Option<String>,
+    method_arg: Option<String>,
+) -> Result<()> {
+    let acct = engine
+        .registry
+        .get_account(account_id)
+        .map_err(anyhow::Error::msg)?;
+    let methods = engine
+        .auth_methods_for_plugin(&acct.plugin_id)
+        .await
+        .map_err(anyhow::Error::msg)?;
+    if methods.is_empty() {
+        anyhow::bail!("plugin `{}` exposes no auth methods", acct.plugin_id);
+    }
+
+    let chosen = if let (Some(slot), Some(method)) = (&slot_arg, &method_arg) {
+        methods
+            .iter()
+            .find(|m| &m.slot == slot && &m.method_id == method)
+            .cloned()
+            .context("matching auth slot/method not found")?
+    } else if methods.len() == 1 {
+        methods[0].clone()
+    } else {
+        println!("Available auth methods for `{}`:", acct.plugin_id);
+        for (i, m) in methods.iter().enumerate() {
+            println!("  [{}] {} ({}/{})", i + 1, m.label, m.slot, m.method_id);
+        }
+        let idx: usize = prompt_line("Select number: ")?.parse().unwrap_or(1);
+        methods
+            .get(idx.saturating_sub(1))
+            .cloned()
+            .unwrap_or_else(|| methods[0].clone())
+    };
+
+    let mut step = engine
+        .auth_start(account_id, chosen.slot, chosen.method_id)
+        .await
+        .map_err(anyhow::Error::msg)?;
+
+    loop {
+        match step {
+            AuthStep::Form {
+                step_id,
+                title,
+                description,
+                fields,
+            } => {
+                println!("\n== {title} ==");
+                if let Some(d) = description {
+                    println!("{d}");
+                }
+                let mut payload = Map::new();
+                for f in fields {
+                    let def_hint = f
+                        .default_value
+                        .as_ref()
+                        .map(|d| format!(" [{d}]"))
+                        .unwrap_or_default();
+                    let val = prompt_line(&format!("{}{def_hint}: ", f.label))?;
+                    let final_val = if val.is_empty() {
+                        f.default_value.unwrap_or_default()
+                    } else {
+                        val
+                    };
+                    payload.insert(f.name, Value::String(final_val));
+                }
+                step = engine
+                    .auth_submit(account_id, step_id, Value::Object(payload))
+                    .await
+                    .map_err(anyhow::Error::msg)?;
+            }
+            AuthStep::OAuth {
+                step_id,
+                title,
+                description,
+                authorize_url,
+                callback,
+            } => {
+                println!("\n== {title} ==");
+                if let Some(d) = description {
+                    println!("{d}");
+                }
+                println!("Open in browser:\n  {authorize_url}");
+                match callback {
+                    OAuthCallback::PasteCode { prompt, .. } => {
+                        let code = prompt_line(&format!("{prompt}: "))?;
+                        step = engine
+                            .auth_submit(account_id, step_id, serde_json::json!({ "code": code }))
+                            .await
+                            .map_err(anyhow::Error::msg)?;
+                    }
+                    OAuthCallback::LocalRedirect {
+                        redirect_uri,
+                        poll_interval_ms,
+                        ..
+                    } => {
+                        if let Some(uri) = redirect_uri {
+                            println!("Listening for automatic browser redirect on {uri}...");
+                        } else {
+                            println!("Waiting for automatic browser redirect...");
+                        }
+                        let interval = Duration::from_millis(poll_interval_ms.max(500));
+                        loop {
+                            tokio::time::sleep(interval).await;
+                            let next = engine
+                                .auth_submit(
+                                    account_id,
+                                    step_id.clone(),
+                                    serde_json::json!({ "poll": true }),
+                                )
+                                .await
+                                .map_err(anyhow::Error::msg)?;
+                            if !matches!(next, AuthStep::OAuth { .. }) {
+                                step = next;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            AuthStep::DeviceCode {
+                step_id,
+                title,
+                description,
+                verification_uri,
+                user_code,
+                poll_interval_ms,
+            } => {
+                println!("\n== {title} ==");
+                if let Some(d) = description {
+                    println!("{d}");
+                }
+                println!("Open: {verification_uri}");
+                println!("Code: {user_code}");
+                println!("Waiting for authorization...");
+                let interval = Duration::from_millis(poll_interval_ms.max(1000));
+                loop {
+                    tokio::time::sleep(interval).await;
+                    let next = engine
+                        .auth_submit(
+                            account_id,
+                            step_id.clone(),
+                            serde_json::json!({ "poll": true }),
+                        )
+                        .await
+                        .map_err(anyhow::Error::msg)?;
+                    if !matches!(next, AuthStep::DeviceCode { .. }) {
+                        step = next;
+                        break;
+                    }
+                }
+            }
+            AuthStep::Terminal {
+                step_id,
+                title,
+                command,
+                args,
+                instructions,
+            } => {
+                println!("\n== {title} ==");
+                println!("{instructions}");
+                println!("Command: {command} {}", args.join(" "));
+                let _ = prompt_line("Press Enter after finishing login...");
+                step = engine
+                    .auth_submit(account_id, step_id, serde_json::json!({ "completed": true }))
+                    .await
+                    .map_err(anyhow::Error::msg)?;
+            }
+            AuthStep::Done {
+                status,
+                identity,
+                message,
+            } => {
+                println!(
+                    "Auth finished: {:?} (identity: {}) {}",
+                    status,
+                    identity.unwrap_or_else(|| "-".into()),
+                    message.unwrap_or_default()
+                );
+                break;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn prompt_line(label: &str) -> Result<String> {
+    print!("{label}");
+    io::stdout().flush()?;
+    let mut line = String::new();
+    io::stdin().read_line(&mut line)?;
+    Ok(line.trim().to_owned())
+}
+
+// ---- Background OS service management (`omni service ...`) ----
+
+const MACOS_SERVICE_LABEL: &str = "com.teamofsilicons.omni";
+
+fn service_unit_path() -> PathBuf {
+    let home = omni_core::paths::dirs_home();
+    #[cfg(target_os = "macos")]
+    {
+        home.join("Library")
+            .join("LaunchAgents")
+            .join(format!("{MACOS_SERVICE_LABEL}.plist"))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        home.join(".config")
+            .join("systemd")
+            .join("user")
+            .join("omni.service")
+    }
+}
+
+async fn socket_rpc(sock_path: &std::path::Path, method: &str, params: Value) -> Result<Value> {
+    let stream = UnixStream::connect(sock_path)
+        .await
+        .with_context(|| format!("omni daemon is not running at {}", sock_path.display()))?;
+    let (r, mut w) = stream.into_split();
+    let mut lines = BufReader::new(r).lines();
+
+    let init = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": 1,
+            "clientCapabilities": {},
+            "clientInfo": { "name": "omni-cli", "version": env!("CARGO_PKG_VERSION") }
+        }
+    });
+    w.write_all(format!("{init}\n").as_bytes()).await?;
+    w.flush().await?;
+    let _ = tokio::time::timeout(Duration::from_secs(5), lines.next_line()).await??;
+
+    let req = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": method,
+        "params": params,
+    });
+    w.write_all(format!("{req}\n").as_bytes()).await?;
+    w.flush().await?;
+
+    while let Some(line) = tokio::time::timeout(Duration::from_secs(15), lines.next_line())
+        .await
+        .context("timed out waiting for daemon RPC response")??
+    {
+        let parsed: Value = match serde_json::from_str(&line) {
+            Ok(v) => v,
+            Err(_) => continue,
+        };
+        if parsed.get("id").and_then(Value::as_i64) == Some(2) {
+            if let Some(err) = parsed.get("error") {
+                let msg = err
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .unwrap_or("daemon RPC failed");
+                anyhow::bail!("{msg}");
+            }
+            return Ok(parsed.get("result").cloned().unwrap_or(Value::Null));
+        }
+    }
+    anyhow::bail!("daemon closed connection before responding to `{method}`")
+}
+
+fn xml_escape(raw: &str) -> String {
+    raw.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
+}
+
+fn resolve_uid() -> String {
+    std::process::Command::new("id")
+        .arg("-u")
+        .output()
+        .ok()
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "501".into())
+}
+
+async fn run_service_cmd(paths: OmniPaths, action: ServiceCmd) -> Result<()> {
+    paths.ensure_layout()?;
+    let unit_path = service_unit_path();
+
+    match action {
+        ServiceCmd::Install {
+            host,
+            port,
+            no_dashboard,
+            sleep_after_secs,
+        } => {
+            let bin_dir = paths.bin_dir();
+            let logs_dir = paths.logs_dir();
+            omni_core::paths::ensure_private_dir(&bin_dir)?;
+            omni_core::paths::ensure_private_dir(&logs_dir)?;
+
+            // Stage binary to `~/.omni/bin/omni` (unlink first to avoid macOS AMFI vnode SIGKILL).
+            let installed_bin = bin_dir.join("omni");
+            let current_exe = std::env::current_exe()?;
+            if current_exe != installed_bin {
+                let _ = std::fs::remove_file(&installed_bin);
+                std::fs::copy(&current_exe, &installed_bin).with_context(|| {
+                    format!(
+                        "failed to install omni binary to {}",
+                        installed_bin.display()
+                    )
+                })?;
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = std::fs::set_permissions(
+                        &installed_bin,
+                        std::fs::Permissions::from_mode(0o755),
+                    );
+                }
+            }
+
+            let merged_path = omni_core::env::child_env()
+                .get("PATH")
+                .cloned()
+                .or_else(|| std::env::var("PATH").ok())
+                .unwrap_or_else(|| "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin".into());
+
+            if let Some(parent) = unit_path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+
+            #[cfg(target_os = "macos")]
+            {
+                let mut args = vec![
+                    installed_bin.display().to_string(),
+                    "--home".into(),
+                    paths.root.display().to_string(),
+                    "daemon".into(),
+                    "--host".into(),
+                    host.clone(),
+                    "--port".into(),
+                    port.to_string(),
+                    "--sleep-after-secs".into(),
+                    sleep_after_secs.to_string(),
+                ];
+                if no_dashboard {
+                    args.push("--no-dashboard".into());
+                }
+                let args_xml: String = args
+                    .iter()
+                    .map(|a| format!("    <string>{}</string>\n", xml_escape(a)))
+                    .collect();
+                let stdout_log = logs_dir.join("daemon.stdout.log");
+                let stderr_log = logs_dir.join("daemon.stderr.log");
+                let home = omni_core::paths::dirs_home();
+                let plist = format!(
+                    r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>{MACOS_SERVICE_LABEL}</string>
+  <key>ProgramArguments</key>
+  <array>
+{args_xml}  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>{path}</string>
+    <key>HOME</key>
+    <string>{home}</string>
+    <key>OMNI_HOME</key>
+    <string>{omni_home}</string>
+  </dict>
+  <key>WorkingDirectory</key>
+  <string>{home}</string>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>ProcessType</key>
+  <string>Interactive</string>
+  <key>StandardOutPath</key>
+  <string>{stdout}</string>
+  <key>StandardErrorPath</key>
+  <string>{stderr}</string>
+</dict>
+</plist>
+"#,
+                    path = xml_escape(&merged_path),
+                    home = xml_escape(&home.display().to_string()),
+                    omni_home = xml_escape(&paths.root.display().to_string()),
+                    stdout = xml_escape(&stdout_log.display().to_string()),
+                    stderr = xml_escape(&stderr_log.display().to_string()),
+                );
+                std::fs::write(&unit_path, plist)?;
+
+                let uid = resolve_uid();
+                let domain = format!("gui/{uid}");
+                let service_target = format!("{domain}/{MACOS_SERVICE_LABEL}");
+                let _ = std::process::Command::new("launchctl")
+                    .args(["bootout", &service_target])
+                    .output();
+                // `launchctl bootout` tears down asynchronously; wait briefly for unload to settle.
+                for _ in 0..15 {
+                    let still_loaded = std::process::Command::new("launchctl")
+                        .args(["print", &service_target])
+                        .output()
+                        .map(|o| o.status.success())
+                        .unwrap_or(false);
+                    if !still_loaded {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(150)).await;
+                }
+                let mut bootstrapped = false;
+                let mut last_status = None;
+                for _ in 0..5 {
+                    let status = std::process::Command::new("launchctl")
+                        .args(["bootstrap", &domain, &unit_path.display().to_string()])
+                        .status()
+                        .context("failed to run launchctl bootstrap")?;
+                    if status.success() {
+                        bootstrapped = true;
+                        break;
+                    }
+                    last_status = Some(status);
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                }
+                if !bootstrapped {
+                    anyhow::bail!(
+                        "launchctl bootstrap failed with status {:?}",
+                        last_status
+                    );
+                }
+                let _ = std::process::Command::new("launchctl")
+                    .args(["kickstart", "-k", &service_target])
+                    .output();
+
+                println!("Installed and started macOS LaunchAgent: {}", unit_path.display());
+                println!("  Binary:     {}", installed_bin.display());
+                println!("  Socket:     {}", paths.socket_path().display());
+                if !no_dashboard {
+                    println!("  Dashboard:  http://{host}:{port}");
+                }
+                println!("  Auto-sleep: {sleep_after_secs}s idle");
+                println!("  Logs:       {}", stderr_log.display());
+            }
+
+            #[cfg(not(target_os = "macos"))]
+            {
+                let dash_flag = if no_dashboard { " --no-dashboard" } else { "" };
+                let unit = format!(
+                    "[Unit]\n\
+                     Description=Omni ACP Multi-Harness Orchestrator\n\
+                     After=network.target\n\n\
+                     [Service]\n\
+                     Type=simple\n\
+                     WorkingDirectory=%h\n\
+                     Environment=\"PATH={merged_path}\"\n\
+                     Environment=\"OMNI_HOME={omni_home}\"\n\
+                     ExecStart={bin} --home {omni_home} daemon --host {host} --port {port} --sleep-after-secs {sleep_after_secs}{dash_flag}\n\
+                     Restart=always\n\
+                     RestartSec=2\n\n\
+                     [Install]\n\
+                     WantedBy=default.target\n",
+                    bin = installed_bin.display(),
+                    omni_home = paths.root.display(),
+                );
+                std::fs::write(&unit_path, unit)?;
+                let _ = std::process::Command::new("systemctl")
+                    .args(["--user", "daemon-reload"])
+                    .status();
+                let status = std::process::Command::new("systemctl")
+                    .args(["--user", "enable", "--now", "omni.service"])
+                    .status()
+                    .context("failed to enable systemd user service")?;
+                if !status.success() {
+                    anyhow::bail!("systemctl enable --now failed with status {status}");
+                }
+                println!("Installed and started systemd user service: {}", unit_path.display());
+            }
+            Ok(())
+        }
+
+        ServiceCmd::Uninstall => {
+            #[cfg(target_os = "macos")]
+            {
+                let uid = resolve_uid();
+                let service_target = format!("gui/{uid}/{MACOS_SERVICE_LABEL}");
+                let _ = std::process::Command::new("launchctl")
+                    .args(["bootout", &service_target])
+                    .output();
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                let _ = std::process::Command::new("systemctl")
+                    .args(["--user", "disable", "--now", "omni.service"])
+                    .status();
+            }
+            if unit_path.exists() {
+                std::fs::remove_file(&unit_path)?;
+                println!("Removed Omni background service: {}", unit_path.display());
+            } else {
+                println!("Omni background service was not installed ({})", unit_path.display());
+            }
+            Ok(())
+        }
+
+        ServiceCmd::Restart => {
+            #[cfg(target_os = "macos")]
+            {
+                let uid = resolve_uid();
+                let service_target = format!("gui/{uid}/{MACOS_SERVICE_LABEL}");
+                let status = std::process::Command::new("launchctl")
+                    .args(["kickstart", "-k", &service_target])
+                    .status()
+                    .context("failed to restart launchd service")?;
+                if !status.success() {
+                    anyhow::bail!("launchctl kickstart failed; is the service installed (`omni service install`)?");
+                }
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                let status = std::process::Command::new("systemctl")
+                    .args(["--user", "restart", "omni.service"])
+                    .status()
+                    .context("failed to restart systemd user service")?;
+                if !status.success() {
+                    anyhow::bail!("systemctl restart failed; is the service installed (`omni service install`)?");
+                }
+            }
+            println!("Restarted Omni background service.");
+            Ok(())
+        }
+
+        ServiceCmd::Status { json } => {
+            let installed = unit_path.exists();
+            let sock = paths.socket_path();
+            let pid = std::fs::read_to_string(paths.pid_file())
+                .ok()
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty());
+            let health = socket_rpc(&sock, "_omni/health", Value::Null).await.ok();
+            let metrics = socket_rpc(&sock, "_omni/metrics", Value::Null).await.ok();
+            let running = health.is_some();
+
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "installed": installed,
+                        "unitPath": unit_path.display().to_string(),
+                        "running": running,
+                        "pid": pid,
+                        "socketPath": sock.display().to_string(),
+                        "health": health,
+                        "metrics": metrics,
+                    }))?
+                );
+                return Ok(());
+            }
+
+            println!("Omni Background Service");
+            println!(
+                "  Service installed: {} ({})",
+                if installed { "yes" } else { "no" },
+                unit_path.display()
+            );
+            println!(
+                "  Daemon running:    {}{}",
+                if running { "yes" } else { "no" },
+                pid.map(|p| format!(" (pid {p})")).unwrap_or_default()
+            );
+            println!("  ACP socket:        {}", sock.display());
+            if let Some(h) = health {
+                println!(
+                    "  Power state:       {}",
+                    h["powerState"].as_str().unwrap_or("unknown")
+                );
+                println!(
+                    "  Connected clients: {}",
+                    h["connectedClients"].as_u64().unwrap_or(0)
+                );
+                println!(
+                    "  Warm processes:    {} harness(es), {} plugin helper(s)",
+                    h["warmHarnesses"].as_u64().unwrap_or(0),
+                    h["warmPlugins"].as_u64().unwrap_or(0)
+                );
+                println!(
+                    "  Auto-sleep after:  {}s idle (idle {}s)",
+                    h["sleepAfterSecs"].as_u64().unwrap_or(0),
+                    h["idleSecs"].as_u64().unwrap_or(0)
+                );
+            }
+            Ok(())
+        }
+
+        ServiceCmd::Sleep { force } => {
+            let res = socket_rpc(
+                &paths.socket_path(),
+                "_omni/daemon/sleep",
+                serde_json::json!({ "force": force }),
+            )
+            .await?;
+            println!(
+                "Omni entered sleep mode (shut down {} warm harness(es), {} plugin helper(s); ACP listener remains active).",
+                res["shutdownHarnesses"].as_u64().unwrap_or(0),
+                res["shutdownPlugins"].as_u64().unwrap_or(0)
+            );
+            Ok(())
+        }
+    }
+}

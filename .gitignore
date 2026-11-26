@@ -16,3 +16,4 @@ target/
 !.env.example
 *.tsbuildinfo
 .omni-local/
+.DS_Store

@@ -1,18 +1,28 @@
 [package]
 name = "omni-core"
-description = "The silicon omni engine: sessions, events, providers, intelligence."
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
 license.workspace = true
-repository.workspace = true
-homepage.workspace = true
-readme.workspace = true
 
 [dependencies]
+anyhow.workspace = true
+async-trait.workspace = true
+base64.workspace = true
+chrono.workspace = true
+futures.workspace = true
+hex.workspace = true
+libc.workspace = true
+omni-protocol.workspace = true
+rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-ureq = { version = "3", default-features = false, features = ["rustls"] }
-libc.workspace = true
-uuid = { version = "1", features = ["v4"] }
-time = { version = "0.3", features = ["formatting", "parsing", "macros"] }
+sha2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+toml.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

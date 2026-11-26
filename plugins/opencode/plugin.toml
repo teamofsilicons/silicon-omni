@@ -1,0 +1,20 @@
+id = "opencode"
+name = "OpenCode (OpenRouter / API Keys / Ollama)"
+version = "0.1.0"
+protocol_version = 1
+entrypoint = "./omni-plugin-opencode"
+description = "Runs OpenCode over native ACP with isolated multi-slot auth for OpenRouter, Anthropic, OpenAI/Codex, Google API keys, and local Ollama models."
+isolation = "account_dir"
+
+[capabilities]
+multi_account = true
+multi_auth_slots = true
+system_prompt_override = true
+mid_turn_steer = false
+native_seed = false
+custom_block_transform = false
+limits = true
+
+[harness]
+binary = "opencode"
+install_hint = "curl -fsSL https://opencode.ai/install | bash"

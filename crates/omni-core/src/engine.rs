@@ -1,0 +1,1643 @@
+//! Top-level [`OmniEngine`] uniting Registry, Plugin Host, Session Conductors, and Trace Store.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+use chrono::{DateTime, Utc};
+use futures::future::join_all;
+use omni_protocol::{
+    AccountAuthReport, AccountLimitsReport, AccountRecord, AuthLogoutParams, AuthMethodDescriptor,
+    AuthStartParams, AuthStep, AuthSubmitParams, ConfigOptionChoice, CustomModelHint, DeliveryMode,
+    Event, InstalledPluginView, McpServerConfig, MeterState, ModelDescriptor, ModelTarget,
+    PermissionMode, PluginActionDescriptor, QuotaKind, RunActionParams, RunActionResult,
+    SessionConfigOption, SessionMeta, SessionSummary, SessionUpdateParams, SystemPromptConfig,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use tokio::sync::{Mutex, broadcast};
+
+use crate::conductor::{SessionBroadcast, SessionConductor};
+use crate::paths::{OmniPaths, atomic_write_private};
+use crate::plugin_client::PluginClientPool;
+use crate::registry::{LoadedPlugin, Registry};
+use crate::store::SessionStore;
+use crate::trace::{RequestTrace, TraceStore};
+
+/// Default idle duration (no connected clients & no running turns) before entering Sleep mode.
+pub const DEFAULT_SLEEP_AFTER_SECS: u64 = 600;
+const ACTIVE_PLUGIN_PING_INTERVAL: Duration = Duration::from_secs(45);
+
+/// Power state of the independent background Omni daemon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PowerState {
+    Active,
+    Sleeping,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CachedLimitsEntry {
+    fetched_at: DateTime<Utc>,
+    expires_at: DateTime<Utc>,
+    ttl_secs: u64,
+    report: AccountLimitsReport,
+}
+
+#[derive(Debug, Clone)]
+struct CachedModelsEntry {
+    expires_at: Instant,
+    entries: Vec<AccountModelEntry>,
+    allows_custom_models: bool,
+    custom_model_hints: Vec<CustomModelHint>,
+}
+
+#[derive(Debug, Clone)]
+struct CachedPluginEntry {
+    expires_at: Instant,
+    view: InstalledPluginView,
+}
+
+/// RAII guard tracking one live northbound ACP client connection.
+/// Decrements `connected_clients` and stamps `last_activity` immediately on disconnect.
+pub struct ClientConnectionGuard {
+    engine: Arc<OmniEngine>,
+}
+
+impl Drop for ClientConnectionGuard {
+    fn drop(&mut self) {
+        self.engine.connected_clients.fetch_sub(1, Ordering::SeqCst);
+        if let Ok(mut ts) = self.engine.last_activity.lock() {
+            *ts = Instant::now();
+        }
+    }
+}
+
+/// Aggregated model entry across all enabled Omni accounts.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountModelEntry {
+    pub spec: String, // "<account_id>/<model_id>"
+    pub account_id: String,
+    pub account_label: String,
+    pub plugin_id: String,
+    pub model: ModelDescriptor,
+}
+
+/// Per-account model-selection capabilities, including whether arbitrary / private custom model IDs
+/// may be supplied directly outside the enumerated catalog.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderModelCapabilities {
+    pub account_id: String,
+    pub account_label: String,
+    pub plugin_id: String,
+    pub allows_custom_models: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub custom_model_hints: Vec<CustomModelHint>,
+}
+
+/// Full model catalog response pairing enumerated models with per-account custom-model metadata.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelsCatalogReport {
+    pub models: Vec<AccountModelEntry>,
+    pub providers: Vec<ProviderModelCapabilities>,
+}
+
+/// Global live event broadcast to connected dashboard WebSockets.
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum DashboardEvent {
+    SessionEvent { event: Event },
+    AcpStreamUpdate { update: SessionUpdateParams },
+    TraceRecorded { trace: RequestTrace },
+    StateChanged { scope: String },
+}
+
+pub struct OmniEngine {
+    pub paths: OmniPaths,
+    pub registry: Registry,
+    pub store: SessionStore,
+    pub plugins: PluginClientPool,
+    pub traces: TraceStore,
+    pub started_at: std::time::Instant,
+    sleep_after: Duration,
+    connected_clients: AtomicUsize,
+    last_activity: std::sync::Mutex<Instant>,
+    power_state: std::sync::Mutex<PowerState>,
+    sleeping_since: std::sync::Mutex<Option<String>>,
+    last_plugin_ping: std::sync::Mutex<Option<String>>,
+    conductors: Mutex<HashMap<String, Arc<SessionConductor>>>,
+    plugins_cache: Mutex<HashMap<String, CachedPluginEntry>>,
+    models_cache: Mutex<HashMap<String, CachedModelsEntry>>,
+    models_fetch_lock: Mutex<()>,
+    limits_cache: Mutex<HashMap<String, CachedLimitsEntry>>,
+    limits_fetch_lock: Mutex<()>,
+    dashboard_tx: broadcast::Sender<DashboardEvent>,
+}
+
+impl OmniEngine {
+    pub fn open(paths: OmniPaths) -> anyhow::Result<Arc<Self>> {
+        let sleep_secs = std::env::var("OMNI_SLEEP_AFTER_SECS")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(DEFAULT_SLEEP_AFTER_SECS);
+        Self::open_with_sleep_timeout(paths, Duration::from_secs(sleep_secs))
+    }
+
+    pub fn open_with_sleep_timeout(
+        paths: OmniPaths,
+        sleep_after: Duration,
+    ) -> anyhow::Result<Arc<Self>> {
+        paths.ensure_layout()?;
+        let registry = Registry::new(paths.clone());
+        let store = SessionStore::new(paths.clone());
+        let traces = TraceStore::open(&paths)?;
+        let persisted_limits = load_persisted_limits_cache(&paths);
+        let (dashboard_tx, _) = broadcast::channel(1024);
+
+        let engine = Arc::new(Self {
+            paths,
+            registry,
+            store,
+            plugins: PluginClientPool::new(),
+            traces,
+            started_at: std::time::Instant::now(),
+            sleep_after,
+            connected_clients: AtomicUsize::new(0),
+            last_activity: std::sync::Mutex::new(Instant::now()),
+            power_state: std::sync::Mutex::new(PowerState::Active),
+            sleeping_since: std::sync::Mutex::new(None),
+            last_plugin_ping: std::sync::Mutex::new(None),
+            conductors: Mutex::new(HashMap::new()),
+            plugins_cache: Mutex::new(HashMap::new()),
+            models_cache: Mutex::new(HashMap::new()),
+            models_fetch_lock: Mutex::new(()),
+            limits_cache: Mutex::new(persisted_limits),
+            limits_fetch_lock: Mutex::new(()),
+            dashboard_tx,
+        });
+
+        // Background lifecycle supervisor:
+        // - Transitions to Sleep mode when idle (no connected clients, no active turns) for `sleep_after`,
+        //   shutting down all warm harnesses & plugin helpers while keeping ACP listeners alive.
+        // - While Active: reaps stale warm harnesses, enforces LRU cap, and performs lightweight
+        //   plugin ping-pong liveness checks (NEVER polls limits/models in the background).
+        // - While Sleeping: performs ZERO provider IPC or ping-pong until a client wakes Omni.
+        if tokio::runtime::Handle::try_current().is_ok() {
+            let weak = Arc::downgrade(&engine);
+            let tick_every = sleep_after
+                .min(Duration::from_secs(15))
+                .max(Duration::from_millis(200));
+            tokio::spawn(async move {
+                const IDLE_TTL: Duration = Duration::from_secs(15 * 60);
+                const MAX_WARM_HARNESSES: usize = 6;
+                let mut ticker = tokio::time::interval(tick_every);
+                ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                ticker.tick().await; // skip immediate tick
+                let mut last_ping_at = Instant::now();
+                loop {
+                    ticker.tick().await;
+                    let Some(eng) = weak.upgrade() else {
+                        break;
+                    };
+
+                    // Do nothing while asleep — zero provider traffic, zero warm processes.
+                    if eng.power_state() == PowerState::Sleeping {
+                        continue;
+                    }
+
+                    let conductors: Vec<Arc<SessionConductor>> = {
+                        eng.conductors.lock().await.values().cloned().collect()
+                    };
+                    let mut busy_sessions = 0usize;
+                    for c in &conductors {
+                        if c.is_busy().await {
+                            busy_sessions += 1;
+                        }
+                    }
+
+                    // Active detached turns keep Omni awake until they finish and commit.
+                    if busy_sessions > 0 {
+                        eng.touch_activity();
+                    } else if eng.sleep_after > Duration::ZERO
+                        && eng.connected_clients() == 0
+                        && eng.idle_elapsed() >= eng.sleep_after
+                    {
+                        let _ = eng.enter_sleep(false).await;
+                        continue;
+                    }
+
+                    let mut reaped = 0usize;
+                    for c in &conductors {
+                        reaped += c.reap_idle_harnesses(IDLE_TTL).await;
+                    }
+                    reaped += eng.enforce_warm_cap(MAX_WARM_HARNESSES, None).await;
+                    if reaped > 0 {
+                        tracing::info!(reaped, "reaped idle/LRU warm southbound harnesses");
+                    }
+
+                    // Active-only plugin ping-pong heartbeat (keeps warm plugin control helpers ready
+                    // without ever polling limits or models).
+                    if last_ping_at.elapsed() >= ACTIVE_PLUGIN_PING_INTERVAL
+                        && eng.plugins.warm_count().await > 0
+                    {
+                        let (alive, evicted) = eng.plugins.ping_warm_processes().await;
+                        last_ping_at = Instant::now();
+                        if let Ok(mut guard) = eng.last_plugin_ping.lock() {
+                            *guard = Some(crate::store::now_iso());
+                        }
+                        if evicted > 0 {
+                            tracing::info!(alive, evicted, "plugin ping-pong evicted dead helper(s)");
+                        }
+                    }
+                }
+            });
+        }
+
+        Ok(engine)
+    }
+
+    /// Register one live northbound ACP connection (wakes daemon if asleep).
+    pub fn register_client(self: &Arc<Self>) -> ClientConnectionGuard {
+        self.connected_clients.fetch_add(1, Ordering::SeqCst);
+        self.touch_activity();
+        ClientConnectionGuard {
+            engine: Arc::clone(self),
+        }
+    }
+
+    pub fn connected_clients(&self) -> usize {
+        self.connected_clients.load(Ordering::SeqCst)
+    }
+
+    pub fn power_state(&self) -> PowerState {
+        *self.power_state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn sleep_after_secs(&self) -> u64 {
+        self.sleep_after.as_secs()
+    }
+
+    pub fn sleeping_since(&self) -> Option<String> {
+        self.sleeping_since
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    pub fn idle_elapsed(&self) -> Duration {
+        self.last_activity
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .elapsed()
+    }
+
+    /// Record live activity and wake Omni automatically if it was in Sleep mode.
+    pub fn touch_activity(&self) {
+        if let Ok(mut ts) = self.last_activity.lock() {
+            *ts = Instant::now();
+        }
+        let woke = {
+            let mut st = self.power_state.lock().unwrap_or_else(|e| e.into_inner());
+            if *st == PowerState::Sleeping {
+                *st = PowerState::Active;
+                true
+            } else {
+                false
+            }
+        };
+        if woke {
+            if let Ok(mut since) = self.sleeping_since.lock() {
+                *since = None;
+            }
+            tracing::info!("omni daemon woke from sleep mode");
+            let _ = self.dashboard_tx.send(DashboardEvent::StateChanged {
+                scope: "power".to_owned(),
+            });
+        }
+    }
+
+    /// Transition Omni into Sleep mode: shut down all warm southbound harnesses and plugin
+    /// helper processes while keeping ACP listeners and cached readings intact.
+    pub async fn enter_sleep(&self, allow_connected_clients: bool) -> Result<Value, String> {
+        let conductors: Vec<Arc<SessionConductor>> = {
+            self.conductors.lock().await.values().cloned().collect()
+        };
+        let mut busy = 0usize;
+        for c in &conductors {
+            if c.is_busy().await {
+                busy += 1;
+            }
+        }
+        if busy > 0 {
+            return Err(format!(
+                "cannot enter sleep mode while {busy} session turn(s) are running"
+            ));
+        }
+        let clients = self.connected_clients();
+        if !allow_connected_clients && clients > 0 {
+            return Err(format!(
+                "cannot enter sleep mode while {clients} client(s) are connected"
+            ));
+        }
+
+        let mut shutdown_harnesses = 0usize;
+        for c in &conductors {
+            let warm = c.warm_count().await;
+            if warm > 0 {
+                c.shutdown().await;
+                shutdown_harnesses += warm;
+            }
+        }
+        let shutdown_plugins = self.plugins.shutdown_all().await;
+
+        let now = crate::store::now_iso();
+        *self.power_state.lock().unwrap_or_else(|e| e.into_inner()) = PowerState::Sleeping;
+        *self.sleeping_since.lock().unwrap_or_else(|e| e.into_inner()) = Some(now.clone());
+
+        tracing::info!(
+            shutdown_harnesses,
+            shutdown_plugins,
+            "omni daemon entered sleep mode"
+        );
+        let _ = self.dashboard_tx.send(DashboardEvent::StateChanged {
+            scope: "power".to_owned(),
+        });
+
+        Ok(json!({
+            "powerState": "sleeping",
+            "sleepingSince": now,
+            "shutdownHarnesses": shutdown_harnesses,
+            "shutdownPlugins": shutdown_plugins,
+        }))
+    }
+
+    /// Enforce a global LRU cap on warm southbound harnesses across all non-busy sessions
+    /// so memory stays bounded and single-DB harnesses (like OpenCode SQLite) never contend.
+    pub async fn enforce_warm_cap(&self, max_warm: usize, exempt_session_id: Option<&str>) -> usize {
+        let conductors: Vec<Arc<SessionConductor>> = {
+            self.conductors.lock().await.values().cloned().collect()
+        };
+        let mut total_warm = 0usize;
+        let mut evictable: Vec<(Instant, Arc<SessionConductor>, String)> = Vec::new();
+        for c in conductors {
+            let count = c.warm_count().await;
+            total_warm += count;
+            if exempt_session_id.is_some_and(|ex| ex == c.session_id()) {
+                continue;
+            }
+            for (acct_id, last_used) in c.warm_idle_entries().await {
+                evictable.push((last_used, Arc::clone(&c), acct_id));
+            }
+        }
+        if total_warm <= max_warm {
+            return 0;
+        }
+        let mut to_evict = total_warm - max_warm;
+        // Evict least-recently-used idle harnesses first.
+        evictable.sort_by_key(|(ts, _, _)| *ts);
+        let mut evicted = 0usize;
+        for (_, c, acct_id) in evictable {
+            if to_evict == 0 {
+                break;
+            }
+            if c.evict_warm_harness(&acct_id).await {
+                evicted += 1;
+                to_evict -= 1;
+            }
+        }
+        evicted
+    }
+
+    pub async fn invalidate_models_cache(&self) {
+        self.models_cache.lock().await.clear();
+    }
+
+    pub fn with_extra_plugin_dir(mut self, dir: impl Into<std::path::PathBuf>) -> Self {
+        self.registry = self.registry.with_extra_plugin_dir(dir);
+        self
+    }
+
+    pub fn subscribe_dashboard(&self) -> broadcast::Receiver<DashboardEvent> {
+        self.dashboard_tx.subscribe()
+    }
+
+    pub fn notify_state(&self, scope: &str) {
+        if matches!(scope, "plugins" | "accounts" | "auth")
+            && let Ok(mut guard) = self.models_cache.try_lock()
+        {
+            guard.clear();
+        }
+        if scope == "plugins"
+            && let Ok(mut guard) = self.plugins_cache.try_lock()
+        {
+            guard.clear();
+        }
+        if matches!(scope, "accounts" | "auth")
+            && let Ok(mut guard) = self.limits_cache.try_lock()
+        {
+            guard.clear();
+            let _ = std::fs::remove_file(self.paths.limits_cache_file());
+        }
+        let _ = self.dashboard_tx.send(DashboardEvent::StateChanged {
+            scope: scope.to_owned(),
+        });
+    }
+
+    // ---- Plugins ----
+
+    pub async fn list_plugins_detailed(&self) -> Result<Vec<InstalledPluginView>, String> {
+        self.list_plugins_detailed_cached(false).await
+    }
+
+    /// Return installed plugins using per-plugin provider-declared `health.cache_ttl_secs` caching.
+    /// Pass `force = true` to query every plugin freshly.
+    pub async fn list_plugins_detailed_cached(
+        &self,
+        force: bool,
+    ) -> Result<Vec<InstalledPluginView>, String> {
+        const DEFAULT_HEALTH_TTL_SECS: u64 = 60;
+        let loaded = self.registry.list_plugins().map_err(|e| e.to_string())?;
+        let now = Instant::now();
+
+        let mut stale_plugins = Vec::new();
+        {
+            let cache = self.plugins_cache.lock().await;
+            for p in &loaded {
+                let fresh = !force
+                    && cache
+                        .get(&p.manifest.id)
+                        .is_some_and(|e| now < e.expires_at);
+                if !fresh {
+                    stale_plugins.push(p.clone());
+                }
+            }
+        }
+
+        if !stale_plugins.is_empty() {
+            let futs = stale_plugins.into_iter().map(|p| async move {
+                let (health_res, auth_res, actions_res) = tokio::join!(
+                    self.plugins.health(&p),
+                    self.plugins.auth_methods(&p),
+                    self.plugins.actions(&p),
+                );
+                let health = health_res.unwrap_or_else(|e| omni_protocol::PluginHealth {
+                    ready: false,
+                    harness_installed: false,
+                    harness_version: None,
+                    harness_path: None,
+                    message: Some(e.to_string()),
+                    cache_ttl_secs: Some(15),
+                });
+                let ttl_secs = health
+                    .cache_ttl_secs
+                    .unwrap_or(DEFAULT_HEALTH_TTL_SECS)
+                    .max(5);
+                let id = p.manifest.id.clone();
+                let view = InstalledPluginView {
+                    manifest: p.manifest,
+                    path: p.dir.display().to_string(),
+                    health,
+                    auth_methods: auth_res.unwrap_or_default(),
+                    actions: actions_res.unwrap_or_default(),
+                };
+                (id, ttl_secs, view)
+            });
+            let refreshed = join_all(futs).await;
+            let fetched_at = Instant::now();
+            let mut cache = self.plugins_cache.lock().await;
+            for (id, ttl_secs, view) in refreshed {
+                cache.insert(
+                    id,
+                    CachedPluginEntry {
+                        expires_at: fetched_at + Duration::from_secs(ttl_secs),
+                        view,
+                    },
+                );
+            }
+        }
+
+        let cache = self.plugins_cache.lock().await;
+        Ok(loaded
+            .into_iter()
+            .filter_map(|p| cache.get(&p.manifest.id).map(|e| e.view.clone()))
+            .collect())
+    }
+
+    pub async fn plugin_actions(
+        &self,
+        plugin_id: &str,
+    ) -> Result<Vec<PluginActionDescriptor>, String> {
+        let plugin = self
+            .registry
+            .get_plugin(plugin_id)
+            .map_err(|e| e.to_string())?;
+        self.plugins
+            .actions(&plugin)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    pub async fn run_plugin_action(
+        &self,
+        plugin_id: &str,
+        action_id: String,
+        account_id: Option<&str>,
+        payload: Value,
+    ) -> Result<RunActionResult, String> {
+        let plugin = self
+            .registry
+            .get_plugin(plugin_id)
+            .map_err(|e| e.to_string())?;
+        let account_dir = match account_id {
+            Some(aid) => {
+                let acct = self.registry.get_account(aid).map_err(|e| e.to_string())?;
+                if acct.plugin_id != plugin_id {
+                    return Err(format!(
+                        "account `{aid}` belongs to plugin `{}`, not `{plugin_id}`",
+                        acct.plugin_id
+                    ));
+                }
+                Some(self.registry.account_dir(aid).display().to_string())
+            }
+            None => None,
+        };
+        let res = self
+            .plugins
+            .run_action(
+                &plugin,
+                &RunActionParams {
+                    action_id,
+                    account_dir,
+                    payload,
+                },
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        self.notify_state("plugins");
+        if account_id.is_some() {
+            self.notify_state("accounts");
+        }
+        Ok(res)
+    }
+
+    pub async fn install_plugin(&self, source: &str) -> Result<InstalledPluginView, String> {
+        let loaded = self.registry.install_plugin(source).map_err(|e| e.to_string())?;
+        self.plugins.evict(&loaded.manifest.id).await;
+        let health = self.plugins.health(&loaded).await.unwrap_or_else(|e| {
+            omni_protocol::PluginHealth {
+                ready: false,
+                harness_installed: false,
+                harness_version: None,
+                harness_path: None,
+                message: Some(e.to_string()),
+                cache_ttl_secs: Some(15),
+            }
+        });
+        let auth_methods = self.plugins.auth_methods(&loaded).await.unwrap_or_default();
+        let actions = self.plugins.actions(&loaded).await.unwrap_or_default();
+        self.notify_state("plugins");
+        Ok(InstalledPluginView {
+            manifest: loaded.manifest,
+            path: loaded.dir.display().to_string(),
+            health,
+            auth_methods,
+            actions,
+        })
+    }
+
+    pub async fn remove_plugin(&self, plugin_id: &str) -> Result<(), String> {
+        self.plugins.evict(plugin_id).await;
+        self.registry
+            .remove_plugin(plugin_id)
+            .map_err(|e| e.to_string())?;
+        self.notify_state("plugins");
+        Ok(())
+    }
+
+    // ---- Accounts & Auth ----
+
+    pub fn list_accounts(&self) -> Result<Vec<AccountRecord>, String> {
+        self.registry.list_accounts().map_err(|e| e.to_string())
+    }
+
+    pub fn create_account(
+        &self,
+        id: String,
+        plugin_id: String,
+        label: Option<String>,
+    ) -> Result<AccountRecord, String> {
+        let rec = self
+            .registry
+            .create_account(id, plugin_id, label)
+            .map_err(|e| e.to_string())?;
+        self.notify_state("accounts");
+        Ok(rec)
+    }
+
+    pub fn delete_account(&self, account_id: &str) -> Result<(), String> {
+        self.registry
+            .delete_account(account_id)
+            .map_err(|e| e.to_string())?;
+        self.notify_state("accounts");
+        Ok(())
+    }
+
+    fn resolve_account_plugin(&self, account_id: &str) -> Result<(AccountRecord, LoadedPlugin, String), String> {
+        let acct = self
+            .registry
+            .get_account(account_id)
+            .map_err(|e| e.to_string())?;
+        let plugin = self
+            .registry
+            .get_plugin(&acct.plugin_id)
+            .map_err(|e| e.to_string())?;
+        let dir = self.registry.account_dir(&acct.id).display().to_string();
+        Ok((acct, plugin, dir))
+    }
+
+    pub async fn auth_methods_for_plugin(
+        &self,
+        plugin_id: &str,
+    ) -> Result<Vec<AuthMethodDescriptor>, String> {
+        let plugin = self
+            .registry
+            .get_plugin(plugin_id)
+            .map_err(|e| e.to_string())?;
+        self.plugins
+            .auth_methods(&plugin)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    pub async fn auth_status(&self, account_id: &str) -> Result<AccountAuthReport, String> {
+        let (_, plugin, dir) = self.resolve_account_plugin(account_id)?;
+        self.plugins
+            .auth_status(&plugin, &dir)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    pub async fn auth_start(
+        &self,
+        account_id: &str,
+        slot: String,
+        method_id: String,
+    ) -> Result<AuthStep, String> {
+        let (_, plugin, dir) = self.resolve_account_plugin(account_id)?;
+        let step = self
+            .plugins
+            .auth_start(
+                &plugin,
+                &AuthStartParams {
+                    account_dir: dir,
+                    slot,
+                    method_id,
+                },
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        self.notify_state("auth");
+        Ok(step)
+    }
+
+    pub async fn auth_submit(
+        &self,
+        account_id: &str,
+        step_id: String,
+        payload: Value,
+    ) -> Result<AuthStep, String> {
+        let (_, plugin, dir) = self.resolve_account_plugin(account_id)?;
+        let is_poll = payload.get("poll").and_then(Value::as_bool) == Some(true);
+        let step = self
+            .plugins
+            .auth_submit(
+                &plugin,
+                &AuthSubmitParams {
+                    account_dir: dir,
+                    step_id,
+                    payload,
+                },
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        if !is_poll || matches!(step, AuthStep::Done { .. }) {
+            self.notify_state("auth");
+        }
+        Ok(step)
+    }
+
+    pub async fn auth_logout(&self, account_id: &str, slot: Option<String>) -> Result<Value, String> {
+        let (_, plugin, dir) = self.resolve_account_plugin(account_id)?;
+        let res = self
+            .plugins
+            .auth_logout(
+                &plugin,
+                &AuthLogoutParams {
+                    account_dir: dir,
+                    slot,
+                },
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        self.notify_state("auth");
+        Ok(res)
+    }
+
+    // ---- Limits & Models ----
+
+    pub async fn limits(&self, account_filter: Option<&str>) -> Result<Vec<AccountLimitsReport>, String> {
+        self.limits_cached(account_filter, false).await
+    }
+
+    /// Fetch account usage limits using each provider's declared `cache_ttl_secs` lazily on demand
+    /// (zero background polling!). Returns cached readings immediately while valid (`fromCache: true`);
+    /// pass `force = true` to bypass the cache and query providers freshly.
+    pub async fn limits_cached(
+        &self,
+        account_filter: Option<&str>,
+        force: bool,
+    ) -> Result<Vec<AccountLimitsReport>, String> {
+        const DEFAULT_LIMITS_TTL_SECS: u64 = 60;
+        const ERROR_LIMITS_TTL_SECS: u64 = 15;
+
+        let accounts = match account_filter {
+            Some(id) => vec![self.registry.get_account(id).map_err(|e| e.to_string())?],
+            None => self.registry.list_accounts().map_err(|e| e.to_string())?,
+        };
+
+        if !force {
+            let now = Utc::now();
+            let cache = self.limits_cache.lock().await;
+            let all_fresh = accounts.iter().all(|a| {
+                cache
+                    .get(&a.id)
+                    .is_some_and(|entry| now < entry.expires_at)
+            });
+            if all_fresh {
+                return Ok(accounts
+                    .into_iter()
+                    .filter_map(|a| {
+                        cache.get(&a.id).map(|entry| {
+                            let mut rep = entry.report.clone();
+                            rep.from_cache = true;
+                            rep
+                        })
+                    })
+                    .collect());
+            }
+        }
+
+        // Coalesce concurrent requests so multiple callers share a single provider query.
+        let _fetch_guard = self.limits_fetch_lock.lock().await;
+        let now_check = Utc::now();
+        let stale_accounts: Vec<AccountRecord> = {
+            let cache = self.limits_cache.lock().await;
+            accounts
+                .iter()
+                .filter(|a| {
+                    force
+                        || !cache
+                            .get(&a.id)
+                            .is_some_and(|entry| now_check < entry.expires_at)
+                })
+                .cloned()
+                .collect()
+        };
+
+        let mut freshly_fetched_ids = std::collections::HashSet::new();
+        if !stale_accounts.is_empty() {
+            let futs = stale_accounts.into_iter().map(|acct| async move {
+                let dir = self.registry.account_dir(&acct.id).display().to_string();
+                let fetched_at = Utc::now();
+                let fetched_iso =
+                    fetched_at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+                let (ttl_secs, report) = match self.registry.get_plugin(&acct.plugin_id) {
+                    Ok(plugin) => match self.plugins.limits_get(&plugin, &dir, force).await {
+                        Ok(res) => {
+                            let ttl = res
+                                .cache_ttl_secs
+                                .unwrap_or(DEFAULT_LIMITS_TTL_SECS)
+                                .max(1);
+                            let expires_at =
+                                fetched_at + chrono::Duration::seconds(ttl as i64);
+                            let expires_iso =
+                                expires_at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+                            (
+                                ttl,
+                                AccountLimitsReport {
+                                    account_id: acct.id.clone(),
+                                    plugin_id: acct.plugin_id,
+                                    authenticated: res.authenticated,
+                                    plan: res.plan,
+                                    meters: res.meters,
+                                    error: None,
+                                    fetched_at: Some(fetched_iso),
+                                    expires_at: Some(expires_iso),
+                                    cache_ttl_secs: Some(ttl),
+                                    from_cache: false,
+                                },
+                            )
+                        }
+                        Err(err) => {
+                            let ttl = ERROR_LIMITS_TTL_SECS;
+                            let expires_at =
+                                fetched_at + chrono::Duration::seconds(ttl as i64);
+                            let expires_iso =
+                                expires_at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+                            (
+                                ttl,
+                                AccountLimitsReport {
+                                    account_id: acct.id.clone(),
+                                    plugin_id: acct.plugin_id,
+                                    authenticated: false,
+                                    plan: None,
+                                    meters: vec![],
+                                    error: Some(err.to_string()),
+                                    fetched_at: Some(fetched_iso),
+                                    expires_at: Some(expires_iso),
+                                    cache_ttl_secs: Some(ttl),
+                                    from_cache: false,
+                                },
+                            )
+                        }
+                    },
+                    Err(err) => {
+                        let ttl = ERROR_LIMITS_TTL_SECS;
+                        let expires_at = fetched_at + chrono::Duration::seconds(ttl as i64);
+                        let expires_iso =
+                            expires_at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+                        (
+                            ttl,
+                            AccountLimitsReport {
+                                account_id: acct.id.clone(),
+                                plugin_id: acct.plugin_id,
+                                authenticated: false,
+                                plan: None,
+                                meters: vec![],
+                                error: Some(err.to_string()),
+                                fetched_at: Some(fetched_iso),
+                                expires_at: Some(expires_iso),
+                                cache_ttl_secs: Some(ttl),
+                                from_cache: false,
+                            },
+                        )
+                    }
+                };
+                let expires_at = fetched_at + chrono::Duration::seconds(ttl_secs as i64);
+                (
+                    acct.id,
+                    CachedLimitsEntry {
+                        fetched_at,
+                        expires_at,
+                        ttl_secs,
+                        report,
+                    },
+                )
+            });
+            let fresh = join_all(futs).await;
+            let mut cache = self.limits_cache.lock().await;
+            for (id, entry) in fresh {
+                freshly_fetched_ids.insert(id.clone());
+                cache.insert(id, entry);
+            }
+            persist_limits_cache(&self.paths, &cache);
+        }
+
+        let cache = self.limits_cache.lock().await;
+        Ok(accounts
+            .into_iter()
+            .filter_map(|a| {
+                cache.get(&a.id).map(|entry| {
+                    let mut rep = entry.report.clone();
+                    rep.from_cache = !freshly_fetched_ids.contains(&a.id);
+                    rep
+                })
+            })
+            .collect())
+    }
+
+    /// Rank enabled accounts by remaining quota headroom so clients (like t3code) can pick
+    /// the healthiest account automatically before creating or failing over a session.
+    pub async fn recommend_account(
+        &self,
+        plugin_filter: Option<&str>,
+        force: bool,
+    ) -> Result<Value, String> {
+        let accounts = self.list_accounts()?;
+        let enabled_map: HashMap<String, AccountRecord> = accounts
+            .into_iter()
+            .filter(|a| a.enabled && plugin_filter.is_none_or(|p| a.plugin_id == p))
+            .map(|a| (a.id.clone(), a))
+            .collect();
+
+        let limits = self.limits_cached(None, force).await?;
+        let mut ranked: Vec<(f64, Value)> = Vec::new();
+        for rep in limits {
+            let Some(acct) = enabled_map.get(&rep.account_id) else {
+                continue;
+            };
+            let (score, status, bottleneck) = score_account_headroom(&rep);
+            ranked.push((
+                score,
+                json!({
+                    "accountId": acct.id,
+                    "label": acct.label,
+                    "pluginId": acct.plugin_id,
+                    "authenticated": rep.authenticated,
+                    "score": (score * 1000.0).round() / 1000.0,
+                    "status": status,
+                    "bottleneck": bottleneck,
+                    "plan": rep.plan,
+                    "error": rep.error,
+                }),
+            ));
+        }
+        ranked.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+        let recommended = ranked
+            .iter()
+            .find(|(score, _)| *score > 0.0)
+            .map(|(_, v)| v.clone());
+        let candidates: Vec<Value> = ranked.into_iter().map(|(_, v)| v).collect();
+        Ok(json!({
+            "recommended": recommended,
+            "candidates": candidates,
+        }))
+    }
+
+    /// Live runtime health, power state, warm harness/plugin pool, and lazy cache telemetry snapshot.
+    pub async fn metrics(&self) -> Value {
+        let conductors: Vec<Arc<SessionConductor>> = {
+            self.conductors.lock().await.values().cloned().collect()
+        };
+        let mut warm_harnesses = 0usize;
+        let mut busy_sessions = 0usize;
+        for c in &conductors {
+            warm_harnesses += c.warm_count().await;
+            if c.is_busy().await {
+                busy_sessions += 1;
+            }
+        }
+        let warm_plugins = self.plugins.warm_count().await;
+        let session_count = self
+            .store
+            .list_sessions(&[])
+            .map(|s| s.len())
+            .unwrap_or(0);
+        let account_count = self.registry.list_accounts().map(|a| a.len()).unwrap_or(0);
+        let plugin_count = self.registry.list_plugins().map(|p| p.len()).unwrap_or(0);
+
+        let now_utc = Utc::now();
+        let now_inst = Instant::now();
+        let limits_cache_entries = self.limits_cache.lock().await.len();
+        let limits_valid_entries = self
+            .limits_cache
+            .lock()
+            .await
+            .values()
+            .filter(|e| now_utc < e.expires_at)
+            .count();
+        let models_cache_accounts = self.models_cache.lock().await.len();
+        let models_valid_accounts = self
+            .models_cache
+            .lock()
+            .await
+            .values()
+            .filter(|e| now_inst < e.expires_at)
+            .count();
+        let plugins_cache_entries = self.plugins_cache.lock().await.len();
+        let plugins_valid_entries = self
+            .plugins_cache
+            .lock()
+            .await
+            .values()
+            .filter(|e| now_inst < e.expires_at)
+            .count();
+        let last_ping = self
+            .last_plugin_ping
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+
+        json!({
+            "uptimeSecs": self.started_at.elapsed().as_secs(),
+            "powerState": self.power_state(),
+            "connectedClients": self.connected_clients(),
+            "idleSecs": self.idle_elapsed().as_secs(),
+            "sleepAfterSecs": self.sleep_after_secs(),
+            "sleepingSince": self.sleeping_since(),
+            "lastPluginPingAt": last_ping,
+            "sessionCount": session_count,
+            "loadedConductors": conductors.len(),
+            "warmHarnesses": warm_harnesses,
+            "warmPlugins": warm_plugins,
+            "busySessions": busy_sessions,
+            "accountCount": account_count,
+            "pluginCount": plugin_count,
+            "caches": {
+                "limitsEntries": limits_cache_entries,
+                "limitsValid": limits_valid_entries,
+                "modelsAccounts": models_cache_accounts,
+                "modelsValid": models_valid_accounts,
+                "modelsWarm": models_valid_accounts > 0,
+                "pluginsEntries": plugins_cache_entries,
+                "pluginsValid": plugins_valid_entries,
+                "pluginsWarm": plugins_valid_entries > 0,
+            }
+        })
+    }
+
+    pub async fn list_models(
+        &self,
+        account_filter: Option<&str>,
+    ) -> Result<Vec<AccountModelEntry>, String> {
+        self.list_models_cached(account_filter, false).await
+    }
+
+    /// Return addressable models across enabled accounts using per-account provider-declared TTLs.
+    /// Pass `force = true` to query the provider freshly.
+    pub async fn list_models_cached(
+        &self,
+        account_filter: Option<&str>,
+        force: bool,
+    ) -> Result<Vec<AccountModelEntry>, String> {
+        Ok(self.list_models_catalog(account_filter, force).await?.models)
+    }
+
+    /// Return the full model catalog (discovered models + per-account custom-model capabilities)
+    /// using per-account provider-declared TTLs. Pass `force = true` to query freshly.
+    pub async fn list_models_catalog(
+        &self,
+        account_filter: Option<&str>,
+        force: bool,
+    ) -> Result<ModelsCatalogReport, String> {
+        const DEFAULT_MODELS_TTL_SECS: u64 = 300;
+        let accounts: Vec<AccountRecord> = match account_filter {
+            Some(id) => vec![self.registry.get_account(id).map_err(|e| e.to_string())?],
+            None => self.registry.list_accounts().map_err(|e| e.to_string())?,
+        }
+        .into_iter()
+        .filter(|a| a.enabled)
+        .collect();
+
+        if !force {
+            let now = Instant::now();
+            let cache = self.models_cache.lock().await;
+            let all_fresh = accounts
+                .iter()
+                .all(|a| cache.get(&a.id).is_some_and(|e| now < e.expires_at));
+            if all_fresh {
+                return Ok(build_models_catalog(&accounts, &cache));
+            }
+        }
+
+        // Singleflight lock so concurrent requests never stampede plugins.
+        let _fetch_guard = self.models_fetch_lock.lock().await;
+        let now_check = Instant::now();
+        let stale_accounts: Vec<AccountRecord> = {
+            let cache = self.models_cache.lock().await;
+            accounts
+                .iter()
+                .filter(|a| force || !cache.get(&a.id).is_some_and(|e| now_check < e.expires_at))
+                .cloned()
+                .collect()
+        };
+
+        if !stale_accounts.is_empty() {
+            let futs = stale_accounts.into_iter().map(|acct| async move {
+                let Ok(plugin) = self.registry.get_plugin(&acct.plugin_id) else {
+                    return (acct.id, 30u64, Vec::new(), false, Vec::new());
+                };
+                let dir = self.registry.account_dir(&acct.id).display().to_string();
+                match self.plugins.models_list(&plugin, &dir, force).await {
+                    Ok(res) => {
+                        let ttl = res
+                            .cache_ttl_secs
+                            .unwrap_or(DEFAULT_MODELS_TTL_SECS)
+                            .max(10);
+                        let allows_custom = res.allows_custom_models;
+                        let custom_hints = res.custom_model_hints;
+                        let entries: Vec<AccountModelEntry> = res
+                            .models
+                            .into_iter()
+                            .map(|model| AccountModelEntry {
+                                spec: format!("{}/{}", acct.id, model.id),
+                                account_id: acct.id.clone(),
+                                account_label: acct.label.clone(),
+                                plugin_id: acct.plugin_id.clone(),
+                                model,
+                            })
+                            .collect();
+                        (acct.id, ttl, entries, allows_custom, custom_hints)
+                    }
+                    Err(_) => (acct.id, 30u64, Vec::new(), false, Vec::new()),
+                }
+            });
+            let refreshed = join_all(futs).await;
+            let now_done = Instant::now();
+            let mut cache = self.models_cache.lock().await;
+            for (acct_id, ttl_secs, entries, allows_custom_models, custom_model_hints) in refreshed
+            {
+                cache.insert(
+                    acct_id,
+                    CachedModelsEntry {
+                        expires_at: now_done + Duration::from_secs(ttl_secs),
+                        entries,
+                        allows_custom_models,
+                        custom_model_hints,
+                    },
+                );
+            }
+        }
+
+        let cache = self.models_cache.lock().await;
+        Ok(build_models_catalog(&accounts, &cache))
+    }
+
+    // ---- Sessions ----
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn create_session(
+        &self,
+        session_id: Option<String>,
+        cwd: String,
+        system_prompt: Option<SystemPromptConfig>,
+        permission_mode: PermissionMode,
+        delivery_mode: DeliveryMode,
+        active_target: Option<ModelTarget>,
+        mcp_servers: Vec<McpServerConfig>,
+    ) -> Result<Arc<SessionConductor>, String> {
+        self.create_session_full(
+            session_id,
+            None,
+            cwd,
+            system_prompt,
+            permission_mode,
+            delivery_mode,
+            active_target,
+            Vec::new(),
+            mcp_servers,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn create_session_full(
+        &self,
+        session_id: Option<String>,
+        title: Option<String>,
+        cwd: String,
+        system_prompt: Option<SystemPromptConfig>,
+        permission_mode: PermissionMode,
+        delivery_mode: DeliveryMode,
+        mut active_target: Option<ModelTarget>,
+        fallback_targets: Vec<ModelTarget>,
+        mcp_servers: Vec<McpServerConfig>,
+    ) -> Result<Arc<SessionConductor>, String> {
+        let cwd = crate::conductor::resolve_cwd(&cwd, false).unwrap_or(cwd);
+        // Validate any explicitly provided fallback target accounts exist.
+        for fb in &fallback_targets {
+            self.registry
+                .get_account(&fb.account_id)
+                .map_err(|e| e.to_string())?;
+        }
+        // If no model was explicitly passed, default to the first available model across accounts.
+        if active_target.is_none()
+            && let Ok(models) = self.list_models(None).await
+            && let Some(first) = models.first()
+        {
+            active_target = Some(ModelTarget {
+                account_id: first.account_id.clone(),
+                model: first.model.id.clone(),
+                effort: None,
+                fast_mode: false,
+            });
+        }
+
+        let meta = self
+            .store
+            .create_session_full(
+                session_id,
+                title,
+                cwd,
+                system_prompt,
+                permission_mode,
+                delivery_mode,
+                active_target,
+                fallback_targets,
+                mcp_servers,
+            )
+            .map_err(|e| e.to_string())?;
+        let sid = meta.session_id.clone();
+        let conductor = self.register_conductor(meta).await;
+        self.notify_state("sessions");
+        tracing::info!(session_id = %sid, "created omni session");
+        Ok(conductor)
+    }
+
+    /// Delete a session cleanly: cancel/shutdown any warm harnesses, remove conductor, delete files.
+    pub async fn delete_session(&self, session_id: &str) -> Result<(), String> {
+        let existing = self.conductors.lock().await.remove(session_id);
+        if let Some(conductor) = existing {
+            conductor.cancel().await;
+            conductor.shutdown().await;
+        }
+        self.store
+            .delete_session(session_id)
+            .map_err(|e| e.to_string())?;
+        self.notify_state("sessions");
+        tracing::info!(session_id, "deleted omni session");
+        Ok(())
+    }
+
+    /// Atomically rename an Omni session ID while keeping all canonical history,
+    /// warm harnesses, and per-account native provider bindings intact.
+    pub async fn rename_session_id(&self, old_id: &str, new_id: &str) -> Result<SessionMeta, String> {
+        omni_protocol::validate_session_id(new_id)?;
+        if old_id == new_id {
+            let conductor = self.load_session(old_id).await?;
+            return Ok(conductor.meta_snapshot().await);
+        }
+
+        let loaded = {
+            let map = self.conductors.lock().await;
+            let case_only = old_id.eq_ignore_ascii_case(new_id);
+            if !case_only && map.contains_key(new_id) {
+                return Err(format!("session already exists: {new_id}"));
+            }
+            map.get(old_id).cloned()
+        };
+
+        let updated = if let Some(conductor) = loaded {
+            let meta = conductor.rename_id(new_id).await?;
+            let mut map = self.conductors.lock().await;
+            map.remove(old_id);
+            map.insert(meta.session_id.clone(), conductor);
+            meta
+        } else {
+            self.store
+                .rename_session_id(old_id, new_id)
+                .map_err(|e| e.to_string())?
+        };
+
+        self.traces.rename_session(old_id, &updated.session_id);
+        self.notify_state("sessions");
+        tracing::info!(old_id, new_id = %updated.session_id, "renamed omni session ID");
+        Ok(updated)
+    }
+
+    /// Fork an existing session at `at_seq` (or tip) into an independent new session,
+    /// optionally specifying a custom `new_session_id`, worktree/cwd, model target, or title.
+    pub async fn fork_session(
+        &self,
+        source_id: &str,
+        new_session_id: Option<String>,
+        at_seq: Option<u64>,
+        new_cwd: Option<String>,
+        new_target: Option<ModelTarget>,
+        new_title: Option<String>,
+    ) -> Result<Arc<SessionConductor>, String> {
+        let resolved_cwd = match new_cwd {
+            Some(raw) if !raw.trim().is_empty() => Some(crate::conductor::resolve_cwd(&raw, true)?),
+            _ => None,
+        };
+        if let Some(ref target) = new_target {
+            self.registry
+                .get_account(&target.account_id)
+                .map_err(|e| e.to_string())?;
+        }
+        let meta = self
+            .store
+            .fork_session(
+                source_id,
+                new_session_id,
+                at_seq,
+                resolved_cwd,
+                new_target,
+                new_title,
+            )
+            .map_err(|e| e.to_string())?;
+        let sid = meta.session_id.clone();
+        let conductor = self.register_conductor(meta).await;
+        self.notify_state("sessions");
+        tracing::info!(source_id, forked_id = %sid, ?at_seq, "forked omni session");
+        Ok(conductor)
+    }
+
+    pub async fn load_session(&self, session_id: &str) -> Result<Arc<SessionConductor>, String> {
+        if let Some(existing) = self.conductors.lock().await.get(session_id) {
+            return Ok(Arc::clone(existing));
+        }
+        let meta = self
+            .store
+            .load_meta(session_id)
+            .map_err(|e| e.to_string())?;
+        Ok(self.register_conductor(meta).await)
+    }
+
+    async fn register_conductor(&self, meta: SessionMeta) -> Arc<SessionConductor> {
+        let sid = meta.session_id.clone();
+        let conductor = SessionConductor::new(
+            meta,
+            self.store.clone(),
+            self.registry.clone(),
+            self.plugins.clone(),
+            self.traces.clone(),
+        );
+        // Forward both live ACP stream chunks and committed canonical events to the dashboard WS.
+        let mut rx = conductor.subscribe();
+        let dash_tx = self.dashboard_tx.clone();
+        tokio::spawn(async move {
+            while let Ok(msg) = rx.recv().await {
+                match msg {
+                    SessionBroadcast::CanonicalEvent(event) => {
+                        let _ = dash_tx.send(DashboardEvent::SessionEvent { event });
+                    }
+                    SessionBroadcast::AcpUpdate(update) => {
+                        let _ = dash_tx.send(DashboardEvent::AcpStreamUpdate { update });
+                    }
+                }
+            }
+        });
+        self.conductors
+            .lock()
+            .await
+            .insert(sid, Arc::clone(&conductor));
+        conductor
+    }
+
+    pub async fn list_sessions(&self) -> Result<Vec<SessionSummary>, String> {
+        let busy_ids = {
+            let map = self.conductors.lock().await;
+            let mut ids = Vec::new();
+            for (id, c) in map.iter() {
+                if c.is_busy().await {
+                    ids.push(id.clone());
+                }
+            }
+            ids
+        };
+        self.store
+            .list_sessions(&busy_ids)
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn read_session_events(&self, session_id: &str, since_seq: Option<u64>) -> Result<Vec<Event>, String> {
+        self.store
+            .read_events(session_id, since_seq)
+            .map_err(|e| e.to_string())
+    }
+
+    pub async fn session_config_options(&self, meta: &SessionMeta) -> Vec<SessionConfigOption> {
+        let models = self.list_models(None).await.unwrap_or_default();
+        let mut model_choices: Vec<ConfigOptionChoice> = models
+            .into_iter()
+            .map(|m| ConfigOptionChoice {
+                value: m.spec,
+                name: format!("{} ({})", m.model.name, m.account_label),
+                description: Some(format!("plugin: {}", m.plugin_id)),
+            })
+            .collect();
+        let current_model = meta
+            .active_target
+            .as_ref()
+            .map(ModelTarget::to_spec)
+            .unwrap_or_default();
+        if !current_model.is_empty() && !model_choices.iter().any(|c| c.value == current_model) {
+            model_choices.insert(
+                0,
+                ConfigOptionChoice {
+                    value: current_model.clone(),
+                    name: format!("{current_model} (custom)"),
+                    description: Some("custom model ID".into()),
+                },
+            );
+        }
+        let current_effort = meta
+            .active_target
+            .as_ref()
+            .and_then(|t| t.effort.clone())
+            .unwrap_or_else(|| "medium".into());
+        let current_fast_mode = meta
+            .active_target
+            .as_ref()
+            .is_some_and(|t| t.fast_mode);
+
+        vec![
+            SessionConfigOption {
+                id: "model".into(),
+                name: "Model".into(),
+                description: Some("Target <account_id>/<model_id>".into()),
+                category: Some("model".into()),
+                option_type: "select".into(),
+                current_value: current_model,
+                options: model_choices,
+            },
+            SessionConfigOption {
+                id: "effort".into(),
+                name: "Thinking Effort".into(),
+                description: Some(
+                    "Model-agnostic thinking effort (none..max); unsupported levels fall back deterministically per model".into(),
+                ),
+                category: Some("thought_level".into()),
+                option_type: "select".into(),
+                current_value: current_effort,
+                options: [
+                    ("none", "No thinking"),
+                    ("low", "Low"),
+                    ("medium", "Medium"),
+                    ("high", "High"),
+                    ("xhigh", "XHigh"),
+                    ("max", "Max"),
+                ]
+                .into_iter()
+                .map(|(v, n)| ConfigOptionChoice {
+                    value: v.into(),
+                    name: n.into(),
+                    description: None,
+                })
+                .collect(),
+            },
+            SessionConfigOption {
+                id: "fast_mode".into(),
+                name: "Fast Mode".into(),
+                description: Some("Enable high-speed priority tier on models that support it (higher cost)".into()),
+                category: Some("mode".into()),
+                option_type: "select".into(),
+                current_value: if current_fast_mode { "true" } else { "false" }.into(),
+                options: vec![
+                    ConfigOptionChoice {
+                        value: "false".into(),
+                        name: "Standard (default)".into(),
+                        description: None,
+                    },
+                    ConfigOptionChoice {
+                        value: "true".into(),
+                        name: "Fast mode".into(),
+                        description: None,
+                    },
+                ],
+            },
+            SessionConfigOption {
+                id: "permission_mode".into(),
+                name: "Permissions".into(),
+                description: Some("How southbound tool permissions are handled".into()),
+                category: Some("mode".into()),
+                option_type: "select".into(),
+                current_value: match meta.permission_mode {
+                    PermissionMode::AllowAll => "allow_all",
+                    PermissionMode::Forward => "forward",
+                    PermissionMode::DenyAll => "deny_all",
+                }
+                .into(),
+                options: vec![
+                    ConfigOptionChoice {
+                        value: "allow_all".into(),
+                        name: "Allow all (default)".into(),
+                        description: None,
+                    },
+                    ConfigOptionChoice {
+                        value: "forward".into(),
+                        name: "Forward to client".into(),
+                        description: None,
+                    },
+                    ConfigOptionChoice {
+                        value: "deny_all".into(),
+                        name: "Deny all".into(),
+                        description: None,
+                    },
+                ],
+            },
+            SessionConfigOption {
+                id: "delivery_mode".into(),
+                name: "Mid-turn Delivery".into(),
+                description: Some("Immediate inject/cancel vs. wait in queue".into()),
+                category: Some("mode".into()),
+                option_type: "select".into(),
+                current_value: match meta.delivery_mode {
+                    DeliveryMode::Inject => "inject",
+                    DeliveryMode::Queue => "queue",
+                }
+                .into(),
+                options: vec![
+                    ConfigOptionChoice {
+                        value: "inject".into(),
+                        name: "Inject immediately (default)".into(),
+                        description: None,
+                    },
+                    ConfigOptionChoice {
+                        value: "queue".into(),
+                        name: "Queue until turn ends".into(),
+                        description: None,
+                    },
+                ],
+            },
+        ]
+    }
+
+    pub async fn shutdown(&self) {
+        let mut map = self.conductors.lock().await;
+        for (_, c) in map.drain() {
+            c.shutdown().await;
+        }
+        drop(map);
+        let _ = self.plugins.shutdown_all().await;
+    }
+}
+
+fn build_models_catalog(
+    accounts: &[AccountRecord],
+    cache: &HashMap<String, CachedModelsEntry>,
+) -> ModelsCatalogReport {
+    let mut models = Vec::new();
+    let mut providers = Vec::with_capacity(accounts.len());
+    for acct in accounts {
+        if let Some(entry) = cache.get(&acct.id) {
+            models.extend(entry.entries.iter().cloned());
+            providers.push(ProviderModelCapabilities {
+                account_id: acct.id.clone(),
+                account_label: acct.label.clone(),
+                plugin_id: acct.plugin_id.clone(),
+                allows_custom_models: entry.allows_custom_models,
+                custom_model_hints: entry.custom_model_hints.clone(),
+            });
+        } else {
+            providers.push(ProviderModelCapabilities {
+                account_id: acct.id.clone(),
+                account_label: acct.label.clone(),
+                plugin_id: acct.plugin_id.clone(),
+                allows_custom_models: false,
+                custom_model_hints: Vec::new(),
+            });
+        }
+    }
+    ModelsCatalogReport { models, providers }
+}
+
+fn load_persisted_limits_cache(paths: &OmniPaths) -> HashMap<String, CachedLimitsEntry> {
+    let path = paths.limits_cache_file();
+    let Ok(raw) = std::fs::read_to_string(&path) else {
+        return HashMap::new();
+    };
+    serde_json::from_str::<HashMap<String, CachedLimitsEntry>>(&raw).unwrap_or_default()
+}
+
+fn persist_limits_cache(paths: &OmniPaths, cache: &HashMap<String, CachedLimitsEntry>) {
+    if let Ok(bytes) = serde_json::to_vec_pretty(cache) {
+        let _ = atomic_write_private(&paths.limits_cache_file(), &bytes);
+    }
+}
+
+fn score_account_headroom(rep: &AccountLimitsReport) -> (f64, &'static str, Option<String>) {
+    if !rep.authenticated || rep.error.is_some() {
+        return (-1.0, "unauthenticated", rep.error.clone());
+    }
+    let primary_meters: Vec<_> = rep
+        .meters
+        .iter()
+        .filter(|m| !m.is_overage && m.state != MeterState::Disabled && m.state != MeterState::Locked)
+        .collect();
+    if primary_meters.is_empty() {
+        return (0.85, "available", None);
+    }
+    if primary_meters.iter().any(|m| m.state == MeterState::Exhausted) {
+        let label = primary_meters
+            .iter()
+            .find(|m| m.state == MeterState::Exhausted)
+            .map(|m| m.label.clone());
+        return (0.0, "exhausted", label);
+    }
+    if primary_meters
+        .iter()
+        .all(|m| matches!(m.kind, QuotaKind::Unlimited))
+    {
+        return (1.0, "unlimited", None);
+    }
+    let mut min_free = 1.0_f64;
+    let mut bottleneck: Option<String> = None;
+    let mut saw_ratio = false;
+    for m in primary_meters {
+        if let Some(used_ratio) = m.used_ratio {
+            saw_ratio = true;
+            let free = (1.0 - used_ratio).clamp(0.0, 1.0);
+            if free < min_free {
+                min_free = free;
+                bottleneck = Some(m.label.clone());
+            }
+        }
+    }
+    if !saw_ratio {
+        return (0.85, "available", None);
+    }
+    if min_free <= 0.0 {
+        (0.0, "exhausted", bottleneck)
+    } else if min_free < 0.15 {
+        (min_free, "low", bottleneck)
+    } else {
+        (min_free, "healthy", bottleneck)
+    }
+}

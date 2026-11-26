@@ -1,0 +1,2009 @@
+//! Per-session conductor owning the turn state machine, warm parked harnesses,
+//! cross-provider re-attachment & delta seeding, and immediate mid-turn injection.
+
+use std::collections::HashMap;
+use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use omni_protocol::{
+    AccountBinding, AcpContentBlock, AcpSessionUpdate, Block, DeliveryMode, ErrorKind, Event,
+    EventPayload, MetaKind, ModelTarget, PermissionMode, SeedSessionParams, SeedSessionResult,
+    SessionMeta, SessionPromptResult, SessionUpdateParams, SteerParams, SystemPromptConfig,
+    SystemPromptMode, ToolKind, ToolLocation, ToolStatus, TransformBlocksParams, TurnStopReason,
+    TurnUsage, acp_block_to_canonical, acp_tool_content_to_blocks, canonical_block_to_acp,
+    classify_error,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use tokio::sync::{Mutex, Notify, RwLock, broadcast, mpsc};
+
+use crate::acp_client::{AcpClient, PermissionCallback};
+use crate::plugin_client::PluginClientPool;
+use crate::registry::{LoadedPlugin, Registry};
+use crate::store::{SessionStore, now_iso};
+use crate::trace::{RequestTrace, TraceStore};
+use crate::transform;
+
+/// Live item broadcast to all northbound subscribers of a session (ACP + Dashboard WS).
+#[derive(Debug, Clone)]
+pub enum SessionBroadcast {
+    /// Real-time ACP `session/update` notification (sub-millisecond token streaming).
+    AcpUpdate(SessionUpdateParams),
+    /// Durable canonical event committed to `<session_id>.jsonl`.
+    CanonicalEvent(Event),
+}
+
+/// Live tool call progress inside an in-flight turn snapshot.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InFlightToolCall {
+    pub call_id: String,
+    pub name: String,
+    pub status: String,
+}
+
+/// Snapshot of a currently running turn so reconnecting clients immediately catch up
+/// on partial thought/text/tool output without waiting for turn completion.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InFlightTurnSnapshot {
+    pub started_at: String,
+    pub account_id: String,
+    pub plugin_id: String,
+    pub model: String,
+    pub thinking: bool,
+    pub thought: String,
+    pub text: String,
+    pub tools: Vec<InFlightToolCall>,
+}
+
+struct WarmHarness {
+    cwd: String,
+    model: String,
+    effort: Option<String>,
+    fast_mode: bool,
+    permission_mode: PermissionMode,
+    system_prompt: Option<SystemPromptConfig>,
+    native_session_id: String,
+    acp_model_config_id: Option<String>,
+    acp_effort_config_id: Option<String>,
+    system_prompt_applied: bool,
+    last_used: Instant,
+    client: Arc<AcpClient>,
+}
+
+/// Normalize a user-supplied working directory (expanding `~` and relative paths like `.`)
+/// into an absolute path. When `must_exist` is true, also validates that it is a directory.
+pub fn resolve_cwd(raw: &str, must_exist: bool) -> Result<String, String> {
+    let trimmed = raw.trim();
+    let input = if trimmed.is_empty() { "." } else { trimmed };
+
+    let expanded = if input == "~" {
+        std::env::var("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| PathBuf::from(input))
+    } else if let Some(rest) = input.strip_prefix("~/") {
+        std::env::var("HOME")
+            .map(|h| PathBuf::from(h).join(rest))
+            .unwrap_or_else(|_| PathBuf::from(input))
+    } else {
+        PathBuf::from(input)
+    };
+
+    let abs = if expanded.is_absolute() {
+        expanded
+    } else {
+        std::env::current_dir()
+            .map_err(|e| format!("failed to resolve current directory: {e}"))?
+            .join(expanded)
+    };
+
+    let resolved = match std::fs::canonicalize(&abs) {
+        Ok(canon) => canon,
+        Err(_) => normalize_lexical(&abs),
+    };
+
+    if must_exist && !resolved.is_dir() {
+        return Err(format!("directory does not exist: {}", resolved.display()));
+    }
+    Ok(resolved.display().to_string())
+}
+
+fn normalize_lexical(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    if out.as_os_str().is_empty() {
+        PathBuf::from("/")
+    } else {
+        out
+    }
+}
+
+struct ActiveTurn {
+    account_id: String,
+    plugin_id: String,
+    native_session_id: String,
+    supports_native_steer: bool,
+    preempted: bool,
+    client: Arc<AcpClient>,
+}
+
+/// Orchestrates one Omni session across any number of plugins and accounts.
+pub struct SessionConductor {
+    session_id: std::sync::RwLock<String>,
+    meta: Mutex<SessionMeta>,
+    warm: Mutex<HashMap<String, WarmHarness>>,
+    active: Mutex<Option<ActiveTurn>>,
+    in_flight: Arc<RwLock<Option<InFlightTurnSnapshot>>>,
+    /// Serializes actual turn execution; immediate inject cancels `active` to acquire it right away.
+    turn_lock: Mutex<()>,
+    store: SessionStore,
+    registry: Registry,
+    plugins: PluginClientPool,
+    traces: TraceStore,
+    tx: broadcast::Sender<SessionBroadcast>,
+    permission_forwarder: RwLock<Option<PermissionCallback>>,
+    turn_settled: Notify,
+}
+
+impl SessionConductor {
+    pub fn new(
+        meta: SessionMeta,
+        store: SessionStore,
+        registry: Registry,
+        plugins: PluginClientPool,
+        traces: TraceStore,
+    ) -> Arc<Self> {
+        let (tx, _) = broadcast::channel(1024);
+        Arc::new(Self {
+            session_id: std::sync::RwLock::new(meta.session_id.clone()),
+            meta: Mutex::new(meta),
+            warm: Mutex::new(HashMap::new()),
+            active: Mutex::new(None),
+            in_flight: Arc::new(RwLock::new(None)),
+            turn_lock: Mutex::new(()),
+            store,
+            registry,
+            plugins,
+            traces,
+            tx,
+            permission_forwarder: RwLock::new(None),
+            turn_settled: Notify::new(),
+        })
+    }
+
+    pub fn session_id(&self) -> String {
+        self.session_id
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// Atomically rename this session's Omni ID while preserving all warm harnesses,
+    /// canonical events, and per-account native session bindings.
+    pub async fn rename_id(&self, new_id: &str) -> Result<SessionMeta, String> {
+        if self.is_busy().await {
+            return Err(format!(
+                "cannot rename session `{}` while a turn is running; wait for completion or cancel first",
+                self.session_id()
+            ));
+        }
+        let _turn_guard = self.turn_lock.try_lock().map_err(|_| {
+            format!(
+                "cannot rename session `{}` while a turn is in progress",
+                self.session_id()
+            )
+        })?;
+        let mut meta = self.meta.lock().await;
+        let old_id = self.session_id();
+        let updated = self
+            .store
+            .rename_session_id(&old_id, new_id)
+            .map_err(|e| e.to_string())?;
+        *self.session_id.write().unwrap_or_else(|e| e.into_inner()) = updated.session_id.clone();
+        *meta = updated.clone();
+        Ok(updated)
+    }
+
+    pub fn subscribe(&self) -> broadcast::Receiver<SessionBroadcast> {
+        self.tx.subscribe()
+    }
+
+    pub async fn set_permission_forwarder(&self, cb: Option<PermissionCallback>) {
+        *self.permission_forwarder.write().await = cb.clone();
+        let warm = self.warm.lock().await;
+        for h in warm.values() {
+            h.client.set_permission_forwarder(cb.clone()).await;
+        }
+    }
+
+    pub async fn meta_snapshot(&self) -> SessionMeta {
+        self.meta.lock().await.clone()
+    }
+
+    pub async fn is_busy(&self) -> bool {
+        self.active.lock().await.is_some()
+    }
+
+    pub async fn in_flight_snapshot(&self) -> Option<InFlightTurnSnapshot> {
+        self.in_flight.read().await.clone()
+    }
+
+    /// Convert any live in-flight partial output into ACP `session/update` notifications
+    /// so `session/load` reconnecting mid-turn catches up immediately.
+    pub async fn in_flight_as_acp_updates(&self) -> Vec<SessionUpdateParams> {
+        let Some(snap) = self.in_flight_snapshot().await else {
+            return Vec::new();
+        };
+        let meta = Some(json!({
+            "omni": {
+                "accountId": snap.account_id,
+                "pluginId": snap.plugin_id,
+                "model": snap.model,
+                "inFlightReplay": true,
+            }
+        }));
+        let sid = self.session_id();
+        let mut out = Vec::new();
+        if !snap.thought.is_empty() {
+            out.push(SessionUpdateParams {
+                session_id: sid.clone(),
+                update: AcpSessionUpdate::AgentThoughtChunk {
+                    content: AcpContentBlock::Text { text: snap.thought },
+                },
+                meta: meta.clone(),
+            });
+        }
+        for tool in snap.tools {
+            out.push(SessionUpdateParams {
+                session_id: sid.clone(),
+                update: AcpSessionUpdate::ToolCall {
+                    tool_call_id: tool.call_id,
+                    title: tool.name,
+                    kind: ToolKind::Other,
+                    status: match tool.status.as_str() {
+                        "completed" => ToolStatus::Completed,
+                        "failed" => ToolStatus::Failed,
+                        "pending" => ToolStatus::Pending,
+                        _ => ToolStatus::InProgress,
+                    },
+                    raw_input: Value::Null,
+                    locations: vec![],
+                    content: vec![],
+                },
+                meta: meta.clone(),
+            });
+        }
+        if !snap.text.is_empty() {
+            out.push(SessionUpdateParams {
+                session_id: sid,
+                update: AcpSessionUpdate::AgentMessageChunk {
+                    content: AcpContentBlock::Text { text: snap.text },
+                },
+                meta,
+            });
+        }
+        out
+    }
+
+    pub async fn warm_count(&self) -> usize {
+        self.warm.lock().await.len()
+    }
+
+    /// Return `(account_id, last_used)` for warm harnesses on this session if not currently busy.
+    pub async fn warm_idle_entries(&self) -> Vec<(String, Instant)> {
+        if self.is_busy().await {
+            return Vec::new();
+        }
+        self.warm
+            .lock()
+            .await
+            .iter()
+            .map(|(k, h)| (k.clone(), h.last_used))
+            .collect()
+    }
+
+    /// Evict and shut down one warm harness on this session if not currently busy.
+    pub async fn evict_warm_harness(&self, account_id: &str) -> bool {
+        if self.is_busy().await {
+            return false;
+        }
+        let removed = self.warm.lock().await.remove(account_id);
+        if let Some(h) = removed {
+            h.client.shutdown().await;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Reap warm harnesses that have been idle longer than `max_idle` (skipped while busy).
+    pub async fn reap_idle_harnesses(&self, max_idle: Duration) -> usize {
+        if self.is_busy().await {
+            return 0;
+        }
+        let evicted: Vec<WarmHarness> = {
+            let mut warm = self.warm.lock().await;
+            let stale_keys: Vec<String> = warm
+                .iter()
+                .filter(|(_, h)| !h.client.is_alive() || h.last_used.elapsed() >= max_idle)
+                .map(|(k, _)| k.clone())
+                .collect();
+            stale_keys
+                .into_iter()
+                .filter_map(|k| warm.remove(&k))
+                .collect()
+        };
+        let count = evicted.len();
+        for h in evicted {
+            h.client.shutdown().await;
+        }
+        count
+    }
+
+    /// Pre-warm the southbound ACP harness for the session's active target before the user sends a prompt.
+    pub async fn warm(&self) -> Result<Value, String> {
+        if self.is_busy().await {
+            return Ok(json!({ "warmed": false, "busy": true }));
+        }
+        let _guard = self.turn_lock.lock().await;
+        let target = {
+            let meta = self.meta.lock().await;
+            meta.active_target.clone().ok_or_else(|| {
+                "no active model target set for session".to_owned()
+            })?
+        };
+        let account = self
+            .registry
+            .get_account(&target.account_id)
+            .map_err(|e| e.to_string())?;
+        let plugin = self
+            .registry
+            .get_plugin(&account.plugin_id)
+            .map_err(|e| e.to_string())?;
+        let account_dir = self
+            .registry
+            .account_dir(&account.id)
+            .display()
+            .to_string();
+
+        let started = Instant::now();
+        let (_, native_seed_id, needs_reload) = self
+            .prepare_delta_seed(&account.id, &plugin, &account_dir, &target.model, None)
+            .await?;
+        let (_, native_session_id, _) = self
+            .ensure_harness(
+                &account.id,
+                &plugin,
+                &account_dir,
+                &target,
+                native_seed_id,
+                needs_reload,
+            )
+            .await?;
+        Ok(json!({
+            "warmed": true,
+            "accountId": account.id,
+            "pluginId": plugin.manifest.id,
+            "model": target.model,
+            "nativeSessionId": native_session_id,
+            "durationMs": started.elapsed().as_millis() as u64,
+        }))
+    }
+
+    pub async fn set_title(&self, title: Option<String>) -> Result<SessionMeta, String> {
+        let mut meta = self.meta.lock().await;
+        meta.title = title.and_then(|t| {
+            let trimmed = t.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_owned())
+        });
+        meta.updated_at = now_iso();
+        self.store.save_meta(&meta).map_err(|e| e.to_string())?;
+        Ok(meta.clone())
+    }
+
+    pub async fn set_fallback_targets(
+        &self,
+        targets: Vec<ModelTarget>,
+    ) -> Result<SessionMeta, String> {
+        for t in &targets {
+            self.registry
+                .get_account(&t.account_id)
+                .map_err(|e| e.to_string())?;
+        }
+        let mut meta = self.meta.lock().await;
+        meta.fallback_targets = targets;
+        meta.updated_at = now_iso();
+        self.store.save_meta(&meta).map_err(|e| e.to_string())?;
+        Ok(meta.clone())
+    }
+
+    /// Update the active `<account_id>/<model_id>` target mid-session.
+    pub async fn set_model_target(&self, target: ModelTarget) -> Result<SessionMeta, String> {
+        // Validate account exists before committing config change.
+        let account = self
+            .registry
+            .get_account(&target.account_id)
+            .map_err(|e| e.to_string())?;
+        let mut meta = self.meta.lock().await;
+        let prev = meta.active_target.clone();
+        meta.active_target = Some(target.clone());
+        meta.updated_at = now_iso();
+        let seq = meta.next_seq;
+        meta.next_seq += 1;
+        let turn = meta.next_turn;
+        self.store.save_meta(&meta).map_err(|e| e.to_string())?;
+
+        let meta_kind = if prev
+            .as_ref()
+            .is_some_and(|p| p.account_id != target.account_id)
+        {
+            MetaKind::AccountSwitched
+        } else {
+            MetaKind::ConfigChanged
+        };
+        let ev = Event::new(
+            seq,
+            turn,
+            self.session_id(),
+            EventPayload::Meta {
+                kind: meta_kind,
+                message: format!("target set to {}", target.to_spec()),
+                detail: json!({
+                    "previous": prev,
+                    "current": target,
+                    "pluginId": account.plugin_id,
+                }),
+            },
+        )
+        .with_origin(&target.account_id, &account.plugin_id, &target.model);
+        let _ = self.store.append_event(&ev);
+        let _ = self.tx.send(SessionBroadcast::CanonicalEvent(ev));
+        Ok(meta.clone())
+    }
+
+    pub async fn set_effort(&self, effort: Option<String>) -> Result<SessionMeta, String> {
+        let mut meta = self.meta.lock().await;
+        if let Some(target) = meta.active_target.as_mut() {
+            target.effort = effort.clone();
+        }
+        meta.updated_at = now_iso();
+        self.store.save_meta(&meta).map_err(|e| e.to_string())?;
+        Ok(meta.clone())
+    }
+
+    pub async fn set_fast_mode(&self, fast_mode: bool) -> Result<SessionMeta, String> {
+        let mut meta = self.meta.lock().await;
+        if let Some(target) = meta.active_target.as_mut() {
+            target.fast_mode = fast_mode;
+        }
+        meta.updated_at = now_iso();
+        self.store.save_meta(&meta).map_err(|e| e.to_string())?;
+        Ok(meta.clone())
+    }
+
+    pub async fn set_permission_mode(&self, mode: PermissionMode) -> Result<SessionMeta, String> {
+        let (snapshot, changed) = {
+            let mut meta = self.meta.lock().await;
+            let changed = meta.permission_mode != mode;
+            meta.permission_mode = mode.clone();
+            meta.updated_at = now_iso();
+            self.store.save_meta(&meta).map_err(|e| e.to_string())?;
+            (meta.clone(), changed)
+        };
+        if changed {
+            // Plugins bake permission flags/config at spawn time (e.g. Claude `--permission-prompt-tool`,
+            // OpenCode `opencode.json`), so drop warm harnesses to respawn cleanly with the new policy.
+            let mut warm = self.warm.lock().await;
+            for (_, h) in warm.drain() {
+                h.client.shutdown().await;
+            }
+        } else {
+            let warm = self.warm.lock().await;
+            for h in warm.values() {
+                h.client.set_permission_mode(mode.clone()).await;
+            }
+        }
+        Ok(snapshot)
+    }
+
+    pub async fn set_delivery_mode(&self, mode: DeliveryMode) -> Result<SessionMeta, String> {
+        let mut meta = self.meta.lock().await;
+        meta.delivery_mode = mode;
+        meta.updated_at = now_iso();
+        self.store.save_meta(&meta).map_err(|e| e.to_string())?;
+        Ok(meta.clone())
+    }
+
+    pub async fn set_system_prompt(
+        &self,
+        prompt: Option<SystemPromptConfig>,
+    ) -> Result<SessionMeta, String> {
+        let mut meta = self.meta.lock().await;
+        meta.system_prompt = prompt;
+        meta.updated_at = now_iso();
+        self.store.save_meta(&meta).map_err(|e| e.to_string())?;
+        Ok(meta.clone())
+    }
+
+    /// Update the session working directory mid-session.
+    ///
+    /// Resolves relative/`~` paths, validates the directory exists, shuts down warm harnesses
+    /// bound to the previous directory, and resets native bindings so harnesses rebind cleanly
+    /// in the new directory while preserving full canonical Omni history.
+    pub async fn set_cwd(&self, raw_cwd: String) -> Result<SessionMeta, String> {
+        let resolved = resolve_cwd(&raw_cwd, true)?;
+        let (snapshot, ev_opt) = {
+            let mut meta = self.meta.lock().await;
+            let current_resolved = resolve_cwd(&meta.cwd, false).unwrap_or_else(|_| meta.cwd.clone());
+            if meta.cwd == resolved || current_resolved == resolved {
+                if meta.cwd != resolved {
+                    meta.cwd = resolved;
+                    meta.updated_at = now_iso();
+                    self.store.save_meta(&meta).map_err(|e| e.to_string())?;
+                }
+                return Ok(meta.clone());
+            }
+            let prev = meta.cwd.clone();
+            meta.cwd = resolved.clone();
+            meta.bindings.clear();
+            meta.updated_at = now_iso();
+            let seq = meta.next_seq;
+            meta.next_seq += 1;
+            let turn = meta.next_turn;
+            self.store.save_meta(&meta).map_err(|e| e.to_string())?;
+
+            let ev = Event::new(
+                seq,
+                turn,
+                self.session_id(),
+                EventPayload::Meta {
+                    kind: MetaKind::ConfigChanged,
+                    message: format!("working directory set to {resolved}"),
+                    detail: json!({
+                        "previousCwd": prev,
+                        "cwd": resolved,
+                    }),
+                },
+            );
+            let _ = self.store.append_event(&ev);
+            (meta.clone(), Some(ev))
+        };
+
+        let mut warm = self.warm.lock().await;
+        for (_, h) in warm.drain() {
+            h.client.shutdown().await;
+        }
+        drop(warm);
+
+        if let Some(ev) = ev_opt {
+            let _ = self.tx.send(SessionBroadcast::CanonicalEvent(ev));
+        }
+        Ok(snapshot)
+    }
+
+    /// Cancel the currently running turn, if any.
+    pub async fn cancel(&self) {
+        let active = self.active.lock().await;
+        if let Some(turn) = active.as_ref() {
+            let _ = turn.client.cancel(&turn.native_session_id).await;
+        }
+    }
+
+    /// Send a user prompt into the session.
+    ///
+    /// By default (`DeliveryMode::Inject`), if a turn is currently running:
+    /// - If the active plugin supports native mid-turn steering (`capabilities.mid_turn_steer`),
+    ///   Omni injects immediately without stopping the turn.
+    /// - Otherwise, Omni cancels the active turn immediately, waits for it to settle and commit
+    ///   its partial progress, and immediately sends the new message.
+    pub async fn prompt(
+        &self,
+        acp_blocks: Vec<AcpContentBlock>,
+    ) -> Result<SessionPromptResult, String> {
+        let mut canonical_blocks: Vec<Block> =
+            acp_blocks.iter().map(acp_block_to_canonical).collect();
+        self.store
+            .externalize_blocks(&mut canonical_blocks)
+            .map_err(|e| e.to_string())?;
+
+        let delivery_mode = self.meta.lock().await.delivery_mode.clone();
+
+        // Check if a turn is already active when DeliveryMode::Inject is set.
+        if delivery_mode == DeliveryMode::Inject {
+            let steering_or_cancel = {
+                let mut active = self.active.lock().await;
+                if let Some(turn) = active.as_mut() {
+                    if turn.supports_native_steer {
+                        Some((
+                            true,
+                            turn.account_id.clone(),
+                            turn.plugin_id.clone(),
+                            turn.native_session_id.clone(),
+                            Arc::clone(&turn.client),
+                        ))
+                    } else {
+                        turn.preempted = true;
+                        Some((
+                            false,
+                            turn.account_id.clone(),
+                            turn.plugin_id.clone(),
+                            turn.native_session_id.clone(),
+                            Arc::clone(&turn.client),
+                        ))
+                    }
+                } else {
+                    None
+                }
+            };
+
+            if let Some((can_steer, account_id, plugin_id, native_session_id, client)) =
+                steering_or_cancel
+            {
+                if can_steer {
+                    let plugin = self
+                        .registry
+                        .get_plugin(&plugin_id)
+                        .map_err(|e| e.to_string())?;
+                    let account_dir = self
+                        .registry
+                        .account_dir(&account_id)
+                        .display()
+                        .to_string();
+                    let steer_res = self
+                        .plugins
+                        .steer(
+                            &plugin,
+                            &SteerParams {
+                                account_dir,
+                                native_session_id: native_session_id.clone(),
+                                blocks: canonical_blocks.clone(),
+                            },
+                        )
+                        .await;
+                    if steer_res.is_ok() {
+                        let ev = self
+                            .commit_event(
+                                EventPayload::User {
+                                    message_id: uuid::Uuid::new_v4().to_string(),
+                                    blocks: canonical_blocks,
+                                    injected: true,
+                                },
+                                Some((&account_id, &plugin_id, "")),
+                                true,
+                            )
+                            .await?;
+                        let _ = self.tx.send(SessionBroadcast::CanonicalEvent(ev));
+                        return Ok(SessionPromptResult {
+                            stop_reason: "end_turn".into(),
+                            usage: None,
+                            meta: Some(json!({ "omni": { "injected": true, "mode": "steer" } })),
+                        });
+                    }
+                    // If steer failed at runtime, fall through to cancel-and-resend!
+                    if let Some(turn) = self.active.lock().await.as_mut() {
+                        turn.preempted = true;
+                    }
+                }
+
+                // Register waiter BEFORE sending cancel to eliminate any missed-wakeup race.
+                let settled = self.turn_settled.notified();
+                tokio::pin!(settled);
+                settled.as_mut().enable();
+                if self.active.lock().await.is_some() {
+                    let _ = client.cancel(&native_session_id).await;
+                    let _ = tokio::time::timeout(Duration::from_secs(5), settled).await;
+                }
+            }
+        }
+
+        // Acquire the serialized turn lock to run the turn cleanly.
+        let _guard = self.turn_lock.lock().await;
+        self.execute_turn(canonical_blocks, acp_blocks).await
+    }
+
+    async fn execute_turn(
+        &self,
+        canonical_blocks: Vec<Block>,
+        raw_acp_blocks: Vec<AcpContentBlock>,
+    ) -> Result<SessionPromptResult, String> {
+        let (primary_target, fallback_targets) = {
+            let meta = self.meta.lock().await;
+            let primary = meta.active_target.clone().ok_or_else(|| {
+                "no active model target set for session; call session/set_config_option(model, \"<account>/<model>\") first".to_owned()
+            })?;
+            (primary, meta.fallback_targets.clone())
+        };
+
+        let mut candidates: Vec<ModelTarget> = Vec::with_capacity(1 + fallback_targets.len());
+        candidates.push(primary_target.clone());
+        for fb in fallback_targets {
+            if !candidates
+                .iter()
+                .any(|c| c.account_id == fb.account_id && c.model == fb.model)
+            {
+                candidates.push(fb);
+            }
+        }
+
+        let user_summary = extract_text_summary(&canonical_blocks);
+        // Auto-populate a concise title from the first prompt if unset.
+        if !user_summary.is_empty() {
+            let mut meta = self.meta.lock().await;
+            if meta.title.is_none() {
+                meta.title = Some(auto_title(&user_summary));
+                meta.updated_at = now_iso();
+                let _ = self.store.save_meta(&meta);
+            }
+        }
+
+        let mut turn_id_opt: Option<u64> = None;
+        let mut user_committed_seq: Option<u64> = None;
+        let mut failover_record: Option<Value> = None;
+
+        for idx in 0..candidates.len() {
+            let target = &candidates[idx];
+            let has_next_fallback = idx + 1 < candidates.len();
+
+            // 1. Resolve account/plugin, delta-seed foreign history, and ensure warm ACP harness.
+            let setup: Result<(omni_protocol::AccountRecord, LoadedPlugin, Option<String>, Arc<AcpClient>, String, bool), String> = async {
+                let account = self
+                    .registry
+                    .get_account(&target.account_id)
+                    .map_err(|e| e.to_string())?;
+                let plugin = self
+                    .registry
+                    .get_plugin(&account.plugin_id)
+                    .map_err(|e| e.to_string())?;
+                let account_dir = self
+                    .registry
+                    .account_dir(&account.id)
+                    .display()
+                    .to_string();
+
+                let (preamble, native_seed_id, needs_reload) = self
+                    .prepare_delta_seed(
+                        &account.id,
+                        &plugin,
+                        &account_dir,
+                        &target.model,
+                        user_committed_seq,
+                    )
+                    .await?;
+
+                let (client, native_session_id, system_prompt_applied) = self
+                    .ensure_harness(
+                        &account.id,
+                        &plugin,
+                        &account_dir,
+                        target,
+                        native_seed_id,
+                        needs_reload,
+                    )
+                    .await?;
+                Ok((account, plugin, preamble, client, native_session_id, system_prompt_applied))
+            }
+            .await;
+
+            let (account, plugin, preamble, client, native_session_id, system_prompt_applied) =
+                match setup {
+                    Ok(v) => v,
+                    Err(msg) => {
+                        let kind = classify_error(&msg);
+                        if has_next_fallback && is_failover_error(&kind) {
+                            let next = &candidates[idx + 1];
+                            let sid = self.session_id();
+                            tracing::warn!(
+                                session_id = %sid,
+                                from = %target.to_spec(),
+                                to = %next.to_spec(),
+                                error = %msg,
+                                "auto-failing over to fallback target during setup"
+                            );
+                            self.record_failover(target, next, &msg).await;
+                            failover_record = Some(json!({
+                                "from": target.to_spec(),
+                                "to": next.to_spec(),
+                                "reason": msg,
+                            }));
+                            continue;
+                        }
+                        return Err(msg);
+                    }
+                };
+
+            // 2. Allocate turn index & commit canonical User event once across retries.
+            let turn_id = match turn_id_opt {
+                Some(t) => t,
+                None => {
+                    let t = {
+                        let mut meta = self.meta.lock().await;
+                        let t = meta.next_turn;
+                        meta.next_turn += 1;
+                        meta.updated_at = now_iso();
+                        let _ = self.store.save_meta(&meta);
+                        t
+                    };
+                    turn_id_opt = Some(t);
+                    t
+                }
+            };
+
+            let trace_id = uuid::Uuid::now_v7().to_string();
+            let started = Instant::now();
+            self.traces.record(&RequestTrace {
+                id: trace_id.clone(),
+                started_at: now_iso(),
+                finished_at: None,
+                duration_ms: None,
+                direction: "turn".into(),
+                method: "session/prompt".into(),
+                session_id: Some(self.session_id()),
+                account_id: Some(account.id.clone()),
+                plugin_id: Some(plugin.manifest.id.clone()),
+                model: Some(target.model.clone()),
+                status: "running".into(),
+                stop_reason: None,
+                input_tokens: None,
+                output_tokens: None,
+                summary: user_summary.clone(),
+                error: None,
+                payload: json!({
+                    "turn": turn_id,
+                    "target": target.to_spec(),
+                    "seededPreamble": preamble.is_some(),
+                    "failoverAttempt": idx,
+                }),
+            });
+
+            if user_committed_seq.is_none() {
+                let user_ev = self
+                    .commit_event_for_turn(
+                        turn_id,
+                        EventPayload::User {
+                            message_id: uuid::Uuid::new_v4().to_string(),
+                            blocks: canonical_blocks.clone(),
+                            injected: false,
+                        },
+                        Some((&account.id, &plugin.manifest.id, &target.model)),
+                        true,
+                    )
+                    .await?;
+                user_committed_seq = Some(user_ev.seq);
+                let _ = self.tx.send(SessionBroadcast::CanonicalEvent(user_ev));
+            } else if let Some(u_seq) = user_committed_seq {
+                // Ensure the failover account marks this prompt as originated so it isn't re-seeded later.
+                let mut meta = self.meta.lock().await;
+                if let Some(binding) = meta.bindings.get_mut(&account.id) {
+                    binding.record_originated(u_seq);
+                }
+            }
+
+            // 3. Assemble outbound ACP prompt (prepending any preamble or fallback system prompt).
+            let mut outbound_prompt = Vec::new();
+            if !system_prompt_applied {
+                let sp = self.meta.lock().await.system_prompt.clone();
+                if let Some(sp) = sp
+                    && !sp.text.is_empty()
+                    && turn_id == 0
+                {
+                    let tag = match sp.mode {
+                        SystemPromptMode::Overwrite => "system_instructions_override",
+                        SystemPromptMode::Append => "system_instructions",
+                    };
+                    outbound_prompt.push(AcpContentBlock::Text {
+                        text: format!("<{tag}>\n{}\n</{tag}>\n\n", sp.text),
+                    });
+                }
+            }
+            if let Some(prefix) = preamble
+                && !prefix.is_empty()
+            {
+                outbound_prompt.push(AcpContentBlock::Text { text: prefix });
+            }
+            outbound_prompt.extend(raw_acp_blocks.clone());
+
+            // 4. Subscribe to live ACP updates while executing the prompt.
+            let (upd_tx, mut upd_rx) = mpsc::unbounded_channel::<SessionUpdateParams>();
+            client.set_update_sink(Some(upd_tx)).await;
+
+            *self.active.lock().await = Some(ActiveTurn {
+                account_id: account.id.clone(),
+                plugin_id: plugin.manifest.id.clone(),
+                native_session_id: native_session_id.clone(),
+                supports_native_steer: plugin.manifest.capabilities.mid_turn_steer,
+                preempted: false,
+                client: Arc::clone(&client),
+            });
+            *self.in_flight.write().await = Some(InFlightTurnSnapshot {
+                started_at: now_iso(),
+                account_id: account.id.clone(),
+                plugin_id: plugin.manifest.id.clone(),
+                model: target.model.clone(),
+                thinking: false,
+                thought: String::new(),
+                text: String::new(),
+                tools: Vec::new(),
+            });
+
+            // Spawn live stream processor converting ACP updates -> live broadcast + canonical events + in-flight snapshot.
+            let session_id_stream = self.session_id();
+            let account_id_stream = account.id.clone();
+            let plugin_id_stream = plugin.manifest.id.clone();
+            let model_stream = target.model.clone();
+            let tx_stream = self.tx.clone();
+            let in_flight_stream = Arc::clone(&self.in_flight);
+            let collector_handle = tokio::spawn(async move {
+                let mut collected: Vec<EventPayload> = Vec::new();
+                let mut text_buf = String::new();
+                let mut thought_seen = false;
+                let mut thought_buf = String::new();
+                let mut tool_names: HashMap<String, String> = HashMap::new();
+                let mut latest_usage: Option<TurnUsage> = None;
+
+                let flush_text = |buf: &mut String, out: &mut Vec<EventPayload>| {
+                    if !buf.is_empty() {
+                        out.push(EventPayload::Text {
+                            blocks: vec![Block::text(std::mem::take(buf))],
+                        });
+                    }
+                };
+
+                let flush_thought = |seen: &mut bool, buf: &mut String, out: &mut Vec<EventPayload>| {
+                    if *seen {
+                        let raw = std::mem::take(buf);
+                        let trimmed = raw.trim();
+                        if trimmed.is_empty() {
+                            out.push(EventPayload::Thought {
+                                summary: None,
+                                redacted: true,
+                            });
+                        } else {
+                            out.push(EventPayload::Thought {
+                                summary: Some(trimmed.to_owned()),
+                                redacted: false,
+                            });
+                        }
+                        *seen = false;
+                    }
+                };
+
+                while let Some(mut notif) = upd_rx.recv().await {
+                    // Rewrite session_id to Omni's canonical session_id for northbound consumers.
+                    notif.session_id = session_id_stream.clone();
+                    notif.meta = Some(json!({
+                        "omni": {
+                            "accountId": account_id_stream,
+                            "pluginId": plugin_id_stream,
+                            "model": model_stream,
+                        }
+                    }));
+
+                    match &notif.update {
+                        AcpSessionUpdate::AgentMessageChunk { content } => {
+                            flush_thought(&mut thought_seen, &mut thought_buf, &mut collected);
+                            match content {
+                                AcpContentBlock::Text { text } => {
+                                    text_buf.push_str(text);
+                                    if let Some(snap) = in_flight_stream.write().await.as_mut() {
+                                        snap.thinking = false;
+                                        snap.text.push_str(text);
+                                    }
+                                }
+                                other => {
+                                    flush_text(&mut text_buf, &mut collected);
+                                    collected.push(EventPayload::Text {
+                                        blocks: vec![acp_block_to_canonical(other)],
+                                    });
+                                }
+                            }
+                        }
+                        AcpSessionUpdate::AgentThoughtChunk { content } => {
+                            if !thought_seen {
+                                flush_text(&mut text_buf, &mut collected);
+                                thought_seen = true;
+                            }
+                            if let AcpContentBlock::Text { text } = content {
+                                thought_buf.push_str(text);
+                                if let Some(snap) = in_flight_stream.write().await.as_mut() {
+                                    snap.thinking = true;
+                                    snap.thought.push_str(text);
+                                }
+                            }
+                        }
+                        AcpSessionUpdate::ToolCall {
+                            tool_call_id,
+                            title,
+                            kind,
+                            raw_input,
+                            locations,
+                            ..
+                        } => {
+                            flush_thought(&mut thought_seen, &mut thought_buf, &mut collected);
+                            flush_text(&mut text_buf, &mut collected);
+                            tool_names.insert(tool_call_id.clone(), title.clone());
+                            if let Some(snap) = in_flight_stream.write().await.as_mut() {
+                                snap.thinking = false;
+                                if let Some(existing) =
+                                    snap.tools.iter_mut().find(|t| t.call_id == *tool_call_id)
+                                {
+                                    existing.name = title.clone();
+                                    existing.status = "in_progress".into();
+                                } else {
+                                    snap.tools.push(InFlightToolCall {
+                                        call_id: tool_call_id.clone(),
+                                        name: title.clone(),
+                                        status: "in_progress".into(),
+                                    });
+                                }
+                            }
+                            collected.push(EventPayload::ToolCall {
+                                call_id: tool_call_id.clone(),
+                                name: title.clone(),
+                                kind: kind.clone(),
+                                input: raw_input.clone(),
+                                locations: locations.clone(),
+                            });
+                        }
+                        AcpSessionUpdate::ToolCallUpdate {
+                            tool_call_id,
+                            title,
+                            status,
+                            raw_output,
+                            content,
+                            ..
+                        } => {
+                            if let Some(t) = title {
+                                tool_names.insert(tool_call_id.clone(), t.clone());
+                            }
+                            if let Some(st) = status
+                                && let Some(snap) = in_flight_stream.write().await.as_mut()
+                            {
+                                let status_str = match st {
+                                    ToolStatus::Pending => "pending",
+                                    ToolStatus::InProgress => "in_progress",
+                                    ToolStatus::Completed => "completed",
+                                    ToolStatus::Failed => "failed",
+                                };
+                                if let Some(existing) =
+                                    snap.tools.iter_mut().find(|t| t.call_id == *tool_call_id)
+                                {
+                                    if let Some(t) = title {
+                                        existing.name = t.clone();
+                                    }
+                                    existing.status = status_str.into();
+                                } else {
+                                    snap.tools.push(InFlightToolCall {
+                                        call_id: tool_call_id.clone(),
+                                        name: title.clone().unwrap_or_default(),
+                                        status: status_str.into(),
+                                    });
+                                }
+                            }
+                            let terminal_status = matches!(
+                                status,
+                                Some(ToolStatus::Completed) | Some(ToolStatus::Failed)
+                            );
+                            if terminal_status {
+                                flush_thought(&mut thought_seen, &mut thought_buf, &mut collected);
+                                flush_text(&mut text_buf, &mut collected);
+                                let (mut blocks, diff) = content
+                                    .as_deref()
+                                    .map(acp_tool_content_to_blocks)
+                                    .unwrap_or_default();
+                                if blocks.is_empty()
+                                    && let Some(raw) = raw_output
+                                    && !raw.is_null()
+                                {
+                                    let text = raw
+                                        .as_str()
+                                        .map(ToOwned::to_owned)
+                                        .unwrap_or_else(|| raw.to_string());
+                                    blocks.push(Block::text(text));
+                                }
+                                let st = status.clone().unwrap_or(ToolStatus::Completed);
+                                let is_error = st == ToolStatus::Failed;
+                                let name = tool_names
+                                    .get(tool_call_id)
+                                    .cloned()
+                                    .unwrap_or_default();
+                                collected.push(EventPayload::ToolResult {
+                                    call_id: tool_call_id.clone(),
+                                    name,
+                                    status: st,
+                                    output: blocks,
+                                    diff,
+                                    is_error,
+                                });
+                            }
+                        }
+                        AcpSessionUpdate::Plan { entries } => {
+                            flush_thought(&mut thought_seen, &mut thought_buf, &mut collected);
+                            flush_text(&mut text_buf, &mut collected);
+                            collected.push(EventPayload::Plan {
+                                entries: entries.clone(),
+                            });
+                        }
+                        AcpSessionUpdate::UsageUpdate { used, size, usage } => {
+                            let mut u = usage.clone().unwrap_or_default();
+                            if u.context_used.is_none() {
+                                u.context_used = *used;
+                            }
+                            if u.context_size.is_none() {
+                                u.context_size = *size;
+                            }
+                            latest_usage = Some(u);
+                        }
+                        _ => {}
+                    }
+
+                    // Forward live streaming update to northbound ACP clients & dashboard immediately.
+                    let _ = tx_stream.send(SessionBroadcast::AcpUpdate(notif));
+                }
+
+                flush_thought(&mut thought_seen, &mut thought_buf, &mut collected);
+                flush_text(&mut text_buf, &mut collected);
+                (collected, latest_usage)
+            });
+
+            let prompt_res = client.prompt(native_session_id.clone(), outbound_prompt).await;
+
+            // Close update sink and drain collector.
+            client.set_update_sink(None).await;
+            let (mut collected_payloads, streamed_usage) = collector_handle
+                .await
+                .unwrap_or_else(|_| (Vec::new(), None));
+
+            let was_preempted = {
+                let mut active = self.active.lock().await;
+                let p = active.as_ref().is_some_and(|a| a.preempted);
+                *active = None;
+                p
+            };
+            *self.in_flight.write().await = None;
+            self.turn_settled.notify_waiters();
+
+            let duration_ms = started.elapsed().as_millis() as i64;
+
+            match prompt_res {
+                Ok(mut res) => {
+                    // Touch warm harness timestamp on successful turn.
+                    if let Some(h) = self.warm.lock().await.get_mut(&account.id) {
+                        h.last_used = Instant::now();
+                    }
+
+                    let stop_reason = if was_preempted {
+                        TurnStopReason::InterruptedForInject
+                    } else {
+                        TurnStopReason::from_acp_stop_reason(&res.stop_reason)
+                    };
+                    let usage = res.usage.clone().or(streamed_usage);
+                    collected_payloads.push(EventPayload::TurnEnd {
+                        stop_reason: stop_reason.clone(),
+                        usage: usage.clone(),
+                    });
+
+                    // Single batched JSONL fsync + single atomic meta save!
+                    let committed = self
+                        .commit_events_batch_for_turn(
+                            turn_id,
+                            collected_payloads,
+                            Some((&account.id, &plugin.manifest.id, &target.model)),
+                            true,
+                            Some(&account.id),
+                        )
+                        .await?;
+                    for ev in committed {
+                        let _ = self.tx.send(SessionBroadcast::CanonicalEvent(ev));
+                    }
+
+                    let status_str = if was_preempted || stop_reason == TurnStopReason::Cancelled {
+                        "cancelled"
+                    } else {
+                        "ok"
+                    };
+                    self.traces.finish(
+                        &trace_id,
+                        duration_ms,
+                        status_str,
+                        Some(stop_reason.to_acp_stop_reason()),
+                        usage.as_ref().and_then(|u| u.input_tokens).map(|v| v as i64),
+                        usage.as_ref().and_then(|u| u.output_tokens).map(|v| v as i64),
+                        None,
+                    );
+
+                    if was_preempted {
+                        res.stop_reason = "cancelled".into();
+                        res.meta = Some(json!({ "omni": { "reason": "preempted_by_inject" } }));
+                    } else if let Some(fo) = failover_record {
+                        res.meta = Some(json!({ "omni": { "failover": fo } }));
+                    }
+                    res.usage = usage;
+                    return Ok(res);
+                }
+                Err(err) => {
+                    let msg = err.to_string();
+                    let kind = classify_error(&msg);
+
+                    // Drop broken warm harness so next turn respawns cleanly.
+                    if let Some(dead) = self.warm.lock().await.remove(&account.id) {
+                        dead.client.shutdown().await;
+                    }
+
+                    // Seamless automatic failover if zero output has been emitted yet!
+                    if collected_payloads.is_empty()
+                        && !was_preempted
+                        && has_next_fallback
+                        && is_failover_error(&kind)
+                    {
+                        let next = &candidates[idx + 1];
+                        let sid = self.session_id();
+                        tracing::warn!(
+                            session_id = %sid,
+                            from = %target.to_spec(),
+                            to = %next.to_spec(),
+                            error = %msg,
+                            "auto-failing over to fallback target after prompt error"
+                        );
+                        let err_ev = self
+                            .commit_event_for_turn(
+                                turn_id,
+                                EventPayload::Error {
+                                    kind,
+                                    message: msg.clone(),
+                                    retryable: true,
+                                },
+                                Some((&account.id, &plugin.manifest.id, &target.model)),
+                                false,
+                            )
+                            .await?;
+                        let _ = self.tx.send(SessionBroadcast::CanonicalEvent(err_ev));
+                        self.traces.finish(
+                            &trace_id,
+                            duration_ms,
+                            "failover",
+                            Some("error"),
+                            None,
+                            None,
+                            Some(&msg),
+                        );
+                        self.record_failover(target, next, &msg).await;
+                        failover_record = Some(json!({
+                            "from": target.to_spec(),
+                            "to": next.to_spec(),
+                            "reason": msg,
+                        }));
+                        continue;
+                    }
+
+                    collected_payloads.push(EventPayload::Error {
+                        kind,
+                        message: msg.clone(),
+                        retryable: false,
+                    });
+                    collected_payloads.push(EventPayload::TurnEnd {
+                        stop_reason: TurnStopReason::Error,
+                        usage: streamed_usage,
+                    });
+                    let committed = self
+                        .commit_events_batch_for_turn(
+                            turn_id,
+                            collected_payloads,
+                            Some((&account.id, &plugin.manifest.id, &target.model)),
+                            false,
+                            None,
+                        )
+                        .await?;
+                    for ev in committed {
+                        let _ = self.tx.send(SessionBroadcast::CanonicalEvent(ev));
+                    }
+
+                    self.traces.finish(
+                        &trace_id,
+                        duration_ms,
+                        "error",
+                        Some("error"),
+                        None,
+                        None,
+                        Some(&msg),
+                    );
+                    return Err(msg);
+                }
+            }
+        }
+
+        Err("all target and fallback candidates exhausted".to_owned())
+    }
+
+    async fn record_failover(&self, from: &ModelTarget, to: &ModelTarget, reason: &str) {
+        let ev_opt = {
+            let mut meta = self.meta.lock().await;
+            meta.active_target = Some(to.clone());
+            meta.updated_at = now_iso();
+            let seq = meta.next_seq;
+            meta.next_seq += 1;
+            let turn = meta.next_turn.saturating_sub(1);
+            let _ = self.store.save_meta(&meta);
+            let ev = Event::new(
+                seq,
+                turn,
+                self.session_id(),
+                EventPayload::Meta {
+                    kind: MetaKind::Failover,
+                    message: format!("failed over {} -> {}: {reason}", from.to_spec(), to.to_spec()),
+                    detail: json!({
+                        "from": from,
+                        "to": to,
+                        "reason": reason,
+                    }),
+                },
+            );
+            let _ = self.store.append_event(&ev);
+            Some(ev)
+        };
+        if let Some(ev) = ev_opt {
+            let _ = self.tx.send(SessionBroadcast::CanonicalEvent(ev));
+        }
+    }
+
+    /// Run Omni's canonical delta slicing, plugin block transformation, and seeding.
+    async fn prepare_delta_seed(
+        &self,
+        account_id: &str,
+        plugin: &LoadedPlugin,
+        account_dir: &str,
+        target_model: &str,
+        exclude_seq: Option<u64>,
+    ) -> Result<(Option<String>, Option<String>, bool), String> {
+        let (cwd, binding) = {
+            let meta = self.meta.lock().await;
+            (meta.cwd.clone(), meta.bindings.get(account_id).cloned())
+        };
+
+        // Only read events past this account's synced watermark to keep delta seeding O(delta).
+        let since_seq = binding.as_ref().map(|b| b.synced_seq + 1);
+        let sid = self.session_id();
+        let mut recent_events = self
+            .store
+            .read_events(&sid, since_seq)
+            .map_err(|e| e.to_string())?;
+        if let Some(ex) = exclude_seq {
+            recent_events.retain(|e| e.seq != ex);
+        }
+        let delta = transform::slice_delta(&recent_events, binding.as_ref());
+        if delta.is_empty() {
+            return Ok((None, binding.map(|b| b.native_session_id), false));
+        }
+
+        let inputs = transform::events_to_block_inputs(&delta);
+        if inputs.is_empty() {
+            return Ok((None, binding.map(|b| b.native_session_id), false));
+        }
+
+        // Ask plugin for optional per-block transforms (batched in one RPC call).
+        let plugin_transforms = if plugin.manifest.capabilities.custom_block_transform {
+            match self
+                .plugins
+                .transform_blocks(
+                    plugin,
+                    &TransformBlocksParams {
+                        account_dir: account_dir.to_owned(),
+                        target_model: target_model.to_owned(),
+                        items: inputs.clone(),
+                    },
+                )
+                .await
+            {
+                Ok(res) => Some(res.items),
+                Err(err) => {
+                    tracing::warn!(
+                        plugin = %plugin.manifest.id,
+                        "plugin transform_blocks failed, falling back to canonical stripper: {err}"
+                    );
+                    None
+                }
+            }
+        } else {
+            None
+        };
+
+        let entries = transform::build_seed_entries(&inputs, plugin_transforms.as_deref());
+        if entries.is_empty() {
+            return Ok((None, binding.map(|b| b.native_session_id), false));
+        }
+
+        let existing_native = binding.as_ref().map(|b| b.native_session_id.clone());
+
+        // Attempt native seeding if the plugin supports it.
+        if plugin.manifest.capabilities.native_seed {
+            match self
+                .plugins
+                .seed_session(
+                    plugin,
+                    &SeedSessionParams {
+                        account_dir: account_dir.to_owned(),
+                        cwd,
+                        omni_session_id: self.session_id(),
+                        native_session_id: existing_native.clone(),
+                        model: target_model.to_owned(),
+                        entries: entries.clone(),
+                    },
+                )
+                .await
+            {
+                Ok(SeedSessionResult::Native { native_session_id }) => {
+                    let ev = self
+                        .commit_event(
+                            EventPayload::Meta {
+                                kind: MetaKind::Seeded,
+                                message: format!(
+                                    "natively seeded {} items into `{}` ({})",
+                                    entries.len(),
+                                    account_id,
+                                    native_session_id
+                                ),
+                                detail: json!({
+                                    "strategy": "native",
+                                    "count": entries.len(),
+                                    "nativeSessionId": native_session_id,
+                                }),
+                            },
+                            Some((account_id, &plugin.manifest.id, target_model)),
+                            false,
+                        )
+                        .await?;
+                    let _ = self.tx.send(SessionBroadcast::CanonicalEvent(ev));
+                    return Ok((None, Some(native_session_id), true));
+                }
+                Ok(SeedSessionResult::Preamble { custom_preamble }) => {
+                    let text = custom_preamble
+                        .unwrap_or_else(|| transform::render_preamble(&entries));
+                    return Ok((Some(text), existing_native, false));
+                }
+                Err(err) => {
+                    tracing::warn!(
+                        plugin = %plugin.manifest.id,
+                        "native seed failed, falling back to preamble: {err}"
+                    );
+                }
+            }
+        }
+
+        let preamble = transform::render_preamble(&entries);
+        let ev = self
+            .commit_event(
+                EventPayload::Meta {
+                    kind: MetaKind::Seeded,
+                    message: format!("prepared preamble seed ({} items) for `{}`", entries.len(), account_id),
+                    detail: json!({
+                        "strategy": "preamble",
+                        "count": entries.len(),
+                    }),
+                },
+                Some((account_id, &plugin.manifest.id, target_model)),
+                false,
+            )
+            .await?;
+        let _ = self.tx.send(SessionBroadcast::CanonicalEvent(ev));
+
+        Ok((Some(preamble), existing_native, false))
+    }
+
+    async fn ensure_harness(
+        &self,
+        account_id: &str,
+        plugin: &LoadedPlugin,
+        account_dir: &str,
+        target: &ModelTarget,
+        native_session_hint: Option<String>,
+        needs_reload: bool,
+    ) -> Result<(Arc<AcpClient>, String, bool), String> {
+        let (raw_cwd, system_prompt, permission_mode, mcp_servers) = {
+            let meta = self.meta.lock().await;
+            (
+                meta.cwd.clone(),
+                meta.system_prompt.clone(),
+                meta.permission_mode.clone(),
+                meta.mcp_servers.clone(),
+            )
+        };
+        // Always pass an absolute cwd to southbound ACP harnesses (OpenCode v2 rejects `.`).
+        let cwd = resolve_cwd(&raw_cwd, false).unwrap_or(raw_cwd);
+
+        // Try reusing warm harness if alive and compatible.
+        if !needs_reload {
+            let mut warm = self.warm.lock().await;
+            if let Some(existing) = warm.get_mut(account_id) {
+                let model_change_needs_respawn = existing.model != target.model
+                    && (target.fast_mode || target.effort.as_deref() == Some("none"));
+                if existing.client.is_alive()
+                    && existing.cwd == cwd
+                    && existing.system_prompt == system_prompt
+                    && existing.permission_mode == permission_mode
+                    && existing.fast_mode == target.fast_mode
+                    && !model_change_needs_respawn
+                {
+                    let mut compatible = true;
+                    if existing.model != target.model {
+                        if let Some(cfg_id) = &existing.acp_model_config_id {
+                            match existing
+                                .client
+                                .set_config_option(
+                                    existing.native_session_id.clone(),
+                                    cfg_id.clone(),
+                                    target.model.clone(),
+                                )
+                                .await
+                            {
+                                Ok(res) => {
+                                    // Verify the harness actually accepted the model switch
+                                    // (e.g. OpenCode ignores unlisted/private custom models until
+                                    // opencode.json is rewritten by prepare_spawn and respawned).
+                                    let accepted = match res
+                                        .config_options
+                                        .iter()
+                                        .find(|o| o.id == *cfg_id)
+                                    {
+                                        Some(opt) if !opt.current_value.is_empty() => {
+                                            opt.current_value == target.model
+                                                || target
+                                                    .model
+                                                    .ends_with(&format!("/{}", opt.current_value))
+                                        }
+                                        _ => true,
+                                    };
+                                    if accepted {
+                                        existing.model = target.model.clone();
+                                    } else {
+                                        compatible = false;
+                                    }
+                                }
+                                Err(_) => {
+                                    compatible = false;
+                                }
+                            }
+                        } else {
+                            compatible = false;
+                        }
+                    }
+                    if compatible && existing.effort != target.effort {
+                        if let (Some(cfg_id), Some(eff)) =
+                            (&existing.acp_effort_config_id, &target.effort)
+                        {
+                            if existing
+                                .client
+                                .set_config_option(
+                                    existing.native_session_id.clone(),
+                                    cfg_id.clone(),
+                                    eff.clone(),
+                                )
+                                .await
+                                .is_ok()
+                            {
+                                existing.effort = target.effort.clone();
+                            } else {
+                                compatible = false;
+                            }
+                        } else if target.effort.is_some() {
+                            compatible = false;
+                        }
+                    }
+                    if compatible {
+                        existing.last_used = Instant::now();
+                        return Ok((
+                            Arc::clone(&existing.client),
+                            existing.native_session_id.clone(),
+                            existing.system_prompt_applied,
+                        ));
+                    }
+                }
+                if let Some(old) = warm.remove(account_id) {
+                    old.client.shutdown().await;
+                }
+            }
+        } else if let Some(old) = self.warm.lock().await.remove(account_id) {
+            old.client.shutdown().await;
+        }
+
+        // Prepare fresh spawn spec from plugin.
+        let spec = self
+            .plugins
+            .prepare_spawn(
+                plugin,
+                &omni_protocol::PrepareSpawnParams {
+                    account_id: account_id.to_owned(),
+                    account_dir: account_dir.to_owned(),
+                    session_id: self.session_id(),
+                    cwd: cwd.clone(),
+                    model: target.model.clone(),
+                    effort: target.effort.clone(),
+                    fast_mode: target.fast_mode,
+                    system_prompt: system_prompt.clone(),
+                    permission_mode: permission_mode.clone(),
+                    mcp_servers: mcp_servers.clone(),
+                    native_session_id: native_session_hint.clone(),
+                },
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+
+        if let Some(warning) = &spec.warning {
+            let ev = self
+                .commit_event(
+                    EventPayload::Meta {
+                        kind: MetaKind::Warning,
+                        message: warning.clone(),
+                        detail: Value::Null,
+                    },
+                    Some((account_id, &plugin.manifest.id, &target.model)),
+                    false,
+                )
+                .await?;
+            let _ = self.tx.send(SessionBroadcast::CanonicalEvent(ev));
+        }
+
+        let forwarder = self.permission_forwarder.read().await.clone();
+        let client = Arc::new(
+            AcpClient::spawn(&spec, permission_mode.clone(), forwarder)
+                .await
+                .map_err(|e| e.to_string())?,
+        );
+
+        // Prefer attaching back onto an existing native session via ACP `session/load`.
+        let native_session_id = if let Some(existing_id) = native_session_hint {
+            if client.supports_load_session() {
+                match client
+                    .session_load(existing_id.clone(), cwd.clone(), mcp_servers.clone())
+                    .await
+                {
+                    Ok(_) => existing_id,
+                    Err(err) => {
+                        tracing::warn!(
+                            account = account_id,
+                            native_session_id = %existing_id,
+                            "session/load failed, falling back to session/new: {err}"
+                        );
+                        client
+                            .session_new(cwd.clone(), mcp_servers.clone(), system_prompt.clone())
+                            .await
+                            .map_err(|e| e.to_string())?
+                            .session_id
+                    }
+                }
+            } else {
+                client
+                    .session_new(cwd.clone(), mcp_servers.clone(), system_prompt.clone())
+                    .await
+                    .map_err(|e| e.to_string())?
+                    .session_id
+            }
+        } else {
+            client
+                .session_new(cwd.clone(), mcp_servers.clone(), system_prompt.clone())
+                .await
+                .map_err(|e| e.to_string())?
+                .session_id
+        };
+
+        // Apply model / effort config options over ACP if requested by plugin.
+        if let (Some(cfg_id), Some(val)) = (&spec.acp_model_config_id, &spec.acp_model_value) {
+            let _ = client
+                .set_config_option(native_session_id.clone(), cfg_id.clone(), val.clone())
+                .await;
+        }
+        if let (Some(cfg_id), Some(val)) = (&spec.acp_effort_config_id, &spec.acp_effort_value) {
+            let _ = client
+                .set_config_option(native_session_id.clone(), cfg_id.clone(), val.clone())
+                .await;
+        }
+
+        // Persist binding in SessionMeta.
+        {
+            let mut meta = self.meta.lock().await;
+            let entry = meta
+                .bindings
+                .entry(account_id.to_owned())
+                .or_insert_with(|| AccountBinding {
+                    account_id: account_id.to_owned(),
+                    plugin_id: plugin.manifest.id.clone(),
+                    native_session_id: native_session_id.clone(),
+                    synced_seq: 0,
+                    originated_seqs: Vec::new(),
+                    updated_at: now_iso(),
+                });
+            entry.native_session_id = native_session_id.clone();
+            entry.updated_at = now_iso();
+            meta.updated_at = now_iso();
+            self.store.save_meta(&meta).map_err(|e| e.to_string())?;
+        }
+
+        let ev = self
+            .commit_event(
+                EventPayload::Meta {
+                    kind: MetaKind::SessionBound,
+                    message: format!("bound `{account_id}` -> `{native_session_id}`"),
+                    detail: json!({
+                        "accountId": account_id,
+                        "pluginId": plugin.manifest.id,
+                        "nativeSessionId": native_session_id,
+                    }),
+                },
+                Some((account_id, &plugin.manifest.id, &target.model)),
+                false,
+            )
+            .await?;
+        let _ = self.tx.send(SessionBroadcast::CanonicalEvent(ev));
+
+        self.warm.lock().await.insert(
+            account_id.to_owned(),
+            WarmHarness {
+                cwd,
+                model: target.model.clone(),
+                effort: target.effort.clone(),
+                fast_mode: target.fast_mode,
+                permission_mode,
+                system_prompt,
+                native_session_id: native_session_id.clone(),
+                acp_model_config_id: spec.acp_model_config_id,
+                acp_effort_config_id: spec.acp_effort_config_id,
+                system_prompt_applied: spec.system_prompt_applied,
+                last_used: Instant::now(),
+                client: Arc::clone(&client),
+            },
+        );
+
+        Ok((client, native_session_id, spec.system_prompt_applied))
+    }
+
+    async fn commit_event(
+        &self,
+        payload: EventPayload,
+        origin: Option<(&str, &str, &str)>,
+        mark_originated: bool,
+    ) -> Result<Event, String> {
+        let turn = self.meta.lock().await.next_turn.saturating_sub(1);
+        self.commit_event_for_turn(turn, payload, origin, mark_originated)
+            .await
+    }
+
+    async fn commit_event_for_turn(
+        &self,
+        turn: u64,
+        payload: EventPayload,
+        origin: Option<(&str, &str, &str)>,
+        mark_originated: bool,
+    ) -> Result<Event, String> {
+        let mut meta = self.meta.lock().await;
+        let seq = meta.next_seq;
+        meta.next_seq += 1;
+        meta.updated_at = now_iso();
+
+        let mut ev = Event::new(seq, turn, self.session_id(), payload);
+        if let Some((acct, plug, model)) = origin {
+            ev.account_id = Some(acct.to_owned());
+            ev.plugin_id = Some(plug.to_owned());
+            if !model.is_empty() {
+                ev.model = Some(model.to_owned());
+            }
+            if mark_originated
+                && let Some(binding) = meta.bindings.get_mut(acct)
+            {
+                binding.record_originated(seq);
+            }
+        }
+
+        self.store.append_event(&ev).map_err(|e| e.to_string())?;
+        self.store.save_meta(&meta).map_err(|e| e.to_string())?;
+        Ok(ev)
+    }
+
+    /// Commit multiple canonical events for a turn in a single batched `fdatasync` + single `save_meta`.
+    async fn commit_events_batch_for_turn(
+        &self,
+        turn: u64,
+        payloads: Vec<EventPayload>,
+        origin: Option<(&str, &str, &str)>,
+        mark_originated: bool,
+        advance_watermark_account: Option<&str>,
+    ) -> Result<Vec<Event>, String> {
+        let mut meta = self.meta.lock().await;
+        let now = now_iso();
+        meta.updated_at = now.clone();
+        let mut events = Vec::with_capacity(payloads.len());
+
+        let sid = self.session_id();
+        for payload in payloads {
+            let seq = meta.next_seq;
+            meta.next_seq += 1;
+            let mut ev = Event::new(seq, turn, &sid, payload);
+            if let Some((acct, plug, model)) = origin {
+                ev.account_id = Some(acct.to_owned());
+                ev.plugin_id = Some(plug.to_owned());
+                if !model.is_empty() {
+                    ev.model = Some(model.to_owned());
+                }
+                if mark_originated
+                    && let Some(binding) = meta.bindings.get_mut(acct)
+                {
+                    binding.record_originated(seq);
+                }
+            }
+            events.push(ev);
+        }
+
+        if let Some(acct_id) = advance_watermark_account {
+            let latest = meta.next_seq.saturating_sub(1);
+            if let Some(binding) = meta.bindings.get_mut(acct_id) {
+                binding.synced_seq = latest;
+                binding.updated_at = now;
+            }
+        }
+
+        self.store
+            .append_events_batch(&events)
+            .map_err(|e| e.to_string())?;
+        self.store.save_meta(&meta).map_err(|e| e.to_string())?;
+        Ok(events)
+    }
+
+    /// Replay canonical history as ACP `session/update` notifications (used by `session/load`).
+    pub fn replay_as_acp_updates(&self) -> Result<Vec<SessionUpdateParams>, String> {
+        let sid = self.session_id();
+        let events = self
+            .store
+            .read_events(&sid, None)
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for ev in events {
+            match ev.payload {
+                EventPayload::User { mut blocks, .. } => {
+                    let _ = self.store.hydrate_blocks(&mut blocks);
+                    for b in &blocks {
+                        if let Some(content) = canonical_block_to_acp(b) {
+                            out.push(SessionUpdateParams {
+                                session_id: sid.clone(),
+                                update: AcpSessionUpdate::UserMessageChunk { content },
+                                meta: None,
+                            });
+                        }
+                    }
+                }
+                EventPayload::Text { mut blocks } => {
+                    let _ = self.store.hydrate_blocks(&mut blocks);
+                    for b in &blocks {
+                        if let Some(content) = canonical_block_to_acp(b) {
+                            out.push(SessionUpdateParams {
+                                session_id: sid.clone(),
+                                update: AcpSessionUpdate::AgentMessageChunk { content },
+                                meta: None,
+                            });
+                        }
+                    }
+                }
+                EventPayload::Thought { summary, .. } => {
+                    out.push(SessionUpdateParams {
+                        session_id: sid.clone(),
+                        update: AcpSessionUpdate::AgentThoughtChunk {
+                            content: AcpContentBlock::Text {
+                                text: summary.unwrap_or_default(),
+                            },
+                        },
+                        meta: None,
+                    });
+                }
+                EventPayload::ToolCall {
+                    call_id,
+                    name,
+                    kind,
+                    input,
+                    locations,
+                } => {
+                    out.push(SessionUpdateParams {
+                        session_id: sid.clone(),
+                        update: AcpSessionUpdate::ToolCall {
+                            tool_call_id: call_id,
+                            title: name,
+                            kind,
+                            status: ToolStatus::InProgress,
+                            raw_input: input,
+                            locations,
+                            content: vec![],
+                        },
+                        meta: None,
+                    });
+                }
+                EventPayload::ToolResult {
+                    call_id,
+                    name,
+                    status,
+                    output,
+                    ..
+                } => {
+                    let raw_text: String = output
+                        .iter()
+                        .filter_map(transform::strip_block_to_text)
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    out.push(SessionUpdateParams {
+                        session_id: sid.clone(),
+                        update: AcpSessionUpdate::ToolCallUpdate {
+                            tool_call_id: call_id,
+                            title: (!name.is_empty()).then_some(name),
+                            kind: None,
+                            status: Some(status),
+                            raw_input: None,
+                            raw_output: Some(Value::String(raw_text)),
+                            locations: None,
+                            content: None,
+                        },
+                        meta: None,
+                    });
+                }
+                EventPayload::Plan { entries } => {
+                    out.push(SessionUpdateParams {
+                        session_id: sid.clone(),
+                        update: AcpSessionUpdate::Plan { entries },
+                        meta: None,
+                    });
+                }
+                _ => {}
+            }
+        }
+        Ok(out)
+    }
+
+    pub async fn shutdown(&self) {
+        let mut warm = self.warm.lock().await;
+        for (_, h) in warm.drain() {
+            h.client.shutdown().await;
+        }
+    }
+}
+
+fn extract_text_summary(blocks: &[Block]) -> String {
+    let joined: String = blocks
+        .iter()
+        .filter_map(|b| match b {
+            Block::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    let trimmed = joined.trim();
+    if trimmed.chars().count() > 140 {
+        let prefix: String = trimmed.chars().take(140).collect();
+        format!("{prefix}...")
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+fn auto_title(summary: &str) -> String {
+    let first_line = summary.lines().next().unwrap_or(summary).trim();
+    let compact: String = first_line.split_whitespace().collect::<Vec<_>>().join(" ");
+    if compact.chars().count() > 64 {
+        let prefix: String = compact.chars().take(63).collect();
+        format!("{prefix}…")
+    } else {
+        compact
+    }
+}
+
+fn is_failover_error(kind: &ErrorKind) -> bool {
+    matches!(
+        kind,
+        ErrorKind::Limit | ErrorKind::Unavailable | ErrorKind::Auth | ErrorKind::Crash
+    )
+}
+
+#[allow(dead_code)]
+fn _keep_imports_used(_: ToolKind, _: ToolLocation) {}
