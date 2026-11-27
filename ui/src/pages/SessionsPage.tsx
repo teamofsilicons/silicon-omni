@@ -1722,7 +1722,7 @@ export function SessionsPage({
                 label="Automatic Failover Targets (optional, comma-separated)"
                 value={ctrlFallbacks}
                 onChange={(e) => setCtrlFallbacks(e.target.value)}
-                placeholder="e.g. claude-anil/claude-sonnet-4-6, oc/opencode/big-pickle"
+                placeholder="e.g. claude/opus/>4.5/high, design, or work-claude/opus"
               />
 
               <div className="settingsToggleRow">

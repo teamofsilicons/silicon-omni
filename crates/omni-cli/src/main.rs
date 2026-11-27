@@ -496,10 +496,17 @@ async fn main() -> Result<()> {
                         .map(|c| c.canonical_id.as_str())
                         .unwrap_or("-");
                     let tier = m.plan_tier.map(|t| t.as_str()).unwrap_or("-");
-                    println!(
+                    use std::io::Write as _;
+                    if let Err(err) = writeln!(
+                        std::io::stdout(),
                         "{:<44} {:<24} tier={:<5} [{}] {}",
                         m.spec, canon, tier, m.plugin_id, m.model.name
-                    );
+                    ) {
+                        if err.kind() == std::io::ErrorKind::BrokenPipe {
+                            break;
+                        }
+                        return Err(err.into());
+                    }
                 }
             }
             Ok(())

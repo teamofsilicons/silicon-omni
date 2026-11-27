@@ -334,7 +334,9 @@ pub fn classify_model_descriptor(plugin_id: &str, model: &ModelDescriptor) -> Ca
     }
 
     // Strip variant / parameter suffixes after `:` (e.g. `:free`, `:nitro`, `:32b`, `:latest`)
+    // and bracketed context window suffixes like `[1m]` or `[200k]`.
     let slug_no_tag = slug.split(':').next().unwrap_or(slug);
+    let slug_no_tag = slug_no_tag.split('[').next().unwrap_or(slug_no_tag);
 
     // Strip date stamp suffixes like `-20251101` or `-20260401`
     let slug_no_date = strip_trailing_date(slug_no_tag);
@@ -425,7 +427,7 @@ fn parse_family_name_version(
     // Claude family: `claude-opus-5-5`, `claude-opus-4.6`, `claude-3-7-sonnet`, `claude-3.5-sonnet`
     if let Some(rest) = slug.strip_prefix("claude-") {
         let parts: Vec<&str> = rest.split('-').filter(|p| !p.is_empty()).collect();
-        for known in ["opus", "sonnet", "haiku"] {
+        for known in ["opus", "sonnet", "haiku", "fable"] {
             if let Some(pos) = parts.iter().position(|&p| p == known) {
                 let mut ver_parts: Vec<&str> = Vec::new();
                 for (i, &p) in parts.iter().enumerate() {
@@ -541,7 +543,12 @@ fn parse_family_name_version(
             let num = s.split('-').next().unwrap_or(s);
             ModelVersion::parse(num)
         }) {
-            return ("deepseek".into(), "v3".into(), Some(v));
+            let series = v
+                .0
+                .first()
+                .map(|major| format!("v{major}"))
+                .unwrap_or_else(|| "v3".into());
+            return ("deepseek".into(), series, Some(v));
         }
         let parts: Vec<&str> = rest.split('-').filter(|p| !p.is_empty()).collect();
         let (name, ver) = split_generic_name_version(&parts);
@@ -1165,6 +1172,7 @@ pub fn resolve_route(
             &requested_effort,
             requested_fast,
             models,
+            &latest_known,
             limits_by_account,
             config,
             routing_store,
@@ -1197,6 +1205,7 @@ pub fn resolve_route(
                         &requested_effort,
                         requested_fast,
                         models,
+                        &latest_known,
                         limits_by_account,
                         config,
                         routing_store,
@@ -1297,12 +1306,40 @@ fn parse_explicit_account_target(
     None
 }
 
+fn is_non_interactive_variant(model_id: &str) -> bool {
+    let lower = model_id.to_lowercase();
+    lower.ends_with(":batch")
+        || lower.ends_with(":embedding")
+        || lower.ends_with(":rerank")
+        || lower.contains("/batch/")
+}
+
+fn is_latest_tracking_alias(entry: &AccountModelEntry, info: &CanonicalModelInfo) -> bool {
+    if info.version.is_some() {
+        return false;
+    }
+    let id_lower = entry.model.id.trim().to_lowercase();
+    let name_lower = entry.model.name.to_lowercase();
+    (entry.plugin_id == "claude-code" && matches!(id_lower.as_str(), "opus" | "sonnet" | "haiku"))
+        || name_lower.contains("(latest)")
+}
+
+fn variant_suffix_penalty(model_id: &str) -> usize {
+    let lower = model_id.to_lowercase();
+    if lower.contains(':') || lower.contains('[') {
+        1
+    } else {
+        0
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn resolve_canonical_query(
     query: &ModelQuery,
     requested_effort: &str,
     requested_fast: bool,
     models: &[AccountModelEntry],
+    latest_known: &HashMap<(String, String), ModelVersion>,
     limits_by_account: &HashMap<String, AccountLimitsReport>,
     config: &RoutingConfig,
     routing_store: &RoutingStore,
@@ -1353,6 +1390,11 @@ fn resolve_canonical_query(
             continue;
         }
 
+        // Never route interactive sessions to OpenRouter `:batch` / `:embedding` endpoints.
+        if is_non_interactive_variant(&entry.model.id) {
+            continue;
+        }
+
         // Family match (no cross-family fallback by default).
         if query.family != "*" && info.family != query.family {
             continue;
@@ -1364,8 +1406,36 @@ fn resolve_canonical_query(
             }
         }
 
-        let ver = info.version.as_deref().and_then(ModelVersion::parse);
-        if !query.version.matches_version(ver.as_ref()) {
+        // Bare provider "latest" aliases (such as Claude Code's `opus`/`sonnet`/`haiku`)
+        // track the current latest version for `(family, name)` — infer from `latest_known`
+        // so they satisfy version ranges like `>4.5` and round-robin fairly within the same tier.
+        let alias_tracks_latest = is_latest_tracking_alias(entry, &info);
+        let ver = info
+            .version
+            .as_deref()
+            .and_then(ModelVersion::parse)
+            .or_else(|| {
+                if alias_tracks_latest {
+                    latest_known
+                        .get(&(info.family.clone(), info.name.clone()))
+                        .cloned()
+                } else {
+                    None
+                }
+            });
+
+        let version_ok = if ver.is_none()
+            && alias_tracks_latest
+            && matches!(
+                query.version,
+                VersionConstraint::Latest | VersionConstraint::Gt(_) | VersionConstraint::Gte(_)
+            )
+        {
+            true
+        } else {
+            query.version.matches_version(ver.as_ref())
+        };
+        if !version_ok {
             continue;
         }
 
@@ -1444,10 +1514,17 @@ fn resolve_canonical_query(
         );
         let replace = match best_per_acct_model.get(&key) {
             None => true,
-            Some(cur) => {
-                (item.fast_match_bonus, item.effort_distance, &item.entry.model.id)
-                    < (cur.fast_match_bonus, cur.effort_distance, &cur.entry.model.id)
-            }
+            Some(cur) => (
+                item.fast_match_bonus,
+                item.effort_distance,
+                variant_suffix_penalty(&item.entry.model.id),
+                &item.entry.model.id,
+            ) < (
+                cur.fast_match_bonus,
+                cur.effort_distance,
+                variant_suffix_penalty(&cur.entry.model.id),
+                &cur.entry.model.id,
+            ),
         };
         if replace {
             best_per_acct_model.insert(key, item);
@@ -2291,5 +2368,85 @@ mod tests {
         );
         assert!(res.matched);
         assert_eq!(res.selected.unwrap().account_id, "c-healthy");
+    }
+
+    #[test]
+    fn multi_user_heterogeneous_accounts_aliases_batch_exclusion_and_cross_plugin_rr() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = RoutingStore::open(OmniPaths::new(tmp.path()));
+        let cfg = store.get_config();
+
+        // Simulate a real user with arbitrary account names across Claude Code (bare alias `opus`),
+        // Antigravity (versioned `claude-opus-5-5-high`), and OpenRouter (base + `:batch` variant).
+        let models = vec![
+            make_entry("alice-claude-max", "claude-code", "opus", "Claude Opus", Some("anthropic"), true),
+            make_entry("alice-agy", "antigravity", "claude-opus-5-5-high", "Claude Opus 5.5 (High)", Some("anthropic"), false),
+            make_entry("alice-or", "opencode", "openrouter/anthropic/claude-opus-5.5:batch", "Claude Opus 5.5 (batch)", Some("openrouter"), false),
+            make_entry("alice-or", "opencode", "openrouter/anthropic/claude-opus-5.5", "Claude Opus 5.5 (OpenRouter)", Some("openrouter"), false),
+            make_entry("alice-claude-max", "claude-code", "claude-fable-5-2[1m]", "Claude Fable 5.2 [1m]", Some("anthropic"), false),
+        ];
+
+        // Verify `[1m]` context suffix strips cleanly
+        let fable = models[4].canonical.as_ref().unwrap();
+        assert_eq!(fable.family, "claude");
+        assert_eq!(fable.name, "fable");
+        assert_eq!(fable.version.as_deref(), Some("5.2"));
+
+        let known: HashSet<String> = ["alice-claude-max", "alice-agy", "alice-or"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        let mut limits = HashMap::new();
+        limits.insert(
+            "alice-claude-max".into(),
+            make_limits("alice-claude-max", "claude-code", "max_20x", BillingModel::Subscription),
+        );
+        limits.insert(
+            "alice-agy".into(),
+            make_limits("alice-agy", "antigravity", "google_ai", BillingModel::Subscription),
+        );
+        limits.insert(
+            "alice-or".into(),
+            make_limits("alice-or", "opencode", "openrouter", BillingModel::PrepaidCredits),
+        );
+
+        // Query `claude/opus/>4.5/high/fast`:
+        // 1. Bare `opus` alias on 20x Claude Max MUST match `>4.5` and rank FIRST (20x > 1x > api)
+        // 2. `:batch` endpoint MUST be excluded completely
+        let res = resolve_route(
+            &["claude/opus/>4.5/high/fast".into()],
+            None,
+            None,
+            &models,
+            &known,
+            &limits,
+            &cfg,
+            &store,
+            true,
+        );
+        assert!(res.matched);
+        assert_eq!(res.selected.as_ref().unwrap().spec, "alice-claude-max/opus");
+        assert_eq!(res.selected.as_ref().unwrap().tier, PlanTier::Plan20x);
+        assert!(
+            res.candidates.iter().all(|c| !c.model.ends_with(":batch")),
+            "batch endpoint must never be selected for interactive sessions"
+        );
+        assert_eq!(res.candidates.len(), 3);
+        assert_eq!(res.candidates[1].spec, "alice-agy/claude-opus-5-5-high");
+        assert_eq!(res.candidates[2].spec, "alice-or/openrouter/anthropic/claude-opus-5.5");
+
+        // Now give Antigravity 20x (Ultra) too -> Claude Code bare `opus` and Antigravity `claude-opus-5-5-high`
+        // are both 20x and should round-robin across new sessions when fast isn't breaking the tie!
+        limits.insert(
+            "alice-agy".into(),
+            make_limits("alice-agy", "antigravity", "ultra", BillingModel::Subscription),
+        );
+        let r1 = resolve_route(&["claude/opus/latest/high".into()], None, None, &models, &known, &limits, &cfg, &store, true);
+        let r2 = resolve_route(&["claude/opus/latest/high".into()], None, None, &models, &known, &limits, &cfg, &store, true);
+        assert_ne!(
+            r1.selected.as_ref().unwrap().account_id,
+            r2.selected.as_ref().unwrap().account_id,
+            "same-tier Claude Code and Antigravity accounts must round-robin per session"
+        );
     }
 }
