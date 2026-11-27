@@ -43,8 +43,8 @@ export interface UpstreamCategoriesPayload {
   categories: UpstreamWorkCategory[]
 }
 
-export const CATEGORIES_REVISION = "2026-11-27.1"
-export const CATEGORIES_UPDATED_AT = "2026-11-27T00:00:00Z"
+export const CATEGORIES_REVISION = "2026-11-27.2"
+export const CATEGORIES_UPDATED_AT = "2026-11-27T00:45:00Z"
 
 /**
  * Canonical Omni-maintained work-based categories served at:
@@ -66,7 +66,6 @@ export const UPSTREAM_CATEGORIES: UpstreamWorkCategory[] = [
       "gpt/terra/latest/xhigh",
       "kimi/k-pro/latest/high",
       "claude/sonnet/latest/high",
-      "gemini/pro/latest/high",
     ],
     maintained: true,
   },
@@ -77,7 +76,7 @@ export const UPSTREAM_CATEGORIES: UpstreamWorkCategory[] = [
     models: [
       "claude/opus/latest/max",
       "gpt/astra/latest/max",
-      "gpt/codex/latest/xhigh",
+      "gpt/terra/latest/xhigh",
       "gemini/neon/latest/high",
       "claude/sonnet/latest/high",
     ],
@@ -103,8 +102,8 @@ export const UPSTREAM_CATEGORIES: UpstreamWorkCategory[] = [
     models: [
       "gpt/sol/latest/high/fast",
       "claude/opus/latest/medium/fast",
+      "gemini/hydrogen/latest/medium",
       "claude/sonnet/latest/medium",
-      "gemini/flash/latest/medium",
       "claude/haiku/latest/low",
     ],
     maintained: true,
@@ -115,8 +114,8 @@ export const UPSTREAM_CATEGORIES: UpstreamWorkCategory[] = [
     description: "Cost-efficient models for routine tasks and high-volume automation.",
     models: [
       "gpt/sol/latest/low",
+      "gemini/hydrogen/latest/low",
       "claude/sonnet/latest/low",
-      "gemini/flash/latest/low",
       "claude/haiku/latest/low",
       "deepseek/v3/latest/low",
     ],
@@ -169,7 +168,7 @@ export const PLUGINS_REGISTRY: PluginEntry[] = [
     families: ["gpt"],
     transport: "Codex app-server JSON-RPC + isolated CODEX_HOME per account",
     auth: "ChatGPT Pro 20x / Plus 1x / Team OAuth or OpenAI API key",
-    summary: "Drives GPT Astra, Terra, Sol, and Codex models with reasoning effort and fast service tiers.",
+    summary: "Drives GPT Astra, Terra, Sol, and Luna models with reasoning effort and fast service tiers.",
   },
   {
     id: "antigravity",
@@ -177,7 +176,7 @@ export const PLUGINS_REGISTRY: PluginEntry[] = [
     families: ["gemini", "claude"],
     transport: "Antigravity ACP harness + isolated HOME per account",
     auth: "Google AI Ultra / Pro / Workspace OAuth",
-    summary: "Provides Gemini Neon, Pro, Flash, and Anthropic models available inside Antigravity workspaces.",
+    summary: "Provides Gemini 4 (Neon, Hydrogen, Carbon) and Anthropic models available inside Antigravity workspaces.",
   },
   {
     id: "opencode",
@@ -314,6 +313,21 @@ export const SAMPLE_FLEET: SimAccountModel[] = [
     installed: true,
     available: true,
     quotaNote: "62% daily quota",
+  },
+  {
+    accountId: "antigravity-ultra",
+    accountLabel: "Antigravity Ultra",
+    pluginId: "antigravity",
+    tier: "20x",
+    modelId: "gemini-4-hydrogen",
+    family: "gemini",
+    name: "hydrogen",
+    version: "4",
+    efforts: ["low", "medium", "high", "xhigh"],
+    supportsFast: true,
+    installed: true,
+    available: true,
+    quotaNote: "98% daily quota",
   },
   {
     accountId: "claude-max-a",

@@ -34,7 +34,6 @@ pub fn default_work_categories() -> BTreeMap<String, WorkCategory> {
                 "gpt/terra/latest/xhigh".into(),
                 "kimi/k-pro/latest/high".into(),
                 "claude/sonnet/latest/high".into(),
-                "gemini/pro/latest/high".into(),
             ],
             maintained: true,
         },
@@ -46,7 +45,7 @@ pub fn default_work_categories() -> BTreeMap<String, WorkCategory> {
             models: vec![
                 "claude/opus/latest/max".into(),
                 "gpt/astra/latest/max".into(),
-                "gpt/codex/latest/xhigh".into(),
+                "gpt/terra/latest/xhigh".into(),
                 "gemini/neon/latest/high".into(),
                 "claude/sonnet/latest/high".into(),
             ],
@@ -74,8 +73,8 @@ pub fn default_work_categories() -> BTreeMap<String, WorkCategory> {
             models: vec![
                 "gpt/sol/latest/high/fast".into(),
                 "claude/opus/latest/medium/fast".into(),
+                "gemini/hydrogen/latest/medium".into(),
                 "claude/sonnet/latest/medium".into(),
-                "gemini/flash/latest/medium".into(),
                 "claude/haiku/latest/low".into(),
             ],
             maintained: true,
@@ -87,8 +86,8 @@ pub fn default_work_categories() -> BTreeMap<String, WorkCategory> {
                 .into(),
             models: vec![
                 "gpt/sol/latest/low".into(),
+                "gemini/hydrogen/latest/low".into(),
                 "claude/sonnet/latest/low".into(),
-                "gemini/flash/latest/low".into(),
                 "claude/haiku/latest/low".into(),
                 "deepseek/v3/latest/low".into(),
             ],
