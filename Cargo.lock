@@ -960,24 +960,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "omni-cli"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "clap",
- "omni-core",
- "omni-dashboard",
- "omni-protocol",
- "serde",
- "serde_json",
- "tokio",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
 name = "omni-core"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1003,7 +987,7 @@ dependencies = [
 
 [[package]]
 name = "omni-dashboard"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1020,7 +1004,7 @@ dependencies = [
 
 [[package]]
 name = "omni-plugin-antigravity"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1034,7 +1018,7 @@ dependencies = [
 
 [[package]]
 name = "omni-plugin-claude-code"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1048,7 +1032,7 @@ dependencies = [
 
 [[package]]
 name = "omni-plugin-codex"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1062,7 +1046,7 @@ dependencies = [
 
 [[package]]
 name = "omni-plugin-mock"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1076,7 +1060,7 @@ dependencies = [
 
 [[package]]
 name = "omni-plugin-opencode"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1091,7 +1075,7 @@ dependencies = [
 
 [[package]]
 name = "omni-plugin-pi"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1106,7 +1090,7 @@ dependencies = [
 
 [[package]]
 name = "omni-plugin-sdk"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "async-trait",
  "omni-protocol",
@@ -1119,7 +1103,7 @@ dependencies = [
 
 [[package]]
 name = "omni-protocol"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "chrono",
  "serde",
@@ -1625,6 +1609,22 @@ checksum = "c4db69cba1110affc0e9f7bcd48bbf87b3f4fc7c61fc9155afd4c469eb3d6c1b"
 dependencies = [
  "errno",
  "libc",
+]
+
+[[package]]
+name = "silicon-omni-cli"
+version = "2.0.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "omni-core",
+ "omni-dashboard",
+ "omni-protocol",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

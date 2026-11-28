@@ -1970,7 +1970,7 @@ async fn handle_acp_req(bridge: Arc<Mutex<PiBridge>>, req: RpcRequest) -> RpcRes
                 }),
                 agent_info: Some(ImplementationInfo {
                     name: "omni-pi-bridge".into(),
-                    version: "0.1.0".into(),
+                    version: env!("CARGO_PKG_VERSION").into(),
                     title: Some("Omni Bare-Bones Pi ACP Bridge".into()),
                 }),
                 auth_methods: vec![],

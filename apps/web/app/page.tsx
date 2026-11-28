@@ -75,8 +75,9 @@ export default function HomePage() {
             </div>
 
             <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem", marginTop: "0.35rem" }}>
-              <CopyCommand text="omni daemon && omni dashboard" />
-              <CopyCommand text="npm install @teamofsilicons/omni-acp" />
+              <CopyCommand text="silicon-apps install omni" />
+              <CopyCommand text="cargo install silicon-omni-cli" />
+              <CopyCommand text="omni daemon" />
             </div>
           </div>
 

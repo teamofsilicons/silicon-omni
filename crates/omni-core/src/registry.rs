@@ -57,9 +57,28 @@ pub struct Registry {
 impl Registry {
     pub fn new(paths: OmniPaths) -> Self {
         let mut extra_plugin_dirs = Vec::new();
+        // Lowest precedence: bundled plugins shipped alongside the `omni` executable
+        // (Silicon Apps packages, GitHub Release archives, /usr/local/lib/omni/plugins).
+        if let Ok(exe) = std::env::current_exe() {
+            let resolved = fs::canonicalize(&exe).unwrap_or(exe);
+            if let Some(bin_dir) = resolved.parent() {
+                for candidate in [
+                    bin_dir.join("plugins"),
+                    bin_dir.join("../plugins"),
+                    bin_dir.join("../lib/omni/plugins"),
+                ] {
+                    if candidate.is_dir() && !extra_plugin_dirs.contains(&candidate) {
+                        extra_plugin_dirs.push(candidate);
+                    }
+                }
+            }
+        }
         if let Ok(raw) = std::env::var("OMNI_PLUGINS_DIR") {
             for dir in raw.split(':').filter(|s| !s.is_empty()) {
-                extra_plugin_dirs.push(PathBuf::from(dir));
+                let p = PathBuf::from(dir);
+                if !extra_plugin_dirs.contains(&p) {
+                    extra_plugin_dirs.push(p);
+                }
             }
         }
         Self {

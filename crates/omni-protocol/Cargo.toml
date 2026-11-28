@@ -1,8 +1,15 @@
 [package]
 name = "omni-protocol"
+description = "Canonical event, 4-key model routing, ACP v1, and plugin control schemas for Silicon Omni."
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme.workspace = true
+keywords = ["acp", "ai", "agents", "llm", "routing"]
+categories = ["development-tools", "api-bindings"]
 
 [dependencies]
 chrono.workspace = true

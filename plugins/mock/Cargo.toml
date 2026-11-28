@@ -1,8 +1,12 @@
 [package]
 name = "omni-plugin-mock"
+description = "Deterministic mock ACP harness plugin for Silicon Omni testing."
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
 
 [[bin]]
 name = "omni-plugin-mock"

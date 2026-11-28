@@ -461,7 +461,7 @@ export class OmniClient {
   /** Connect directly to the persistent Omni daemon over its local Unix domain socket. */
   static async connectSocket(
     socketPath = OmniClient.defaultSocketPath(),
-    clientInfo: { name: string; version: string } = { name: "omni-acp-ts", version: "0.1.0" }
+    clientInfo: { name: string; version: string } = { name: "omni-acp-ts", version: "2.0.0" }
   ): Promise<OmniClient> {
     const sock = await new Promise<net.Socket>((resolve, reject) => {
       const s = net.createConnection(socketPath);
@@ -528,14 +528,14 @@ export class OmniClient {
         child.kill();
       },
     });
-    await client.initialize(opts.clientInfo ?? { name: "omni-acp-ts", version: "0.1.0" });
+    await client.initialize(opts.clientInfo ?? { name: "omni-acp-ts", version: "2.0.0" });
     return client;
   }
 
   /** Connect over WebSocket (`ws://127.0.0.1:4242/acp`) using native global WebSocket (Node 22+ or browser). */
   static async connectWebSocket(
     url = "ws://127.0.0.1:4242/acp",
-    clientInfo: { name: string; version: string } = { name: "omni-acp-ts", version: "0.1.0" }
+    clientInfo: { name: string; version: string } = { name: "omni-acp-ts", version: "2.0.0" }
   ): Promise<OmniClient> {
     const WsCtor = globalThis.WebSocket;
     if (!WsCtor) {

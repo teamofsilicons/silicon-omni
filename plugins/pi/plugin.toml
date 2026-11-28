@@ -1,6 +1,6 @@
 id = "pi"
 name = "Pi Coding Agent"
-version = "0.1.0"
+version = "2.0.0"
 protocol_version = 1
 entrypoint = "./omni-plugin-pi"
 description = "Lightweight bare-bones general-purpose harness over `pi --mode rpc` (<1k token core, isolated PI_CODING_AGENT_DIR, file-backed system prompt overwrite, Ollama, OpenRouter, custom OpenAI-compatible endpoints, and direct API keys)."

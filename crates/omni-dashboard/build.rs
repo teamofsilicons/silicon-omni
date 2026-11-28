@@ -1,5 +1,6 @@
-//! Embeds static assets from `../../ui/dist` into the `omni-dashboard` crate at build time.
-//! If `ui/dist` has not been built yet, emits an empty asset map so Cargo still compiles cleanly.
+//! Embeds static assets from `ui-dist` (bundled inside the crate for crates.io) or `../../ui/dist`
+//! (workspace build) into the `omni-dashboard` crate at build time.
+//! If neither exists yet, emits an empty asset map so Cargo still compiles cleanly.
 
 use std::env;
 use std::fs;
@@ -7,7 +8,13 @@ use std::path::{Path, PathBuf};
 
 fn main() {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
-    let dist_dir = manifest_dir.join("../../ui/dist");
+    let bundled_dist = manifest_dir.join("ui-dist");
+    let workspace_dist = manifest_dir.join("../../ui/dist");
+    let dist_dir = if bundled_dist.is_dir() {
+        bundled_dist
+    } else {
+        workspace_dist
+    };
     println!("cargo:rerun-if-changed={}", dist_dir.display());
 
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());

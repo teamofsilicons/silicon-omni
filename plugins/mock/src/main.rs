@@ -592,7 +592,7 @@ async fn handle_acp_request(
                 }),
                 agent_info: Some(ImplementationInfo {
                     name: "omni-plugin-mock".into(),
-                    version: "0.1.0".into(),
+                    version: env!("CARGO_PKG_VERSION").into(),
                     title: None,
                 }),
                 auth_methods: vec![],

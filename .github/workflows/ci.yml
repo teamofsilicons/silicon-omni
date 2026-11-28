@@ -1,0 +1,78 @@
+name: CI
+
+on:
+  push:
+    branches: [main, rebuild]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    name: Rust test & check
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build & test workspace
+        run: cargo test --workspace --locked
+      - name: Verify Silicon Apps CLI contract
+        run: |
+          cargo build --locked -p silicon-omni-cli --bin omni
+          export SILICON_HOME="$RUNNER_TEMP/omni-check"
+          mkdir -p "$SILICON_HOME"
+          ./target/debug/omni --help >/dev/null
+          ./target/debug/omni accounts --json | python3 -c 'import json,sys; assert json.load(sys.stdin)["app_id"] == "omni"'
+          ./target/debug/omni login status --json | python3 -c 'import json,sys; assert json.load(sys.stdin)["authenticated"] is False'
+
+  ui:
+    name: Dashboard UI build
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: ui
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - run: npm ci
+      - run: npm run build
+
+  sdk-ts:
+    name: TypeScript SDK build
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: sdk/ts
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: sdk/ts/package-lock.json
+      - run: npm ci
+      - run: npm run build
+
+  web:
+    name: Website check & build
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - run: npm ci
+      - run: npm run check
+      - run: npm run build

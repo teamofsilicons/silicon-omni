@@ -1,8 +1,15 @@
 [package]
 name = "omni-plugin-sdk"
+description = "Lightweight Rust SDK for writing out-of-process Silicon Omni ACP harness plugins."
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme.workspace = true
+keywords = ["acp", "ai", "agents", "plugin", "sdk"]
+categories = ["development-tools"]
 
 [dependencies]
 async-trait.workspace = true

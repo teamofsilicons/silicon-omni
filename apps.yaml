@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "app_id": "omni",
+  "version": "2.0.0",
+  "command": "omni",
+  "targets": {
+    "linux-x86_64": {
+      "binary": "targets/linux-x86_64/omni"
+    },
+    "linux-aarch64": {
+      "binary": "targets/linux-aarch64/omni"
+    },
+    "macos-x86_64": {
+      "binary": "targets/macos-x86_64/omni"
+    },
+    "macos-aarch64": {
+      "binary": "targets/macos-aarch64/omni"
+    }
+  }
+}

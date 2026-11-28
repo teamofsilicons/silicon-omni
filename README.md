@@ -2,7 +2,20 @@
 
 **Silicon Omni** is a single-binary Rust **ACP-native agent orchestrator** that connects consumer applications over the [Agent Client Protocol (ACP)](https://agentclientprotocol.com) to multiple out-of-process coding-agent harness plugins—giving applications **predictable 4-key model addressing**, automatic subscription plan-tier ranking, per-session round-robin, work-based categories with 3-way upstream merge, replacement rules, canonical superset sessions, normalized usage limits, and an embedded local web dashboard.
 
-Website & live documentation: **[omni.teamofsilicons.com](https://omni.teamofsilicons.com)** · Live categories feed: **[omni.teamofsilicons.com/categories.json](https://omni.teamofsilicons.com/categories.json)**
+Website & live documentation: **[omni.teamofsilicons.com](https://omni.teamofsilicons.com)** · Live categories feed: **[omni.teamofsilicons.com/categories.json](https://omni.teamofsilicons.com/categories.json)** · Silicon Apps: **`omni`**
+
+## Install
+
+```bash
+# Silicon Apps (recommended — includes omni + all 6 first-party plugins)
+silicon-apps install omni
+
+# macOS / Linux shell installer (GitHub Releases — includes omni + all 6 plugins)
+curl -fsSL https://raw.githubusercontent.com/teamofsilicons/silicon-omni/main/scripts/install.sh | bash
+
+# Cargo (crates.io — installs `omni` and `silicon-omni`)
+cargo install silicon-omni-cli
+```
 
 ## Key Capabilities
 
@@ -11,30 +24,36 @@ Website & live documentation: **[omni.teamofsilicons.com](https://omni.teamofsil
 - **Ordered Fallback Chains with Restart-from-Start:** Pass an ordered list (`models: ["claude/opus", "claude/sonnet", "gemini/neon", "gpt/astra"]`). Omni picks the first healthy match, errors clearly if nothing can run, and on failure re-evaluates the list **from the beginning** (excluding targets already attempted in the current turn).
 - **Work-Based Categories & 3-Way Upstream Merge:** Curated categories (`design`, `code`, `research`, `fast`, `economy`, `open-weight`) sync from `https://omni.teamofsilicons.com/categories.json` via 3-way merge—cleanly applying upstream improvements while leaving user-edited categories untouched on conflict.
 - **Replacement Rules Power Tool:** Redirect patterns globally inside the dashboard or CLI with capture variables, e.g. `claude/opus/>4.5/x/y -> gemini/neon/4/x/y`.
-- **Pure ACP-in, ACP-out & Multi-Account Isolation:** Plugins live out-of-process under `~/.omni/plugins/<id>/`, accounts run in isolated directories under `~/.omni/accounts/<account_id>/`, and canonical sessions persist in `~/.omni/sessions/` with mid-conversation provider switching and delta seeding.
+- **Pure ACP-in, ACP-out & Multi-Account Isolation:** Plugins live bundled alongside `omni` or under `~/.omni/plugins/<id>/`, accounts run in isolated directories under `~/.omni/accounts/<account_id>/`, and canonical sessions persist in `~/.omni/sessions/` with mid-conversation provider switching and delta seeding.
 
 ## Quick Start
 
 ```bash
-# 1. Build omni + all first-party plugins and install them into ~/.omni/plugins
+# 1. Start the persistent daemon + embedded local web dashboard (http://127.0.0.1:4242)
+omni daemon
+# Or install as a persistent background LaunchAgent / systemd user service
+omni service install
+
+# 2. Manage plugins, accounts, auth, canonical catalog, and routing via CLI
+omni plugin list
+omni account create codex-work --plugin codex
+omni account create opencode-main --plugin opencode
+omni auth login opencode-main
+omni models
+omni route show
+omni route resolve "claude/opus/>4.5/high/fast" "gemini/neon/4/high"
+omni route sync
+omni route replace add "claude/opus/>4.5/x/y" "gemini/neon/4/x/y"
+
+# 3. Connect any ACP client via stdio (auto-connects to the local daemon)
+omni acp
+```
+
+### Building from source
+
+```bash
 ./scripts/install-local-plugins.sh
-
-# 2. Start the persistent daemon + embedded local web dashboard (http://127.0.0.1:4242)
 ./target/debug/omni daemon
-
-# 3. Manage plugins, accounts, auth, canonical catalog, and routing via CLI
-./target/debug/omni plugin list
-./target/debug/omni account create codex-work --plugin codex
-./target/debug/omni account create opencode-main --plugin opencode
-./target/debug/omni auth login opencode-main
-./target/debug/omni models
-./target/debug/omni route show
-./target/debug/omni route resolve "claude/opus/>4.5/high/fast" "gemini/neon/4/high"
-./target/debug/omni route sync
-./target/debug/omni route replace add "claude/opus/>4.5/x/y" "gemini/neon/4/x/y"
-
-# 4. Connect any ACP client via stdio (auto-connects to the local daemon)
-./target/debug/omni acp
 ```
 
 ## Workspace Layout
@@ -43,8 +62,8 @@ Website & live documentation: **[omni.teamofsilicons.com](https://omni.teamofsil
 - `crates/omni-plugin-sdk` — Lightweight Rust SDK (`PluginHandler` + `serve_stdio`) for writing out-of-process plugins.
 - `crates/omni-core` — Session store, canonical routing & 3-way merge engine, Omni-owned block transform pipeline, plugin host, southbound ACP client, per-session conductor with restart-from-start failover, SQLite trace store, and northbound ACP server.
 - `crates/omni-dashboard` — Embedded Axum HTTP + WebSocket dashboard server (`/api/*`, `/ws/events`, `/acp`).
-- `crates/omni-cli` — Unified `omni` binary (`daemon`, `acp`, `plugin`, `account`, `auth`, `limits`, `models`, `route`, `session`, `dashboard`).
+- `crates/omni-cli` (`silicon-omni-cli`) — Unified `omni` binary (`daemon`, `service`, `acp`, `plugin`, `account`, `auth`, `limits`, `models`, `route`, `session`, `dashboard`, `accounts`, `login`).
 - `plugins/` — First-party out-of-process plugins: `claude-code`, `codex`, `antigravity`, `opencode`, `pi`, and `mock`.
 - `sdk/ts/` — Zero-dependency TypeScript SDK (`@teamofsilicons/omni-acp`).
-- `ui/` — React web dashboard (including the Routing workbench) compiled into `ui/dist/` and embedded into `omni` at compile time.
+- `ui/` — React web dashboard (including the Routing workbench) compiled into `crates/omni-dashboard/ui-dist/` and embedded into `omni` at compile time.
 - `apps/web/` — Next.js marketing site, interactive routing workbench, full v2 documentation, and live `/categories.json` & `/registry.json` endpoints deployed to `https://omni.teamofsilicons.com`.

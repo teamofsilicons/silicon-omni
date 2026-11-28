@@ -1,9 +1,16 @@
 [package]
 name = "omni-dashboard"
+description = "Embedded local HTTP + WebSocket ACP dashboard server for Silicon Omni."
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme.workspace = true
 build = "build.rs"
+keywords = ["acp", "ai", "agents", "dashboard"]
+categories = ["web-programming::http-server"]
 
 [dependencies]
 anyhow.workspace = true

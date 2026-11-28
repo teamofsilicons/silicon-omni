@@ -30,8 +30,17 @@ export const DOC_SECTIONS: DocSection[] = [
       },
       {
         type: "code",
-        label: "Start the daemon and open the local dashboard",
-        text: `# Start the persistent daemon + embedded local dashboard (http://127.0.0.1:4242)
+        label: "Install Silicon Omni v2 and start the daemon",
+        text: `# Install via Silicon Apps (includes omni + all 6 first-party plugins)
+silicon-apps install omni
+
+# Or via Cargo (crates.io)
+cargo install silicon-omni-cli
+
+# Or via GitHub Releases shell installer (macOS / Linux)
+curl -fsSL https://raw.githubusercontent.com/teamofsilicons/silicon-omni/main/scripts/install.sh | bash
+
+# Start the persistent daemon + embedded local dashboard (http://127.0.0.1:4242)
 omni daemon
 
 # Or install as a background launchd / systemd user service

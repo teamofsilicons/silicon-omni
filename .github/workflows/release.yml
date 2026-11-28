@@ -1,0 +1,114 @@
+name: Release Silicon Omni
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, target: x86_64-unknown-linux-gnu }
+          - { runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu }
+          - { runner: macos-15-intel, target: x86_64-apple-darwin }
+          - { runner: macos-15, target: aarch64-apple-darwin }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build omni and all first-party plugins (release)
+        run: cargo build --workspace --locked --release --target ${{ matrix.target }}
+
+      - name: Validate native CLI & Silicon Apps contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          binary="target/${{ matrix.target }}/release/omni"
+          export SILICON_HOME="$RUNNER_TEMP/omni-platform-check"
+          export OMNI_HOME="$RUNNER_TEMP/omni-home-check"
+          mkdir -p "$SILICON_HOME" "$OMNI_HOME"
+          "$binary" --help >/dev/null
+          "$binary" --version
+          "$binary" accounts --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["app_id"] == "omni", d'
+          "$binary" login status --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["authenticated"] is False, d'
+
+      - name: Package release archive with bundled plugins
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="v$(./target/${{ matrix.target }}/release/omni --version | awk '{print $2}')"
+          if [[ "$GITHUB_REF" == refs/tags/* && "$GITHUB_REF_NAME" != "$version" ]]; then
+            echo "Release tag ($GITHUB_REF_NAME) must match Cargo binary version ($version)." >&2
+            exit 1
+          fi
+
+          stage="$RUNNER_TEMP/stage-${{ matrix.target }}"
+          rm -rf "$stage"
+          mkdir -p "$stage/plugins"
+          cp "target/${{ matrix.target }}/release/omni" "$stage/omni"
+          chmod 0755 "$stage/omni"
+          cp LICENSE "$stage/LICENSE"
+
+          for plugin in claude-code codex antigravity opencode pi mock; do
+            mkdir -p "$stage/plugins/$plugin"
+            cp "plugins/$plugin/plugin.toml" "$stage/plugins/$plugin/plugin.toml"
+            cp "target/${{ matrix.target }}/release/omni-plugin-$plugin" "$stage/plugins/$plugin/omni-plugin-$plugin"
+            chmod 0755 "$stage/plugins/$plugin/omni-plugin-$plugin"
+          done
+
+          # Verify bundled plugin discovery from staged directory
+          export OMNI_HOME="$RUNNER_TEMP/omni-bundled-check"
+          mkdir -p "$OMNI_HOME"
+          "$stage/omni" plugin list --json | python3 -c '
+          import json, sys
+          items = json.load(sys.stdin)
+          ids = {p["manifest"]["id"] for p in items}
+          expected = {"claude-code", "codex", "antigravity", "opencode", "pi", "mock"}
+          assert expected.issubset(ids), f"missing bundled plugins: {expected - ids}"
+          '
+
+          mkdir -p dist
+          COPYFILE_DISABLE=1 tar -czf "dist/omni-$version-${{ matrix.target }}.tar.gz" -C "$stage" .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: omni-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Generate checksums and publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum omni-*.tar.gz > SHA256SUMS
+          gh release view "$RELEASE_TAG" >/dev/null 2>&1 || gh release create "$RELEASE_TAG" \
+            --title "Silicon Omni $RELEASE_TAG — Pure-ACP Multi-Harness Orchestrator" \
+            --generate-notes
+          gh release upload "$RELEASE_TAG" ./* --clobber

@@ -1,8 +1,12 @@
 [package]
 name = "omni-plugin-claude-code"
+description = "Claude Code out-of-process ACP plugin for Silicon Omni."
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
 
 [[bin]]
 name = "omni-plugin-claude-code"

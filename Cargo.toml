@@ -15,10 +15,13 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "2.0.0"
 edition = "2024"
+rust-version = "1.88"
 license = "MIT"
 repository = "https://github.com/teamofsilicons/silicon-omni"
+homepage = "https://omni.teamofsilicons.com"
+readme = "README.md"
 
 [workspace.dependencies]
 anyhow = "1.0"
@@ -47,7 +50,12 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 url = "2.5"
 uuid = { version = "1", features = ["v4", "v7"] }
 
-omni-protocol = { path = "crates/omni-protocol" }
-omni-plugin-sdk = { path = "crates/omni-plugin-sdk" }
-omni-core = { path = "crates/omni-core" }
-omni-dashboard = { path = "crates/omni-dashboard" }
+omni-protocol = { path = "crates/omni-protocol", version = "2.0.0" }
+omni-plugin-sdk = { path = "crates/omni-plugin-sdk", version = "2.0.0" }
+omni-core = { path = "crates/omni-core", version = "2.0.0" }
+omni-dashboard = { path = "crates/omni-dashboard", version = "2.0.0" }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

@@ -476,7 +476,7 @@ impl PluginHandler for CodexPlugin {
                     "jsonrpc": "2.0",
                     "id": 1,
                     "method": "initialize",
-                    "params": { "clientInfo": { "name": "omni", "version": "0.1.0" } }
+                    "params": { "clientInfo": { "name": "omni", "version": env!("CARGO_PKG_VERSION") } }
                 });
                 let start_req = json!({
                     "jsonrpc": "2.0",
@@ -1157,7 +1157,7 @@ async fn query_codex_rate_limits(account_dir: &str) -> Option<Value> {
         "jsonrpc": "2.0",
         "id": 1,
         "method": "initialize",
-        "params": { "clientInfo": { "name": "omni", "version": "0.1.0" } }
+        "params": { "clientInfo": { "name": "omni", "version": env!("CARGO_PKG_VERSION") } }
     });
     let read = json!({
         "jsonrpc": "2.0",
@@ -1533,7 +1533,7 @@ impl AppServerConn {
         let _ = conn
             .call(
                 "initialize",
-                json!({ "clientInfo": { "name": "omni", "version": "0.1.0" } }),
+                json!({ "clientInfo": { "name": "omni", "version": env!("CARGO_PKG_VERSION") } }),
             )
             .await?;
 

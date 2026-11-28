@@ -15,6 +15,8 @@ use serde_json::{Map, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 
+mod silicon_accounts;
+
 #[derive(Parser)]
 #[command(
     name = "omni",
@@ -109,6 +111,38 @@ enum Commands {
         /// Optional path to Omni's ACP Unix socket (defaults to $OMNI_HOME/omni.sock)
         #[arg(long)]
         socket: Option<PathBuf>,
+    },
+    /// Show Silicon Accounts integration metadata
+    Accounts {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Sign in with Silicon Accounts or inspect login status
+    Login {
+        #[command(subcommand)]
+        action: Option<LoginCmd>,
+        /// Silicon Login Token (SLT)
+        #[arg(long)]
+        slt: Option<String>,
+        /// Read Silicon Login Token (SLT) from stdin
+        #[arg(long)]
+        slt_stdin: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Sign out of Silicon Accounts
+    Logout {
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum LoginCmd {
+    /// Show Silicon Accounts authentication status
+    Status {
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -811,6 +845,22 @@ Fallback order ({}):", res.candidates.len());
             );
             omni_dashboard::serve(omni_dashboard::AcpUpstream::UnixSocket(sock), addr).await
         }
+
+        Commands::Accounts { json } => silicon_accounts::print_accounts(json),
+
+        Commands::Login {
+            action,
+            slt,
+            slt_stdin,
+            json,
+        } => match action {
+            Some(LoginCmd::Status { json: sub_json }) => {
+                silicon_accounts::print_login_status(&paths, json || sub_json)
+            }
+            None => silicon_accounts::login(&paths, slt, slt_stdin, json),
+        },
+
+        Commands::Logout { json } => silicon_accounts::logout(&paths, json),
     }
 }
 

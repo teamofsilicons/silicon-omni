@@ -1,6 +1,6 @@
 {
   "name": "@teamofsilicons/omni-acp",
-  "version": "0.1.0",
+  "version": "2.0.0",
   "description": "Zero-dependency TypeScript / Node.js ACP v1 client SDK for the Omni multi-harness agent orchestrator.",
   "type": "module",
   "main": "./dist/index.js",
@@ -11,7 +11,10 @@
       "import": "./dist/index.js"
     }
   },
-  "files": ["dist", "README.md"],
+  "files": [
+    "dist",
+    "README.md"
+  ],
   "engines": {
     "node": ">=20.0.0"
   },
