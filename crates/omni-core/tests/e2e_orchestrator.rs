@@ -24,17 +24,28 @@ use tokio::sync::mpsc;
 fn mock_plugin_binary() -> PathBuf {
     // Workspace target/debug/omni-plugin-mock built alongside integration tests.
     let exe = std::env::current_exe().unwrap();
-    let target_dir = exe
-        .parent()
-        .and_then(|p| p.parent())
-        .expect("target/debug dir");
-    let bin = target_dir.join("omni-plugin-mock");
-    assert!(
-        bin.is_file(),
-        "expected compiled mock plugin binary at {}; run `cargo build --bin omni-plugin-mock` first",
-        bin.display()
+    let mut candidates = Vec::new();
+    for ancestor in exe.ancestors().skip(1) {
+        candidates.push(ancestor.join("omni-plugin-mock"));
+        if ancestor.file_name().and_then(|n| n.to_str()) == Some("target") {
+            candidates.push(ancestor.join("debug").join("omni-plugin-mock"));
+            break;
+        }
+    }
+    if let Ok(target_dir) = std::env::var("CARGO_TARGET_DIR") {
+        candidates.push(PathBuf::from(target_dir).join("debug").join("omni-plugin-mock"));
+    }
+    candidates.push(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/debug/omni-plugin-mock"),
     );
-    bin
+    if let Some(bin) = candidates.iter().find(|p| p.is_file()) {
+        return bin.clone();
+    }
+    panic!(
+        "expected compiled mock plugin binary (checked {:?}); run `cargo build --bin omni-plugin-mock` first",
+        candidates
+    );
 }
 
 fn stage_mock_plugin_dir(root: &std::path::Path) -> PathBuf {
