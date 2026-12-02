@@ -150,7 +150,7 @@ export default function HomePage() {
                 <div className="grammar-slot">
                   <span className="grammar-slot-k">2. Name</span>
                   <span className="grammar-slot-v">opus</span>
-                  <span className="grammar-slot-d">Model line (opus, neon, astra, terra, k-pro).</span>
+                  <span className="grammar-slot-d">Model line (fable, opus, neon, astra, k-pro).</span>
                 </div>
                 <div className="grammar-slot">
                   <span className="grammar-slot-k">3. Version</span>
@@ -273,7 +273,7 @@ export default function HomePage() {
             <div className="eyebrow">04 · Work-Based Categories &amp; 3-Way Upstream Merge</div>
             <h2>Ask for the kind of work. Customize anything in your dashboard.</h2>
             <p>
-              Omni maintains six curated work categories published live at{" "}
+              Omni maintains eight curated work categories published live at{" "}
               <a href="/categories.json">
                 <code>omni.teamofsilicons.com/categories.json</code>
               </a>

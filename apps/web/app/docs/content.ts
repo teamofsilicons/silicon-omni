@@ -78,13 +78,13 @@ omni models`,
             "1",
             "family",
             "required",
-            "claude, gemini, gpt, kimi, deepseek, qwen, llama, mistral, grok, glm, minimax (aliases like anthropic, google, openai, chatgpt normalize automatically).",
+            "claude, gemini, gpt, kimi, deepseek, glm, qwen, llama, mistral, grok, minimax (aliases like anthropic, google, openai, chatgpt normalize automatically).",
           ],
           [
             "2",
             "name",
             "* (any in family)",
-            "Model line such as opus, sonnet, haiku, neon, hydrogen, carbon, astra, terra, sol, k-pro, r1, coder, maverick.",
+            "Model line such as fable, opus, sonnet, haiku, neon, carbon, hydrogen, astra, sol, terra, luna, k-pro, v4, glm, qwen, coder, muse-spark-open, maverick.",
           ],
           [
             "3",
@@ -113,7 +113,7 @@ omni models`,
 claude/opus/latest/default/no
 claude/opus/>4.5/high/fast
 gemini/neon/4/medium
-gpt/terra/6.2/xhigh
+gpt/astra/6.2/max
 
 # Space form (identical semantics)
 claude opus 5.5 high fast
@@ -194,30 +194,40 @@ my-claude-max/claude-opus-5-5`,
     number: "05",
     title: "Work Categories & 3-Way Upstream Merge",
     summary:
-      "Omni-maintained ladders for design, code, research, fast, economy, and open-weight—freely editable with safe upstream syncing.",
+      "Omni-maintained ladders for code, design, research, writing, general, fast, economy, and open-weight—freely editable with safe upstream syncing.",
     blocks: [
       {
         type: "p",
-        text: "Rather than hardcoding model ladders in every app, you can target a work-based category by name (`design`, `code`, `research`, `fast`, `economy`, `open-weight`). Omni publishes canonical updates at https://omni.teamofsilicons.com/categories.json.",
+        text: "Rather than hardcoding model ladders in every app, you can target a work-based category by name (`code`, `design`, `research`, `writing`, `general`, `fast`, `economy`, `open-weight`). Omni publishes canonical updates at https://omni.teamofsilicons.com/categories.json.",
       },
       {
         type: "table",
         headers: ["Category", "Intent", "Default Ladder"],
         rows: [
           [
-            "design",
-            "Visual craft, UI systems, prototypes",
-            "claude/opus/latest/high -> gemini/neon/latest/high -> gpt/terra/latest/xhigh -> kimi/k-pro/latest/high -> claude/sonnet/latest/high",
-          ],
-          [
             "code",
             "Engineering, debugging, refactors",
-            "claude/opus/latest/max -> gpt/astra/latest/max -> gpt/terra/latest/xhigh -> gemini/neon/latest/high -> claude/sonnet/latest/high",
+            "claude/opus/latest/max -> gpt/astra/latest/max -> gemini/neon/latest/xhigh -> gemini/carbon/latest/high -> gpt/sol/latest/high -> claude/sonnet/latest/high",
+          ],
+          [
+            "design",
+            "Visual craft, UI systems, prototypes",
+            "claude/opus/latest/high -> gemini/neon/latest/high -> gemini/carbon/latest/high -> gpt/terra/latest/xhigh -> kimi/k-pro/latest/high -> claude/sonnet/latest/high",
           ],
           [
             "research",
             "Deep synthesis & verification",
-            "gpt/astra/latest/max -> claude/opus/latest/max -> gemini/neon/latest/xhigh -> kimi/k-pro/latest/high -> deepseek/r1/latest/high",
+            "claude/fable/latest/max -> gpt/astra/latest/max -> gemini/carbon/latest/high -> claude/opus/latest/max -> gemini/neon/latest/xhigh -> kimi/k-pro/latest/high",
+          ],
+          [
+            "writing",
+            "Long-form prose, copy, docs",
+            "claude/opus/latest/medium -> claude/sonnet/latest/medium -> gpt/terra/latest/medium -> gemini/neon/latest/medium -> gpt/sol/latest/medium",
+          ],
+          [
+            "general",
+            "Balanced everyday assistant",
+            "claude/sonnet/latest/medium -> gemini/neon/latest/medium -> gpt/sol/latest/medium -> claude/opus/latest/medium -> gemini/hydrogen/latest/medium",
           ],
           [
             "fast",
@@ -227,12 +237,12 @@ my-claude-max/claude-opus-5-5`,
           [
             "economy",
             "Cost-efficient automation",
-            "gpt/sol/latest/low -> gemini/hydrogen/latest/low -> claude/sonnet/latest/low -> claude/haiku/latest/low -> deepseek/v3/latest/low",
+            "gemini/hydrogen/latest/low -> gpt/sol/latest/low -> deepseek/v4/latest/low -> claude/haiku/latest/low -> gpt/luna/latest/low",
           ],
           [
             "open-weight",
             "Open-weight frontier & installed local",
-            "kimi/k-pro/latest/high -> deepseek/r1/latest/high -> qwen/coder/latest/high -> llama/maverick/latest/medium",
+            "kimi/k-pro/latest/high -> deepseek/v4/latest/high -> glm/glm/latest/high -> qwen/qwen/latest/high -> qwen/coder/latest/high -> llama/muse-spark-open/latest/medium -> llama/maverick/latest/medium",
           ],
         ],
       },
@@ -279,7 +289,7 @@ omni route replace remove <rule-id>`,
     blocks: [
       {
         type: "p",
-        text: "Plugins like OpenCode and Pi can expose hundreds of OpenRouter endpoints alongside local Ollama or MLX models. Omni normalizes provider-prefixed IDs (`anthropic/claude-opus-5.5`, `google/gemini-4-neon`, `moonshotai/kimi-k-pro-3.1`, `ollama/qwen3-coder-32b`) into the exact same 4-key canonical schema.",
+        text: "Plugins like OpenCode and Pi can expose hundreds of OpenRouter endpoints alongside local Ollama or MLX models. Omni normalizes provider-prefixed IDs (`anthropic/claude-opus-5.5`, `google/gemini-4-neon`, `moonshotai/kimi-k3.1-pro`, `deepseek/deepseek-v4.1-flash`, `ollama/qwen3.8-27b`) into the exact same 4-key canonical schema.",
       },
       {
         type: "list",
@@ -304,7 +314,7 @@ omni route replace remove <rule-id>`,
         rows: [
           ["claude-code", "claude", "Isolated CLAUDE_CONFIG_DIR per account; supports multiple Max 20x / Team / Pro logins simultaneously."],
           ["codex", "gpt", "Isolated CODEX_HOME per account; supports ChatGPT Pro 20x / Plus 1x / API accounts."],
-          ["antigravity", "gemini, claude", "Isolated HOME per account; runs Gemini 4 (Neon, Hydrogen, Carbon) and Claude via Antigravity workspaces."],
+          ["antigravity", "gemini, claude", "Isolated HOME per account; runs Gemini 4 (Neon, Carbon, Hydrogen) and Claude via Antigravity workspaces."],
           ["opencode", "all + local", "Isolated XDG config/data/cache per account; bridges OpenRouter, local Ollama/MLX, and direct API keys."],
           ["pi", "all", "Isolated PI_CODING_AGENT_DIR per account; lightweight headless RPC runtime."],
         ],

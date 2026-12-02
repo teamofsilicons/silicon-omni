@@ -24,20 +24,6 @@ use crate::store::now_iso;
 pub fn default_work_categories() -> BTreeMap<String, WorkCategory> {
     let items = vec![
         WorkCategory {
-            id: "design".into(),
-            label: "Design".into(),
-            description: "Visual craft, interfaces, layout systems, and interactive prototypes."
-                .into(),
-            models: vec![
-                "claude/opus/latest/high".into(),
-                "gemini/neon/latest/high".into(),
-                "gpt/terra/latest/xhigh".into(),
-                "kimi/k-pro/latest/high".into(),
-                "claude/sonnet/latest/high".into(),
-            ],
-            maintained: true,
-        },
-        WorkCategory {
             id: "code".into(),
             label: "Code".into(),
             description: "Software engineering, debugging, refactors, and architecture review."
@@ -45,8 +31,24 @@ pub fn default_work_categories() -> BTreeMap<String, WorkCategory> {
             models: vec![
                 "claude/opus/latest/max".into(),
                 "gpt/astra/latest/max".into(),
-                "gpt/terra/latest/xhigh".into(),
+                "gemini/neon/latest/xhigh".into(),
+                "gemini/carbon/latest/high".into(),
+                "gpt/sol/latest/high".into(),
+                "claude/sonnet/latest/high".into(),
+            ],
+            maintained: true,
+        },
+        WorkCategory {
+            id: "design".into(),
+            label: "Design".into(),
+            description: "Visual craft, interfaces, layout systems, and interactive prototypes."
+                .into(),
+            models: vec![
+                "claude/opus/latest/high".into(),
                 "gemini/neon/latest/high".into(),
+                "gemini/carbon/latest/high".into(),
+                "gpt/terra/latest/xhigh".into(),
+                "kimi/k-pro/latest/high".into(),
                 "claude/sonnet/latest/high".into(),
             ],
             maintained: true,
@@ -57,11 +59,40 @@ pub fn default_work_categories() -> BTreeMap<String, WorkCategory> {
             description: "Deep investigation, synthesis, and multi-source evidence verification."
                 .into(),
             models: vec![
+                "claude/fable/latest/max".into(),
                 "gpt/astra/latest/max".into(),
+                "gemini/carbon/latest/high".into(),
                 "claude/opus/latest/max".into(),
                 "gemini/neon/latest/xhigh".into(),
                 "kimi/k-pro/latest/high".into(),
-                "deepseek/r1/latest/high".into(),
+            ],
+            maintained: true,
+        },
+        WorkCategory {
+            id: "writing".into(),
+            label: "Writing".into(),
+            description: "Long-form prose, editing, product copy, and technical documentation."
+                .into(),
+            models: vec![
+                "claude/opus/latest/medium".into(),
+                "claude/sonnet/latest/medium".into(),
+                "gpt/terra/latest/medium".into(),
+                "gemini/neon/latest/medium".into(),
+                "gpt/sol/latest/medium".into(),
+            ],
+            maintained: true,
+        },
+        WorkCategory {
+            id: "general".into(),
+            label: "General".into(),
+            description: "Balanced everyday assistant for mixed work without max-effort overhead."
+                .into(),
+            models: vec![
+                "claude/sonnet/latest/medium".into(),
+                "gemini/neon/latest/medium".into(),
+                "gpt/sol/latest/medium".into(),
+                "claude/opus/latest/medium".into(),
+                "gemini/hydrogen/latest/medium".into(),
             ],
             maintained: true,
         },
@@ -85,11 +116,11 @@ pub fn default_work_categories() -> BTreeMap<String, WorkCategory> {
             description: "Cost-efficient models for routine tasks and high-volume automation."
                 .into(),
             models: vec![
-                "gpt/sol/latest/low".into(),
                 "gemini/hydrogen/latest/low".into(),
-                "claude/sonnet/latest/low".into(),
+                "gpt/sol/latest/low".into(),
+                "deepseek/v4/latest/low".into(),
                 "claude/haiku/latest/low".into(),
-                "deepseek/v3/latest/low".into(),
+                "gpt/luna/latest/low".into(),
             ],
             maintained: true,
         },
@@ -101,8 +132,11 @@ pub fn default_work_categories() -> BTreeMap<String, WorkCategory> {
                     .into(),
             models: vec![
                 "kimi/k-pro/latest/high".into(),
-                "deepseek/r1/latest/high".into(),
+                "deepseek/v4/latest/high".into(),
+                "glm/glm/latest/high".into(),
+                "qwen/qwen/latest/high".into(),
                 "qwen/coder/latest/high".into(),
+                "llama/muse-spark-open/latest/medium".into(),
                 "llama/maverick/latest/medium".into(),
             ],
             maintained: true,
@@ -119,14 +153,14 @@ pub fn default_routing_config() -> RoutingConfig {
         .unwrap_or_else(|| DEFAULT_UPSTREAM_CATEGORIES_URL.to_owned());
 
     let mut families = BTreeMap::new();
-    for fam in ["claude", "gemini", "gpt", "kimi", "deepseek", "qwen", "llama"] {
+    for fam in ["claude", "gemini", "gpt", "kimi", "deepseek", "glm", "qwen", "llama"] {
         families.insert(fam.to_owned(), FamilyRoutingPolicy::default_for(fam));
     }
 
     RoutingConfig {
         schema_version: ROUTING_SCHEMA_VERSION,
         upstream_url,
-        upstream_revision: Some("builtin-v1".into()),
+        upstream_revision: Some("2026-12-02.1".into()),
         last_synced_at: None,
         default_tier_order: PlanTier::default_order(),
         account_tier_overrides: BTreeMap::new(),
