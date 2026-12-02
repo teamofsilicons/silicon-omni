@@ -84,7 +84,7 @@ omni models`,
             "2",
             "name",
             "* (any in family)",
-            "Model line such as fable, opus, sonnet, haiku, neon, carbon, hydrogen, astra, sol, terra, luna, k-pro, v4, glm, qwen, coder, muse-spark-open, maverick.",
+            "Model line such as fable, opus, sonnet, haiku, neon, hydrogen, astra, sol, terra, luna, k-pro, v4, glm, qwen, coder, muse-spark-open, maverick.",
           ],
           [
             "3",
@@ -207,22 +207,22 @@ my-claude-max/claude-opus-5-5`,
           [
             "code",
             "Engineering, debugging, refactors",
-            "claude/opus/latest/max -> gpt/astra/latest/max -> gemini/neon/latest/xhigh -> gemini/carbon/latest/high -> gpt/sol/latest/high -> claude/sonnet/latest/high",
+            "claude/opus/latest/max -> gpt/astra/latest/max -> gemini/neon/latest/xhigh -> gpt/sol/latest/high -> claude/sonnet/latest/high",
           ],
           [
             "design",
             "Visual craft, UI systems, prototypes",
-            "claude/opus/latest/high -> gemini/neon/latest/high -> gemini/carbon/latest/high -> gpt/terra/latest/xhigh -> kimi/k-pro/latest/high -> claude/sonnet/latest/high",
+            "claude/opus/latest/high -> gemini/neon/latest/high -> gpt/terra/latest/xhigh -> kimi/k-pro/latest/high -> claude/sonnet/latest/high",
           ],
           [
             "research",
             "Deep synthesis & verification",
-            "claude/fable/latest/max -> gpt/astra/latest/max -> gemini/carbon/latest/high -> claude/opus/latest/max -> gemini/neon/latest/xhigh -> kimi/k-pro/latest/high",
+            "claude/fable/latest/max -> gpt/astra/latest/max -> claude/opus/latest/max -> gemini/neon/latest/xhigh -> kimi/k-pro/latest/high -> deepseek/v4/latest/high",
           ],
           [
             "writing",
             "Long-form prose, copy, docs",
-            "claude/opus/latest/medium -> claude/sonnet/latest/medium -> gpt/terra/latest/medium -> gemini/neon/latest/medium -> gpt/sol/latest/medium",
+            "claude/opus/latest/medium -> gpt/terra/latest/medium -> claude/sonnet/latest/medium -> gemini/neon/latest/medium -> gpt/sol/latest/medium",
           ],
           [
             "general",
@@ -232,12 +232,12 @@ my-claude-max/claude-opus-5-5`,
           [
             "fast",
             "Low-latency interactive turns",
-            "gpt/sol/latest/high/fast -> claude/opus/latest/medium/fast -> gemini/hydrogen/latest/medium -> claude/sonnet/latest/medium -> claude/haiku/latest/low",
+            "gpt/terra/latest/medium/fast -> claude/opus/latest/medium/fast -> gemini/hydrogen/latest/medium -> gpt/sol/latest/medium/fast -> claude/sonnet/latest/medium -> claude/haiku/latest/low",
           ],
           [
             "economy",
             "Cost-efficient automation",
-            "gemini/hydrogen/latest/low -> gpt/sol/latest/low -> deepseek/v4/latest/low -> claude/haiku/latest/low -> gpt/luna/latest/low",
+            "gemini/hydrogen/latest/low -> gpt/terra/latest/low -> deepseek/v4/latest/low -> claude/haiku/latest/low -> gpt/luna/latest/low",
           ],
           [
             "open-weight",
@@ -314,7 +314,7 @@ omni route replace remove <rule-id>`,
         rows: [
           ["claude-code", "claude", "Isolated CLAUDE_CONFIG_DIR per account; supports multiple Max 20x / Team / Pro logins simultaneously."],
           ["codex", "gpt", "Isolated CODEX_HOME per account; supports ChatGPT Pro 20x / Plus 1x / API accounts."],
-          ["antigravity", "gemini, claude", "Isolated HOME per account; runs Gemini 4 (Neon, Carbon, Hydrogen) and Claude via Antigravity workspaces."],
+          ["antigravity", "gemini, claude", "Isolated HOME per account; runs Gemini 4 (Neon, Hydrogen) and Claude via Antigravity workspaces."],
           ["opencode", "all + local", "Isolated XDG config/data/cache per account; bridges OpenRouter, local Ollama/MLX, and direct API keys."],
           ["pi", "all", "Isolated PI_CODING_AGENT_DIR per account; lightweight headless RPC runtime."],
         ],
@@ -322,8 +322,91 @@ omni route replace remove <rule-id>`,
     ],
   },
   {
-    id: "typescript-sdk",
+    id: "remote-auth",
     number: "09",
+    title: "Local & Remote OAuth Integration",
+    summary:
+      "Authenticate any plugin locally or on a remote server—via CLI paste-back, two-step daemon commands, or an application-hosted localhost callback proxy.",
+    blocks: [
+      {
+        type: "p",
+        text: 'All OAuth plugins (claude-code, codex, antigravity, opencode) expose a uniform schema-driven auth flow over `_omni/auth/start` and `_omni/auth/submit`. When a plugin starts browser OAuth, it binds a loopback callback server on the host where Omni runs and returns `AuthStep` with `kind: "oauth"`, `authorize_url`, and `callback: { mode: "local_redirect", redirect_uri, poll_interval_ms, paste_prompt }` (or `paste_code`).',
+      },
+      {
+        type: "table",
+        headers: ["Plugin", "OAuth / Login Method", "Callback Mode", "Local vs. Remote Behavior"],
+        rows: [
+          [
+            "claude-code",
+            "anthropic/oauth, anthropic/api_key",
+            "local_redirect (ephemeral localhost port) or paste_code",
+            "Auto-detects localhost redirect when local; replays forwarded redirectUrl or code when remote.",
+          ],
+          [
+            "codex",
+            "openai/oauth, openai/device_code, openai/api_key",
+            "local_redirect (localhost:1455) or device_code",
+            "Auto-detects localhost:1455 when local; replays forwarded redirectUrl when remote (or use device_code).",
+          ],
+          [
+            "antigravity",
+            "google/oauth, google/api_key",
+            "local_redirect (if loopback) or paste_code",
+            "Auto-detects or replays loopback redirectUrl, or submits extracted authorization code.",
+          ],
+          [
+            "opencode",
+            "openai/oauth, openai/device_code, API keys, Ollama",
+            "local_redirect (localhost:1455), device_code, or form",
+            "Auto-detects localhost:1455 when local; replays forwarded redirectUrl when remote (or use device_code).",
+          ],
+          [
+            "pi",
+            "API keys & local Ollama",
+            "form",
+            "Schema-driven form submission works identically locally and remotely.",
+          ],
+        ],
+      },
+      {
+        type: "list",
+        items: [
+          "Application localhost proxy for remote servers: Parse `callback.redirect_uri` (e.g. `http://localhost:52952/callback`) and try binding `127.0.0.1:<port>` on the user's local machine. If binding returns `EADDRINUSE`, Omni is running locally and already owns that port—simply poll `_omni/auth/submit` with `{ poll: true }`. If binding succeeds, Omni is remote: catch the browser's `GET /callback?code=...&state=...`, serve a confirmation page, close the temporary listener, and call `_omni/auth/submit` with `{ redirectUrl }`.",
+          "Remote CLI without dashboard port forwarding: `omni auth login <account>` concurrently polls for automatic local redirects AND reads stdin so remote SSH/SSM users can paste the browser's `http://localhost:<port>/callback?...` URL or authorization code directly.",
+          "Two-step scripted CLI against a remote daemon: Run `omni auth start <account> --json` and `omni auth submit <account> --step <step_id> --url <redirect_url> --json` over SSH or SSM.",
+          "Always send `{ cancel: true }` to `_omni/auth/submit` if the user cancels or times out so the remote plugin terminates its child CLI and frees its loopback port.",
+        ],
+      },
+      {
+        type: "code",
+        label: "Seamless local + remote OAuth in @teamofsilicons/omni-acp",
+        text: `import { OmniClient } from "@teamofsilicons/omni-acp"
+
+// Connect to a remote Omni daemon (over SSM/SSH port-forward WebSocket or ssh stdio)
+const omni = await OmniClient.connectWebSocket("ws://127.0.0.1:4242/acp")
+
+// Start OAuth for any plugin ("claude-code", "codex", "antigravity", "opencode")
+const step = await omni.authStart("claude-work", "anthropic", "oauth")
+if (step.kind === "oauth") {
+  // Automatically binds a temporary local listener on callback.redirect_uri's port
+  // when Omni is remote, forwards redirectUrl via _omni/auth/submit, or falls back
+  // to direct polling when Omni is local (EADDRINUSE).
+  const done = await omni.completeOAuthStep("claude-work", step, {
+    openUrl: (authorizeUrl) => openInSystemBrowser(authorizeUrl),
+  })
+  console.log("Authenticated:", done.status, done.identity)
+}`,
+      },
+      {
+        type: "callout",
+        tone: "blue",
+        text: "Security: Omni's plugin SDK (`replay_local_redirect`) strictly refuses non-loopback hosts to prevent SSRF, keeps PKCE code_verifier & state inside the remote CLI, and requires an encrypted tunnel (SSM, SSH, Tailscale, or wss://) for remote `_omni/auth/*` RPCs.",
+      },
+    ],
+  },
+  {
+    id: "typescript-sdk",
+    number: "10",
     title: "TypeScript SDK (@teamofsilicons/omni-acp)",
     summary:
       "Drop canonical routing, fallback chains, work categories, and live route resolution into any Node.js or TypeScript app.",
@@ -367,7 +450,7 @@ console.log(syncReport.revision, syncReport.results)`,
   },
   {
     id: "wire-protocol",
-    number: "10",
+    number: "11",
     title: "ACP v1 & _omni/* Wire Protocol",
     summary:
       "Standard JSON-RPC 2.0 ACP methods plus _omni/routing/* extensions for dashboards, CLIs, and SDKs.",
@@ -411,13 +494,33 @@ console.log(syncReport.revision, syncReport.results)`,
             "Adopt the upstream proposal for a conflicted category or restore its built-in default.",
             "`{ categoryId: string }`",
           ],
+          [
+            "_omni/auth/methods",
+            "List schema-driven auth slots and methods supported by an installed plugin.",
+            "`{ pluginId: string }`",
+          ],
+          [
+            "_omni/auth/start",
+            "Begin an interactive auth flow (form, OAuth with redirect_uri, or device code).",
+            "`{ accountId: string, slot: string, methodId: string }`",
+          ],
+          [
+            "_omni/auth/submit",
+            "Submit form values, a forwarded loopback `redirectUrl` / `code`, `{ poll: true }`, or `{ cancel: true }`.",
+            "`{ accountId: string, stepId: string, payload: object }`",
+          ],
+          [
+            "_omni/auth/status",
+            "Check live authentication status and slot identities for an account.",
+            "`{ accountId: string }`",
+          ],
         ],
       },
     ],
   },
   {
     id: "cli-reference",
-    number: "11",
+    number: "12",
     title: "CLI & Local Dashboard Reference",
     summary:
       "Inspect canonical catalogs, test routes, manage replacements, and sync categories from your terminal or browser.",
@@ -445,7 +548,14 @@ omni route replace add "claude/opus/>4.5/x/y" "gemini/neon/4/x/y"
 omni route replace remove <rule-id>
 
 # Override a specific account's plan tier (20x | 10x | team | 1x | local | api)
-omni route tier <account-id> 20x`,
+omni route tier <account-id> 20x
+
+# Interactive local or remote OAuth login (auto-polls localhost AND accepts pasted redirect URL/code)
+omni auth login claude-work
+
+# Non-interactive two-step auth against a running remote daemon (SSH / SSM wrappers)
+omni auth start claude-work --slot anthropic --method oauth --json
+omni auth submit claude-work --step <step-id> --url "http://localhost:52952/callback?code=...&state=..." --json`,
       },
     ],
   },

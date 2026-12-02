@@ -32,7 +32,6 @@ pub fn default_work_categories() -> BTreeMap<String, WorkCategory> {
                 "claude/opus/latest/max".into(),
                 "gpt/astra/latest/max".into(),
                 "gemini/neon/latest/xhigh".into(),
-                "gemini/carbon/latest/high".into(),
                 "gpt/sol/latest/high".into(),
                 "claude/sonnet/latest/high".into(),
             ],
@@ -46,7 +45,6 @@ pub fn default_work_categories() -> BTreeMap<String, WorkCategory> {
             models: vec![
                 "claude/opus/latest/high".into(),
                 "gemini/neon/latest/high".into(),
-                "gemini/carbon/latest/high".into(),
                 "gpt/terra/latest/xhigh".into(),
                 "kimi/k-pro/latest/high".into(),
                 "claude/sonnet/latest/high".into(),
@@ -61,10 +59,10 @@ pub fn default_work_categories() -> BTreeMap<String, WorkCategory> {
             models: vec![
                 "claude/fable/latest/max".into(),
                 "gpt/astra/latest/max".into(),
-                "gemini/carbon/latest/high".into(),
                 "claude/opus/latest/max".into(),
                 "gemini/neon/latest/xhigh".into(),
                 "kimi/k-pro/latest/high".into(),
+                "deepseek/v4/latest/high".into(),
             ],
             maintained: true,
         },
@@ -75,8 +73,8 @@ pub fn default_work_categories() -> BTreeMap<String, WorkCategory> {
                 .into(),
             models: vec![
                 "claude/opus/latest/medium".into(),
-                "claude/sonnet/latest/medium".into(),
                 "gpt/terra/latest/medium".into(),
+                "claude/sonnet/latest/medium".into(),
                 "gemini/neon/latest/medium".into(),
                 "gpt/sol/latest/medium".into(),
             ],
@@ -102,9 +100,10 @@ pub fn default_work_categories() -> BTreeMap<String, WorkCategory> {
             description: "Low-latency interactive turns using priority fast tiers where supported."
                 .into(),
             models: vec![
-                "gpt/sol/latest/high/fast".into(),
+                "gpt/terra/latest/medium/fast".into(),
                 "claude/opus/latest/medium/fast".into(),
                 "gemini/hydrogen/latest/medium".into(),
+                "gpt/sol/latest/medium/fast".into(),
                 "claude/sonnet/latest/medium".into(),
                 "claude/haiku/latest/low".into(),
             ],
@@ -117,7 +116,7 @@ pub fn default_work_categories() -> BTreeMap<String, WorkCategory> {
                 .into(),
             models: vec![
                 "gemini/hydrogen/latest/low".into(),
-                "gpt/sol/latest/low".into(),
+                "gpt/terra/latest/low".into(),
                 "deepseek/v4/latest/low".into(),
                 "claude/haiku/latest/low".into(),
                 "gpt/luna/latest/low".into(),
@@ -160,7 +159,7 @@ pub fn default_routing_config() -> RoutingConfig {
     RoutingConfig {
         schema_version: ROUTING_SCHEMA_VERSION,
         upstream_url,
-        upstream_revision: Some("2026-12-02.1".into()),
+        upstream_revision: Some("2026-12-02.2".into()),
         last_synced_at: None,
         default_tier_order: PlanTier::default_order(),
         account_tier_overrides: BTreeMap::new(),

@@ -43,8 +43,8 @@ export interface UpstreamCategoriesPayload {
   categories: UpstreamWorkCategory[]
 }
 
-export const CATEGORIES_REVISION = "2026-12-02.1"
-export const CATEGORIES_UPDATED_AT = "2026-12-02T16:05:00Z"
+export const CATEGORIES_REVISION = "2026-12-02.2"
+export const CATEGORIES_UPDATED_AT = "2026-12-02T16:25:00Z"
 
 /**
  * Canonical Omni-maintained work-based categories served at:
@@ -64,7 +64,6 @@ export const UPSTREAM_CATEGORIES: UpstreamWorkCategory[] = [
       "claude/opus/latest/max",
       "gpt/astra/latest/max",
       "gemini/neon/latest/xhigh",
-      "gemini/carbon/latest/high",
       "gpt/sol/latest/high",
       "claude/sonnet/latest/high",
     ],
@@ -77,7 +76,6 @@ export const UPSTREAM_CATEGORIES: UpstreamWorkCategory[] = [
     models: [
       "claude/opus/latest/high",
       "gemini/neon/latest/high",
-      "gemini/carbon/latest/high",
       "gpt/terra/latest/xhigh",
       "kimi/k-pro/latest/high",
       "claude/sonnet/latest/high",
@@ -91,10 +89,10 @@ export const UPSTREAM_CATEGORIES: UpstreamWorkCategory[] = [
     models: [
       "claude/fable/latest/max",
       "gpt/astra/latest/max",
-      "gemini/carbon/latest/high",
       "claude/opus/latest/max",
       "gemini/neon/latest/xhigh",
       "kimi/k-pro/latest/high",
+      "deepseek/v4/latest/high",
     ],
     maintained: true,
   },
@@ -104,8 +102,8 @@ export const UPSTREAM_CATEGORIES: UpstreamWorkCategory[] = [
     description: "Long-form prose, editing, product copy, and technical documentation.",
     models: [
       "claude/opus/latest/medium",
-      "claude/sonnet/latest/medium",
       "gpt/terra/latest/medium",
+      "claude/sonnet/latest/medium",
       "gemini/neon/latest/medium",
       "gpt/sol/latest/medium",
     ],
@@ -129,9 +127,10 @@ export const UPSTREAM_CATEGORIES: UpstreamWorkCategory[] = [
     label: "Fast",
     description: "Low-latency interactive turns using priority fast tiers where supported.",
     models: [
-      "gpt/sol/latest/high/fast",
+      "gpt/terra/latest/medium/fast",
       "claude/opus/latest/medium/fast",
       "gemini/hydrogen/latest/medium",
+      "gpt/sol/latest/medium/fast",
       "claude/sonnet/latest/medium",
       "claude/haiku/latest/low",
     ],
@@ -143,7 +142,7 @@ export const UPSTREAM_CATEGORIES: UpstreamWorkCategory[] = [
     description: "Cost-efficient models for routine tasks and high-volume automation.",
     models: [
       "gemini/hydrogen/latest/low",
-      "gpt/sol/latest/low",
+      "gpt/terra/latest/low",
       "deepseek/v4/latest/low",
       "claude/haiku/latest/low",
       "gpt/luna/latest/low",
@@ -208,7 +207,7 @@ export const PLUGINS_REGISTRY: PluginEntry[] = [
     families: ["gemini", "claude"],
     transport: "Antigravity ACP harness + isolated HOME per account",
     auth: "Google AI Ultra / Pro / Workspace OAuth",
-    summary: "Provides Gemini 4 (Neon, Carbon, Hydrogen) and Anthropic models available inside Antigravity workspaces.",
+    summary: "Provides Gemini 4 (Neon, Hydrogen) and Anthropic models available inside Antigravity workspaces.",
   },
   {
     id: "opencode",
@@ -347,21 +346,6 @@ export const SAMPLE_FLEET: SimAccountModel[] = [
     quotaNote: "96% daily quota",
   },
   {
-    accountId: "antigravity-ultra",
-    accountLabel: "Antigravity Ultra",
-    pluginId: "antigravity",
-    tier: "20x",
-    modelId: "gemini-4-carbon",
-    family: "gemini",
-    name: "carbon",
-    version: "4",
-    efforts: ["low", "medium", "high"],
-    supportsFast: false,
-    installed: true,
-    available: true,
-    quotaNote: "94% daily quota",
-  },
-  {
     accountId: "antigravity-pro",
     accountLabel: "Antigravity Pro",
     pluginId: "antigravity",
@@ -460,7 +444,7 @@ export const SAMPLE_FLEET: SimAccountModel[] = [
     family: "gpt",
     name: "terra",
     version: "6.1",
-    efforts: ["medium", "high", "xhigh"],
+    efforts: ["low", "medium", "high", "xhigh"],
     supportsFast: true,
     installed: true,
     available: true,
