@@ -10,8 +10,9 @@ use chrono::{TimeZone, Utc};
 use omni_plugin_sdk::{
     PluginHandler,
     oauth::{
-        AuthSessionStore, CapturedOAuthUrl, CliAuthSession, extract_code_param, is_loopback_url,
-        replay_local_redirect,
+        AuthSessionStore, CapturedOAuthUrl, CliAuthSession, extract_code_param,
+        extract_redirect_uri, extract_submitted_callback, is_loopback_url, replay_local_redirect,
+        resolve_local_redirect_url,
     },
     serve_stdio,
 };
@@ -481,18 +482,34 @@ impl PluginHandler for AntigravityPlugin {
                 };
 
                 let step_id = format!("agy:oauth:{}", uuid::Uuid::new_v4());
+                let redirect_uri = extract_redirect_uri(&url);
+                let has_local_redirect = redirect_uri.as_deref().is_some_and(is_loopback_url);
                 let step = AuthStep::OAuth {
                     step_id: step_id.clone(),
                     title: "Sign in with Google Antigravity".into(),
-                    description: Some(
+                    description: Some(if has_local_redirect {
+                        "Open the link below to sign in with Google. Omni detects completion automatically once your browser redirects."
+                            .into()
+                    } else {
                         "Open the link below to sign in with Google, then paste the authorization code or callback URL below."
-                            .into(),
-                    ),
+                            .into()
+                    }),
                     authorize_url: url,
-                    callback: OAuthCallback::PasteCode {
-                        prompt: "Authorization code or callback URL".into(),
-                        placeholder: Some("Paste authorization code or redirect URL…".into()),
-                        poll_interval_ms: Some(1500),
+                    callback: if has_local_redirect {
+                        OAuthCallback::LocalRedirect {
+                            redirect_uri,
+                            poll_interval_ms: 1500,
+                            paste_prompt: Some(
+                                "Paste redirect URL or authorization code (only needed if signing in from another device or remote server)"
+                                    .into(),
+                            ),
+                        }
+                    } else {
+                        OAuthCallback::PasteCode {
+                            prompt: "Authorization code or callback URL".into(),
+                            placeholder: Some("Paste authorization code or redirect URL…".into()),
+                            poll_interval_ms: Some(1500),
+                        }
                     },
                 };
                 session.set_step(step.clone()).await;
@@ -569,17 +586,12 @@ impl PluginHandler for AntigravityPlugin {
                 ));
             };
 
-            if let Some(raw) = params
-                .payload
-                .get("code")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
-                if is_loopback_url(raw) {
-                    replay_local_redirect(raw).await?;
+            if let Some(raw) = extract_submitted_callback(&params.payload) {
+                let auth_url = session.authorize_url().await;
+                if let Some(replay_url) = resolve_local_redirect_url(&raw, auth_url.as_deref()) {
+                    replay_local_redirect(&replay_url).await?;
                 } else {
-                    let code = extract_code_param(raw).unwrap_or_else(|| raw.to_owned());
+                    let code = extract_code_param(&raw).unwrap_or(raw);
                     session.send_stdin_line(&code).await?;
                 }
 
@@ -588,6 +600,7 @@ impl PluginHandler for AntigravityPlugin {
                     self.auth_sessions.remove(&params.step_id).await;
                     if ex.success {
                         let _ = fs::remove_file(api_key_file(&params.account_dir));
+                        self.invalidate_models_cache(&params.account_dir).await;
                         let report = self
                             .auth_status(AccountDirParams {
                                 account_dir: params.account_dir,
@@ -617,6 +630,7 @@ impl PluginHandler for AntigravityPlugin {
                 self.auth_sessions.remove(&params.step_id).await;
                 if ex.success {
                     let _ = fs::remove_file(api_key_file(&params.account_dir));
+                    self.invalidate_models_cache(&params.account_dir).await;
                     let report = self
                         .auth_status(AccountDirParams {
                             account_dir: params.account_dir,

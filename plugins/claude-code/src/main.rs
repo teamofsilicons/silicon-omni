@@ -26,8 +26,9 @@ use chrono::Utc;
 use omni_plugin_sdk::{
     PluginHandler,
     oauth::{
-        AuthSessionStore, CapturedOAuthUrl, CliAuthSession, extract_redirect_uri, is_loopback_url,
-        replay_local_redirect,
+        AuthSessionStore, CapturedOAuthUrl, CliAuthSession, extract_redirect_uri,
+        extract_submitted_callback, is_loopback_url, replay_local_redirect,
+        resolve_local_redirect_url,
     },
     serve_stdio,
 };
@@ -481,7 +482,9 @@ impl PluginHandler for ClaudeCodePlugin {
 
                 let captured = session
                     .wait_for_oauth_url(Duration::from_secs(15), |u| {
-                        u.contains("claude.com") || u.contains("anthropic.com")
+                        u.contains("claude.com")
+                            || u.contains("claude.ai")
+                            || u.contains("anthropic.com")
                     })
                     .await;
 
@@ -529,7 +532,7 @@ impl PluginHandler for ClaudeCodePlugin {
                             redirect_uri,
                             poll_interval_ms: 1500,
                             paste_prompt: Some(
-                                "Paste redirect URL or authorization code (optional — only needed if signing in from another device)"
+                                "Paste redirect URL or authorization code (only needed if signing in from another device or remote server)"
                                     .into(),
                             ),
                         }
@@ -613,21 +616,19 @@ impl PluginHandler for ClaudeCodePlugin {
                 ));
             };
 
-            // Manual paste-back: either a loopback redirect URL or a raw authorization code.
-            if let Some(raw) = params
-                .payload
-                .get("code")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
-                if is_loopback_url(raw) {
-                    replay_local_redirect(raw).await?;
+            // Remote / manual callback submission: accepts `redirectUrl`, `redirect_url`, `url`,
+            // or `code`. Replays loopback redirects to the CLI's local listener (including
+            // scheme-less URLs, proxy-remapped ports, query strings, or codes for local_redirect
+            // sessions), or writes raw codes to stdin for paste_code sessions.
+            if let Some(raw) = extract_submitted_callback(&params.payload) {
+                let auth_url = session.authorize_url().await;
+                if let Some(replay_url) = resolve_local_redirect_url(&raw, auth_url.as_deref()) {
+                    replay_local_redirect(&replay_url).await?;
                 } else {
-                    session.send_stdin_line(raw).await?;
+                    session.send_stdin_line(&raw).await?;
                 }
 
-                let outcome = session.wait_for_exit(Duration::from_secs(12)).await;
+                let outcome = session.wait_for_exit(Duration::from_secs(15)).await;
                 if let Some(ex) = outcome {
                     self.auth_sessions.remove(&params.step_id).await;
                     if ex.success {

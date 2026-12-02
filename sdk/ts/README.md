@@ -66,3 +66,23 @@ console.log("Categories synced:", syncReport.revision, syncReport.results);
 await omni.deleteSession(sessionId);
 omni.close();
 ```
+
+## Local & Remote OAuth Integration
+
+Authenticate any plugin (`claude-code`, `codex`, `antigravity`, `opencode`, `pi`) whether Omni is local or running on a remote server (EC2/SSM, SSH devbox, container). `completeOAuthStep()` binds a temporary local loopback listener on `callback.redirect_uri`'s port when Omni is remote and forwards the captured `redirectUrl` via `_omni/auth/submit`, or falls back to direct polling when Omni is local (`EADDRINUSE`):
+
+```ts
+import { OmniClient } from "@teamofsilicons/omni-acp";
+
+const omni = await OmniClient.connectWebSocket("ws://127.0.0.1:4242/acp");
+const step = await omni.authStart("claude-work", "anthropic", "oauth");
+
+if (step.kind === "oauth") {
+  const done = await omni.completeOAuthStep("claude-work", step, {
+    openUrl: (authorizeUrl) => openInSystemBrowser(authorizeUrl),
+  });
+  console.log("Signed in:", done.status, done.identity);
+}
+```
+
+See [`docs/remote-auth.md`](../../docs/remote-auth.md) for the complete integration guide, raw JSON-RPC wire protocol, and custom-language examples.

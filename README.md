@@ -34,11 +34,12 @@ omni daemon
 # Or install as a persistent background LaunchAgent / systemd user service
 omni service install
 
-# 2. Manage plugins, accounts, auth, canonical catalog, and routing via CLI
+# 2. Manage plugins, accounts, auth (local or remote SSH/SSM), canonical catalog, and routing via CLI
 omni plugin list
+omni account create claude-work --plugin claude-code
 omni account create codex-work --plugin codex
 omni account create opencode-main --plugin opencode
-omni auth login opencode-main
+omni auth login claude-work   # auto-detects localhost redirect OR accepts pasted redirect URL / code
 omni models
 omni route show
 omni route resolve "claude/opus/>4.5/high/fast" "gemini/neon/4/high"
@@ -67,3 +68,4 @@ omni acp
 - `sdk/ts/` — Zero-dependency TypeScript SDK (`@teamofsilicons/omni-acp`).
 - `ui/` — React web dashboard (including the Routing workbench) compiled into `crates/omni-dashboard/ui-dist/` and embedded into `omni` at compile time.
 - `apps/web/` — Next.js marketing site, interactive routing workbench, full v2 documentation, and live `/categories.json` & `/registry.json` endpoints deployed to `https://omni.teamofsilicons.com`.
+- `docs/remote-auth.md` — Developer guide for local & remote OAuth across all plugins (CLI paste-back, two-step daemon commands, and embedding a local `localhost` callback proxy in consumer applications).

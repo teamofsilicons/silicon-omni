@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use chrono::Utc;
-use omni_plugin_sdk::{PluginHandler, serve_stdio};
+use omni_plugin_sdk::{PluginHandler, oauth::extract_submitted_callback, serve_stdio};
 use omni_protocol::{
     ACP_PROTOCOL_VERSION, AccountAuthReport, AccountDirParams, AcpContentBlock, AcpSessionUpdate,
     AcpToolCallContent, ActionScope, AuthLogoutParams, AuthMethodDescriptor, AuthMethodKind,
@@ -289,11 +289,8 @@ impl PluginHandler for MockPlugin {
                         message: Some("Cancelled".into()),
                     });
                 }
-                let code = params
-                    .payload
-                    .get("code")
-                    .and_then(Value::as_str)
-                    .unwrap_or("ok");
+                let code = extract_submitted_callback(&params.payload)
+                    .unwrap_or_else(|| "ok".into());
                 let identity = format!("oauth-user({code})");
                 write_auth(
                     &params.account_dir,

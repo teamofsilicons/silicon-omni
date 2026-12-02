@@ -20,7 +20,8 @@ use chrono::{TimeZone, Utc};
 use omni_plugin_sdk::{
     PluginHandler,
     oauth::{
-        CliAuthSession, extract_redirect_uri, is_loopback_url, replay_local_redirect,
+        CliAuthSession, extract_redirect_uri, extract_submitted_callback, replay_local_redirect,
+        resolve_local_redirect_url,
     },
     serve_stdio,
 };
@@ -604,7 +605,7 @@ impl PluginHandler for CodexPlugin {
                         redirect_uri,
                         poll_interval_ms: 1500,
                         paste_prompt: Some(
-                            "Paste the http://127.0.0.1:1455/auth/callback?... redirect URL (optional — only needed if signing in from another device)"
+                            "Paste the http://127.0.0.1:1455/auth/callback?... redirect URL or code (only needed if signing in from another device or remote server)"
                                 .into(),
                         ),
                     },
@@ -733,20 +734,19 @@ impl PluginHandler for CodexPlugin {
                 CodexAuthSession::AppServer {
                     step, completed, ..
                 } => {
-                    if let Some(raw) = params
-                        .payload
-                        .get("code")
-                        .and_then(Value::as_str)
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                    {
-                        if !is_loopback_url(raw) {
-                            return Err(RpcError::invalid_params(
-                                "Paste the full http://127.0.0.1:1455/auth/callback?... redirect URL from your browser",
-                            ));
-                        }
-                        replay_local_redirect(raw).await?;
-                        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+                    if let Some(raw) = extract_submitted_callback(&params.payload) {
+                        let auth_url = match step {
+                            AuthStep::OAuth { authorize_url, .. } => Some(authorize_url.as_str()),
+                            _ => None,
+                        };
+                        let replay_url =
+                            resolve_local_redirect_url(&raw, auth_url).ok_or_else(|| {
+                                RpcError::invalid_params(
+                                    "Paste the full http://127.0.0.1:1455/auth/callback?... redirect URL from your browser",
+                                )
+                            })?;
+                        replay_local_redirect(&replay_url).await?;
+                        let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
                         while tokio::time::Instant::now() < deadline {
                             if completed.lock().await.is_some() {
                                 break;

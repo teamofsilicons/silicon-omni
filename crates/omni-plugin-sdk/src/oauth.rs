@@ -1,11 +1,11 @@
 //! Reusable plugin-side OAuth & Device Code CLI driver.
 //!
 //! Spawns a harness CLI's native login flow inside an isolated account environment,
-//! intercepts OS browser-launch calls (`open` / `xdg-open` / `$BROWSER`) so no unwanted
-//! browser window pops open and the exact `http://localhost:<port>/...` callback URL is
-//! captured, watches for automatic local redirect completion, and supports pasting back
-//! either a redirect URL (replayed locally to the loopback listener) or an auth code
-//! (written to child stdin).
+//! intercepts OS browser-launch calls (`open` / `xdg-open` / `sensible-browser` / `$BROWSER`)
+//! so no unwanted browser window pops open and the exact `http://localhost:<port>/...` callback
+//! URL is captured, watches for automatic local redirect completion, and supports pasting or
+//! forwarding either a redirect URL (replayed locally to the loopback listener) or an auth code
+//! (synthesized into a loopback callback or written to child stdin).
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
@@ -14,6 +14,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use omni_protocol::{AuthStep, RpcError};
+use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::process::{ChildStdin, Command};
@@ -23,7 +24,8 @@ use uuid::Uuid;
 
 const SESSION_TTL: Duration = Duration::from_secs(15 * 60);
 
-/// Private temporary directory containing `open`, `xdg-open`, and `browser-capture.sh` shims.
+/// Private temporary directory containing `open`, `xdg-open`, `sensible-browser`,
+/// `x-www-browser`, and `browser-capture.sh` shims.
 /// Prepended to `PATH` and set as `BROWSER` so CLIs hand their OAuth URL to the plugin
 /// instead of spawning a system browser window behind the scenes.
 pub struct BrowserCaptureShim {
@@ -53,7 +55,13 @@ for arg in "$@"; do
 done
 exit 0
 "#;
-        for name in ["browser-capture.sh", "open", "xdg-open"] {
+        for name in [
+            "browser-capture.sh",
+            "open",
+            "xdg-open",
+            "sensible-browser",
+            "x-www-browser",
+        ] {
             let p = dir.join(name);
             fs::write(&p, script).map_err(|e| RpcError::internal(format!("write shim: {e}")))?;
             #[cfg(unix)]
@@ -150,8 +158,9 @@ pub fn extract_https_urls(raw: &str) -> Vec<String> {
         let Some(pos) = token.find("https://") else {
             continue;
         };
-        let candidate = token[pos..]
-            .trim_end_matches(|c: char| matches!(c, '.' | ',' | ';' | ')' | ']' | '>' | '"' | '\'' | '`'));
+        let candidate = token[pos..].trim_end_matches(|c: char| {
+            matches!(c, '.' | ',' | ';' | ')' | ']' | '>' | '"' | '\'' | '`')
+        });
         if candidate.len() > "https://".len() && !urls.iter().any(|u| u == candidate) {
             urls.push(candidate.to_owned());
         }
@@ -159,37 +168,191 @@ pub fn extract_https_urls(raw: &str) -> Vec<String> {
     urls
 }
 
-/// Extract the decoded `redirect_uri` query parameter from an OAuth authorize URL.
-pub fn extract_redirect_uri(authorize_url: &str) -> Option<String> {
-    let parsed = Url::parse(authorize_url).ok()?;
+/// Extract a decoded query parameter by `key` from any valid URL.
+pub fn extract_query_param(raw_url: &str, key: &str) -> Option<String> {
+    let parsed = Url::parse(raw_url.trim()).ok()?;
     parsed
         .query_pairs()
-        .find(|(k, _)| k == "redirect_uri")
+        .find(|(k, _)| k == key)
         .map(|(_, v)| v.into_owned())
+        .filter(|s| !s.is_empty())
 }
 
-/// Returns true if `raw` is an `http://` URL pointing exclusively to localhost / loopback.
-pub fn is_loopback_url(raw: &str) -> bool {
-    let Ok(parsed) = Url::parse(raw.trim()) else {
-        return false;
-    };
-    if parsed.scheme() != "http" {
-        return false;
+/// Extract the decoded `redirect_uri` query parameter from an OAuth authorize URL.
+pub fn extract_redirect_uri(authorize_url: &str) -> Option<String> {
+    extract_query_param(authorize_url, "redirect_uri")
+}
+
+/// Trim surrounding whitespace and common copy-paste delimiters (`<...>`, quotes, backticks).
+fn clean_pasted_input(raw: &str) -> &str {
+    let mut s = raw.trim();
+    loop {
+        let next = if let Some(inner) = s.strip_prefix('<').and_then(|x| x.strip_suffix('>')) {
+            inner.trim()
+        } else if let Some(inner) = s.strip_prefix('"').and_then(|x| x.strip_suffix('"')) {
+            inner.trim()
+        } else if let Some(inner) = s.strip_prefix('\'').and_then(|x| x.strip_suffix('\'')) {
+            inner.trim()
+        } else if let Some(inner) = s.strip_prefix('`').and_then(|x| x.strip_suffix('`')) {
+            inner.trim()
+        } else {
+            break;
+        };
+        if next == s {
+            break;
+        }
+        s = next;
     }
-    matches!(
+    s
+}
+
+/// Extract a user- or application-submitted OAuth redirect URL or authorization code from
+/// an `auth/submit` payload. Accepts `redirectUrl`, `redirect_url`, `url`, or `code`.
+pub fn extract_submitted_callback(payload: &Value) -> Option<String> {
+    for key in ["redirectUrl", "redirect_url", "url", "code"] {
+        if let Some(raw) = payload.get(key).and_then(Value::as_str) {
+            let cleaned = clean_pasted_input(raw);
+            if !cleaned.is_empty() {
+                return Some(cleaned.to_owned());
+            }
+        }
+    }
+    None
+}
+
+/// Normalize a loopback `http://` URL (including scheme-less browser address-bar copies like
+/// `localhost:54321/callback?code=...` or `127.0.0.1:1455/auth/callback?...`).
+/// Returns `None` for any non-loopback host or non-`http` scheme.
+pub fn normalize_loopback_url(raw: &str) -> Option<String> {
+    let cleaned = clean_pasted_input(raw);
+    if cleaned.is_empty() {
+        return None;
+    }
+    let candidate = if cleaned.starts_with("http://") {
+        cleaned.to_owned()
+    } else if cleaned.starts_with("localhost:")
+        || cleaned.starts_with("127.0.0.1:")
+        || cleaned.starts_with("[::1]:")
+    {
+        format!("http://{cleaned}")
+    } else {
+        return None;
+    };
+
+    let parsed = Url::parse(&candidate).ok()?;
+    if parsed.scheme() != "http" {
+        return None;
+    }
+    let is_loopback_host = matches!(
         parsed.host_str(),
         Some("localhost") | Some("127.0.0.1") | Some("[::1]") | Some("::1")
-    )
+    );
+    if !is_loopback_host {
+        return None;
+    }
+    Some(parsed.to_string())
+}
+
+/// Returns true if `raw` is an `http://` (or scheme-less `localhost:<port>/...`) URL
+/// pointing exclusively to localhost / loopback.
+pub fn is_loopback_url(raw: &str) -> bool {
+    normalize_loopback_url(raw).is_some()
+}
+
+/// Resolve a submitted redirect URL or authorization code into a loopback URL targeting
+/// the active CLI's local callback listener, when applicable.
+///
+/// Handles all remote submission formats:
+/// - Full loopback URL: `http://localhost:<port>/callback?code=...&state=...`
+/// - Scheme-less loopback URL copied from browser bar: `localhost:<port>/callback?code=...`
+/// - Loopback URL captured on a different local proxy port (remapped to the session's listener port)
+/// - Query-only callback fragment: `?code=...&state=...` or `code=...&state=...`
+/// - `code#state` or bare authorization code when the session expects a loopback `redirect_uri`
+///
+/// Returns `None` when the session uses a non-loopback `PasteCode` flow and `raw` is not a
+/// loopback URL (signaling the caller to pass the code to CLI stdin instead).
+pub fn resolve_local_redirect_url(raw: &str, authorize_url: Option<&str>) -> Option<String> {
+    let cleaned = clean_pasted_input(raw);
+    if cleaned.is_empty() {
+        return None;
+    }
+
+    let expected_redirect = authorize_url
+        .and_then(extract_redirect_uri)
+        .and_then(|u| normalize_loopback_url(&u));
+    let expected_state = authorize_url.and_then(|u| extract_query_param(u, "state"));
+
+    // 1. Direct loopback redirect URL (with or without `http://`).
+    if let Some(norm) = normalize_loopback_url(cleaned) {
+        let parsed = Url::parse(&norm).ok()?;
+        if let Some(exp_str) = &expected_redirect
+            && let Ok(mut target) = Url::parse(exp_str)
+        {
+            if !parsed.path().is_empty() && parsed.path() != "/" {
+                target.set_path(parsed.path());
+            }
+            target.set_query(parsed.query());
+            return Some(target.to_string());
+        }
+        return Some(norm);
+    }
+
+    // 2. If the active session is listening on a loopback `redirect_uri`, reconstruct the
+    // loopback callback URL from query params, `code#state`, or a bare code.
+    let exp_str = expected_redirect?;
+    let mut target = Url::parse(&exp_str).ok()?;
+
+    // Case 2a: Query string (`?code=...&state=...` or `code=...&state=...`).
+    let stripped_query = cleaned.strip_prefix('?').unwrap_or(cleaned);
+    if stripped_query.contains("code=") && !cleaned.contains("://") {
+        let pairs: Vec<(String, String)> =
+            url::form_urlencoded::parse(stripped_query.as_bytes())
+                .map(|(k, v)| (k.into_owned(), v.into_owned()))
+                .collect();
+        if pairs.iter().any(|(k, v)| k == "code" && !v.is_empty()) {
+            let has_state = pairs.iter().any(|(k, v)| k == "state" && !v.is_empty());
+            {
+                let mut qp = target.query_pairs_mut();
+                qp.clear();
+                for (k, v) in &pairs {
+                    qp.append_pair(k, v);
+                }
+                if !has_state
+                    && let Some(st) = &expected_state
+                {
+                    qp.append_pair("state", st);
+                }
+            }
+            return Some(target.to_string());
+        }
+    }
+
+    // Case 2b: `code#state` format (or bare code without URL scheme / whitespace).
+    if !cleaned.contains("://") && !cleaned.chars().any(char::is_whitespace) {
+        let (code, state_opt) = if let Some((c, s)) = cleaned.split_once('#') {
+            (c.trim(), Some(s.trim()).filter(|s| !s.is_empty()))
+        } else {
+            (cleaned, None)
+        };
+        if !code.is_empty() {
+            {
+                let mut qp = target.query_pairs_mut();
+                qp.clear();
+                qp.append_pair("code", code);
+                if let Some(st) = state_opt.or(expected_state.as_deref()) {
+                    qp.append_pair("state", st);
+                }
+            }
+            return Some(target.to_string());
+        }
+    }
+
+    None
 }
 
 /// If the user pasted a callback URL containing `?code=...`, extract the decoded `code`.
 pub fn extract_code_param(raw: &str) -> Option<String> {
-    let parsed = Url::parse(raw.trim()).ok()?;
-    parsed
-        .query_pairs()
-        .find(|(k, _)| k == "code")
-        .map(|(_, v)| v.into_owned())
-        .filter(|s| !s.is_empty())
+    extract_query_param(clean_pasted_input(raw), "code")
 }
 
 /// Extract a hyphenated device code like `0R1B-P9A1N` or `ABCD-1234` from CLI output.
@@ -200,9 +363,7 @@ pub fn extract_device_code(raw: &str) -> Option<String> {
             continue;
         }
         for tok in line.split_whitespace() {
-            let trimmed = tok.trim_matches(|c: char| {
-                !c.is_ascii_alphanumeric() && c != '-'
-            });
+            let trimmed = tok.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '-');
             if let Some((left, right)) = trimmed.split_once('-')
                 && !right.contains('-')
                 && (3..=6).contains(&left.len())
@@ -222,16 +383,16 @@ pub fn extract_device_code(raw: &str) -> Option<String> {
     None
 }
 
-/// Replay a user-pasted loopback redirect URL (`http://localhost:<port>/...` or `127.0.0.1`)
-/// directly to the CLI's local callback server over TCP. Refuses non-loopback hosts.
+/// Replay a user-pasted or app-forwarded loopback redirect URL (`http://localhost:<port>/...`
+/// or `http://127.0.0.1:<port>/...`) directly to the CLI's local callback server over TCP.
+/// Refuses non-loopback hosts and reports HTTP 4xx/5xx rejections immediately.
 pub async fn replay_local_redirect(raw_url: &str) -> Result<u16, RpcError> {
-    let trimmed = raw_url.trim();
-    if !is_loopback_url(trimmed) {
-        return Err(RpcError::invalid_params(
+    let normalized = normalize_loopback_url(raw_url).ok_or_else(|| {
+        RpcError::invalid_params(
             "only http://localhost or http://127.0.0.1 redirect URLs can be replayed locally",
-        ));
-    }
-    let parsed = Url::parse(trimmed)
+        )
+    })?;
+    let parsed = Url::parse(&normalized)
         .map_err(|e| RpcError::invalid_params(format!("invalid redirect URL: {e}")))?;
     let port = parsed
         .port()
@@ -288,6 +449,23 @@ pub async fn replay_local_redirect(raw_url: &str) -> Result<u16, RpcError> {
         .and_then(|l| l.split_whitespace().nth(1))
         .and_then(|code| code.parse::<u16>().ok())
         .unwrap_or(200);
+    if status >= 400 {
+        let body = head
+            .split_once("\r\n\r\n")
+            .or_else(|| head.split_once("\n\n"))
+            .map(|(_, b)| b.trim())
+            .filter(|b| !b.is_empty());
+        let detail = body
+            .map(|b| {
+                let compact: String = b.split_whitespace().collect::<Vec<_>>().join(" ");
+                let preview: String = compact.chars().take(180).collect();
+                format!(": {preview}")
+            })
+            .unwrap_or_default();
+        return Err(RpcError::invalid_params(format!(
+            "local OAuth callback listener rejected the redirect (HTTP {status}){detail}"
+        )));
+    }
     Ok(status)
 }
 
@@ -431,6 +609,13 @@ impl CliAuthSession {
 
     pub async fn step(&self) -> Option<AuthStep> {
         self.step.lock().await.clone()
+    }
+
+    pub async fn authorize_url(&self) -> Option<String> {
+        match self.step.lock().await.as_ref() {
+            Some(AuthStep::OAuth { authorize_url, .. }) => Some(authorize_url.clone()),
+            _ => None,
+        }
     }
 
     /// Wait for the CLI to emit an OAuth URL (preferring the browser-shim URL which
@@ -666,6 +851,8 @@ impl<T> AuthSessionStore<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+    use tokio::net::TcpListener;
 
     #[test]
     fn parses_urls_and_device_codes_through_ansi() {
@@ -675,7 +862,11 @@ mod tests {
         let redir = extract_redirect_uri(&urls[0]).unwrap();
         assert_eq!(redir, "http://localhost:64257/callback");
         assert!(is_loopback_url(&redir));
-        assert!(!is_loopback_url("https://platform.claude.com/oauth/code/callback"));
+        assert!(is_loopback_url("localhost:64257/callback?code=abc"));
+        assert!(!is_loopback_url(
+            "https://platform.claude.com/oauth/code/callback"
+        ));
+        assert!(!is_loopback_url("http://evil.example.com:64257/callback"));
 
         let dev_out = "1. Open \x1b[94mhttps://auth.openai.com/codex/device\x1b[0m\n2. Enter code \x1b[94m0R1B-P9A1N\x1b[0m\n";
         assert_eq!(
@@ -685,8 +876,147 @@ mod tests {
         assert_eq!(extract_device_code(dev_out).as_deref(), Some("0R1B-P9A1N"));
 
         assert_eq!(
-            extract_code_param("https://antigravity.google/oauth-callback?code=4%2F0Abc123&scope=openid").as_deref(),
+            extract_code_param(
+                "https://antigravity.google/oauth-callback?code=4%2F0Abc123&scope=openid"
+            )
+            .as_deref(),
             Some("4/0Abc123")
+        );
+    }
+
+    #[test]
+    fn extracts_submitted_callback_across_aliases() {
+        assert_eq!(
+            extract_submitted_callback(&json!({ "redirectUrl": " <http://localhost:1455/auth/callback?code=a> " }))
+                .as_deref(),
+            Some("http://localhost:1455/auth/callback?code=a")
+        );
+        assert_eq!(
+            extract_submitted_callback(&json!({ "redirect_url": "\"localhost:52952/callback?code=b\"" }))
+                .as_deref(),
+            Some("localhost:52952/callback?code=b")
+        );
+        assert_eq!(
+            extract_submitted_callback(&json!({ "url": "`http://127.0.0.1:52952/callback?code=c`" }))
+                .as_deref(),
+            Some("http://127.0.0.1:52952/callback?code=c")
+        );
+        assert_eq!(
+            extract_submitted_callback(&json!({ "code": "abc#xyz" })).as_deref(),
+            Some("abc#xyz")
+        );
+        assert_eq!(extract_submitted_callback(&json!({ "poll": true })), None);
+    }
+
+    #[test]
+    fn resolves_remote_loopback_submissions() {
+        let auth_url = "https://claude.com/cai/oauth/authorize?code=true&redirect_uri=http%3A%2F%2Flocalhost%3A52952%2Fcallback&state=state_123";
+
+        // Full redirect URL
+        assert_eq!(
+            resolve_local_redirect_url(
+                "http://localhost:52952/callback?code=abc&state=state_123",
+                Some(auth_url)
+            )
+            .as_deref(),
+            Some("http://localhost:52952/callback?code=abc&state=state_123")
+        );
+
+        // Scheme-less copy from browser bar
+        assert_eq!(
+            resolve_local_redirect_url(
+                "localhost:52952/callback?code=abc&state=state_123",
+                Some(auth_url)
+            )
+            .as_deref(),
+            Some("http://localhost:52952/callback?code=abc&state=state_123")
+        );
+
+        // Different local proxy port remapped to session's listener port
+        assert_eq!(
+            resolve_local_redirect_url(
+                "http://127.0.0.1:9999/callback?code=abc&state=state_123",
+                Some(auth_url)
+            )
+            .as_deref(),
+            Some("http://localhost:52952/callback?code=abc&state=state_123")
+        );
+
+        // Query-only submission
+        assert_eq!(
+            resolve_local_redirect_url("?code=abc", Some(auth_url)).as_deref(),
+            Some("http://localhost:52952/callback?code=abc&state=state_123")
+        );
+
+        // code#state submission
+        assert_eq!(
+            resolve_local_redirect_url("abc#custom_state", Some(auth_url)).as_deref(),
+            Some("http://localhost:52952/callback?code=abc&state=custom_state")
+        );
+
+        // Bare code uses state from authorize_url
+        assert_eq!(
+            resolve_local_redirect_url("bare_code_xyz", Some(auth_url)).as_deref(),
+            Some("http://localhost:52952/callback?code=bare_code_xyz&state=state_123")
+        );
+
+        // Non-loopback PasteCode flow returns None so caller sends raw code to stdin
+        let manual_url = "https://claude.com/cai/oauth/authorize?code=true&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback&state=st";
+        assert_eq!(
+            resolve_local_redirect_url("bare_code_xyz", Some(manual_url)),
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn replays_loopback_redirect_and_checks_status() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+
+        let server = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 1024];
+            let n = sock.read(&mut buf).await.unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]).into_owned();
+            sock.write_all(b"HTTP/1.1 302 Found\r\nLocation: https://claude.ai\r\nContent-Length: 0\r\n\r\n")
+                .await
+                .unwrap();
+            req
+        });
+
+        let status = replay_local_redirect(&format!(
+            "localhost:{port}/callback?code=hello&state=world"
+        ))
+        .await
+        .unwrap();
+        assert_eq!(status, 302);
+        let received = server.await.unwrap();
+        assert!(received.starts_with("GET /callback?code=hello&state=world HTTP/1.1"));
+
+        // Verify 400 rejection surfaces immediately as an error
+        let err_listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let err_port = err_listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (mut sock, _) = err_listener.accept().await.unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = sock.read(&mut buf).await;
+            let _ = sock
+                .write_all(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 13\r\n\r\ninvalid state")
+                .await;
+        });
+        let err = replay_local_redirect(&format!(
+            "http://127.0.0.1:{err_port}/callback?code=bad"
+        ))
+        .await
+        .unwrap_err();
+        assert!(err.message.contains("HTTP 400"));
+        assert!(err.message.contains("invalid state"));
+
+        // Verify non-loopback host is rejected
+        assert!(
+            replay_local_redirect("http://example.com:8080/callback?code=x")
+                .await
+                .is_err()
         );
     }
 }

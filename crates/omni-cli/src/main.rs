@@ -176,17 +176,57 @@ enum AccountCmd {
 
 #[derive(Subcommand)]
 enum AuthCmd {
+    /// List available auth methods for an installed plugin
+    Methods {
+        plugin_id: String,
+        #[arg(long)]
+        json: bool,
+    },
     Status {
         account_id: String,
         #[arg(long)]
         json: bool,
     },
+    /// Interactive login wizard (auto-detects local redirects AND accepts pasted redirect URLs/codes for remote servers)
     Login {
         account_id: String,
         #[arg(long)]
         slot: Option<String>,
         #[arg(long)]
         method: Option<String>,
+    },
+    /// Start a non-interactive auth step on the running omni daemon (for remote apps / scripts)
+    Start {
+        account_id: String,
+        #[arg(long)]
+        slot: Option<String>,
+        #[arg(long)]
+        method: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Submit a redirect URL, auth code, form payload, poll, or cancel to an active daemon auth step
+    Submit {
+        account_id: String,
+        #[arg(long)]
+        step: String,
+        /// Full redirect URL (e.g. `http://localhost:54321/callback?code=...&state=...`)
+        #[arg(long)]
+        url: Option<String>,
+        /// Authorization code or redirect URL
+        #[arg(long)]
+        code: Option<String>,
+        /// Poll an active OAuth or device-code step for completion
+        #[arg(long)]
+        poll: bool,
+        /// Cancel an active OAuth or device-code step and free its local listener
+        #[arg(long)]
+        cancel: bool,
+        /// Raw JSON object payload for form or custom steps
+        #[arg(long)]
+        payload: Option<String>,
+        #[arg(long)]
+        json: bool,
     },
     Logout {
         account_id: String,
@@ -418,9 +458,65 @@ async fn main() -> Result<()> {
         }
 
         Commands::Auth { action } => {
-            let engine = OmniEngine::open(paths)?;
             match action {
+                AuthCmd::Start {
+                    account_id,
+                    slot,
+                    method,
+                    json,
+                } => {
+                    run_daemon_auth_start(&paths, &account_id, slot, method, json).await?;
+                }
+                AuthCmd::Submit {
+                    account_id,
+                    step,
+                    url,
+                    code,
+                    poll,
+                    cancel,
+                    payload,
+                    json,
+                } => {
+                    run_daemon_auth_submit(
+                        &paths,
+                        &account_id,
+                        &step,
+                        url,
+                        code,
+                        poll,
+                        cancel,
+                        payload,
+                        json,
+                    )
+                    .await?;
+                }
+                AuthCmd::Methods { plugin_id, json } => {
+                    let engine = OmniEngine::open(paths)?;
+                    let methods = engine
+                        .auth_methods_for_plugin(&plugin_id)
+                        .await
+                        .map_err(anyhow::Error::msg)?;
+                    if json {
+                        println!("{}", serde_json::to_string_pretty(&methods)?);
+                    } else if methods.is_empty() {
+                        println!("Plugin `{plugin_id}` exposes no auth methods.");
+                    } else {
+                        for m in methods {
+                            println!(
+                                "{:<14} {:<14} [{}] {}",
+                                m.slot,
+                                m.method_id,
+                                serde_json::to_value(&m.kind)
+                                    .ok()
+                                    .and_then(|v| v.as_str().map(ToOwned::to_owned))
+                                    .unwrap_or_else(|| "custom".into()),
+                                m.label
+                            );
+                        }
+                    }
+                }
                 AuthCmd::Status { account_id, json } => {
+                    let engine = OmniEngine::open(paths)?;
                     let report = engine.auth_status(&account_id).await.map_err(anyhow::Error::msg)?;
                     if json {
                         println!("{}", serde_json::to_string_pretty(&report)?);
@@ -440,8 +536,12 @@ async fn main() -> Result<()> {
                     account_id,
                     slot,
                     method,
-                } => run_cli_auth_wizard(&engine, &account_id, slot, method).await?,
+                } => {
+                    let engine = OmniEngine::open(paths)?;
+                    run_cli_auth_wizard(&engine, &account_id, slot, method).await?;
+                }
                 AuthCmd::Logout { account_id, slot } => {
+                    let engine = OmniEngine::open(paths)?;
                     engine
                         .auth_logout(&account_id, slot)
                         .await
@@ -1201,39 +1301,47 @@ async fn run_cli_auth_wizard(
                 }
                 println!("Open in browser:\n  {authorize_url}");
                 match callback {
-                    OAuthCallback::PasteCode { prompt, .. } => {
-                        let code = prompt_line(&format!("{prompt}: "))?;
-                        step = engine
-                            .auth_submit(account_id, step_id, serde_json::json!({ "code": code }))
-                            .await
-                            .map_err(anyhow::Error::msg)?;
+                    OAuthCallback::PasteCode {
+                        prompt,
+                        poll_interval_ms,
+                        ..
+                    } => {
+                        if poll_interval_ms.is_some() {
+                            println!("Waiting for automatic completion, or paste below:");
+                        }
+                        step = wait_oauth_interactive(
+                            engine,
+                            account_id,
+                            &step_id,
+                            poll_interval_ms,
+                            &format!("{prompt}: "),
+                        )
+                        .await?;
                     }
                     OAuthCallback::LocalRedirect {
                         redirect_uri,
                         poll_interval_ms,
-                        ..
+                        paste_prompt,
                     } => {
-                        if let Some(uri) = redirect_uri {
+                        if let Some(uri) = &redirect_uri {
                             println!("Listening for automatic browser redirect on {uri}...");
                         } else {
                             println!("Waiting for automatic browser redirect...");
                         }
-                        let interval = Duration::from_millis(poll_interval_ms.max(500));
-                        loop {
-                            tokio::time::sleep(interval).await;
-                            let next = engine
-                                .auth_submit(
-                                    account_id,
-                                    step_id.clone(),
-                                    serde_json::json!({ "poll": true }),
-                                )
-                                .await
-                                .map_err(anyhow::Error::msg)?;
-                            if !matches!(next, AuthStep::OAuth { .. }) {
-                                step = next;
-                                break;
-                            }
-                        }
+                        println!("\nSigning in from another device or remote server?");
+                        let label = match paste_prompt.as_deref() {
+                            Some(p) if !p.is_empty() => format!("{p}\n> "),
+                            _ => "Paste redirect URL or authorization code and press Enter:\n> "
+                                .into(),
+                        };
+                        step = wait_oauth_interactive(
+                            engine,
+                            account_id,
+                            &step_id,
+                            Some(poll_interval_ms),
+                            &label,
+                        )
+                        .await?;
                     }
                 }
             }
@@ -1254,18 +1362,31 @@ async fn run_cli_auth_wizard(
                 println!("Waiting for authorization...");
                 let interval = Duration::from_millis(poll_interval_ms.max(1000));
                 loop {
-                    tokio::time::sleep(interval).await;
-                    let next = engine
-                        .auth_submit(
-                            account_id,
-                            step_id.clone(),
-                            serde_json::json!({ "poll": true }),
-                        )
-                        .await
-                        .map_err(anyhow::Error::msg)?;
-                    if !matches!(next, AuthStep::DeviceCode { .. }) {
-                        step = next;
-                        break;
+                    tokio::select! {
+                        _ = tokio::time::sleep(interval) => {
+                            let next = engine
+                                .auth_submit(
+                                    account_id,
+                                    step_id.clone(),
+                                    serde_json::json!({ "poll": true }),
+                                )
+                                .await
+                                .map_err(anyhow::Error::msg)?;
+                            if !matches!(next, AuthStep::DeviceCode { .. }) {
+                                step = next;
+                                break;
+                            }
+                        }
+                        _ = tokio::signal::ctrl_c() => {
+                            let _ = engine
+                                .auth_submit(
+                                    account_id,
+                                    step_id.clone(),
+                                    serde_json::json!({ "cancel": true }),
+                                )
+                                .await;
+                            anyhow::bail!("authentication cancelled");
+                        }
                     }
                 }
             }
@@ -1303,6 +1424,279 @@ async fn run_cli_auth_wizard(
     Ok(())
 }
 
+/// Wait concurrently for either automatic local OAuth callback polling OR a pasted redirect URL /
+/// authorization code on stdin. Uses a detached OS thread for stdin reads so process exit never
+/// blocks on Tokio's blocking thread pool when automatic local redirect finishes first.
+async fn wait_oauth_interactive(
+    engine: &Arc<OmniEngine>,
+    account_id: &str,
+    step_id: &str,
+    poll_interval_ms: Option<u64>,
+    prompt_label: &str,
+) -> Result<AuthStep> {
+    print!("{prompt_label}");
+    io::stdout().flush()?;
+
+    let (line_tx, mut line_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    std::thread::spawn(move || {
+        let stdin = io::stdin();
+        let mut buf = String::new();
+        loop {
+            buf.clear();
+            match stdin.read_line(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {
+                    if line_tx.send(buf.trim().to_owned()).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    });
+
+    let mut stdin_open = true;
+    let poll_dur = poll_interval_ms.map(|ms| Duration::from_millis(ms.max(500)));
+
+    loop {
+        enum WaitEvent {
+            Poll,
+            Line(Option<String>),
+            CtrlC,
+        }
+
+        let event = tokio::select! {
+            _ = async {
+                match poll_dur {
+                    Some(d) => tokio::time::sleep(d).await,
+                    None => std::future::pending::<()>().await,
+                }
+            } => WaitEvent::Poll,
+            line = async {
+                if stdin_open {
+                    line_rx.recv().await
+                } else {
+                    std::future::pending::<Option<String>>().await
+                }
+            } => WaitEvent::Line(line),
+            _ = tokio::signal::ctrl_c() => WaitEvent::CtrlC,
+        };
+
+        match event {
+            WaitEvent::CtrlC => {
+                println!();
+                let _ = engine
+                    .auth_submit(
+                        account_id,
+                        step_id.to_owned(),
+                        serde_json::json!({ "cancel": true }),
+                    )
+                    .await;
+                anyhow::bail!("authentication cancelled");
+            }
+            WaitEvent::Poll => {
+                let next = engine
+                    .auth_submit(
+                        account_id,
+                        step_id.to_owned(),
+                        serde_json::json!({ "poll": true }),
+                    )
+                    .await
+                    .map_err(anyhow::Error::msg)?;
+                if !matches!(next, AuthStep::OAuth { .. }) {
+                    println!();
+                    return Ok(next);
+                }
+            }
+            WaitEvent::Line(None) => {
+                stdin_open = false;
+                if poll_dur.is_none() {
+                    anyhow::bail!("stdin closed before redirect URL or authorization code was provided");
+                }
+            }
+            WaitEvent::Line(Some(raw)) => {
+                let trimmed = raw.trim();
+                if trimmed.is_empty() {
+                    print!("> ");
+                    io::stdout().flush()?;
+                    continue;
+                }
+                match engine
+                    .auth_submit(
+                        account_id,
+                        step_id.to_owned(),
+                        serde_json::json!({
+                            "code": trimmed,
+                            "redirectUrl": trimmed
+                        }),
+                    )
+                    .await
+                {
+                    Ok(next) => {
+                        if !matches!(next, AuthStep::OAuth { .. }) {
+                            return Ok(next);
+                        }
+                        println!("Callback submitted; waiting for sign-in to complete...");
+                    }
+                    Err(err) => {
+                        let lower = err.to_lowercase();
+                        if lower.contains("expired")
+                            || lower.contains("failed (exit")
+                            || lower.contains("closed before completion")
+                        {
+                            return Err(anyhow::Error::msg(err));
+                        }
+                        eprintln!("Submission failed: {err}");
+                        print!("Paste redirect URL or authorization code to try again:\n> ");
+                        io::stdout().flush()?;
+                    }
+                }
+            }
+        }
+    }
+}
+
+async fn run_daemon_auth_start(
+    paths: &OmniPaths,
+    account_id: &str,
+    slot_arg: Option<String>,
+    method_arg: Option<String>,
+    json_out: bool,
+) -> Result<()> {
+    let sock = paths.socket_path();
+    let (slot, method_id) = if let (Some(s), Some(m)) = (slot_arg.clone(), method_arg.clone()) {
+        (s, m)
+    } else {
+        let accounts = socket_rpc_with_timeout(
+            &sock,
+            "_omni/accounts/list",
+            serde_json::json!({ "includeAuth": false }),
+            Duration::from_secs(15),
+        )
+        .await?;
+        let plugin_id = accounts
+            .as_array()
+            .and_then(|arr| {
+                arr.iter()
+                    .find(|a| a.get("id").and_then(Value::as_str) == Some(account_id))
+                    .and_then(|a| a.get("pluginId").and_then(Value::as_str))
+                    .map(ToOwned::to_owned)
+            })
+            .with_context(|| format!("account `{account_id}` not found on omni daemon"))?;
+        let methods = socket_rpc_with_timeout(
+            &sock,
+            "_omni/auth/methods",
+            serde_json::json!({ "pluginId": plugin_id }),
+            Duration::from_secs(15),
+        )
+        .await?;
+        let list = methods.as_array().cloned().unwrap_or_default();
+        let matched: Vec<&Value> = list
+            .iter()
+            .filter(|m| {
+                slot_arg
+                    .as_deref()
+                    .is_none_or(|s| m.get("slot").and_then(Value::as_str) == Some(s))
+                    && method_arg
+                        .as_deref()
+                        .is_none_or(|mid| m.get("methodId").and_then(Value::as_str) == Some(mid))
+            })
+            .collect();
+        let chosen = if matched.len() == 1 {
+            matched[0]
+        } else if matched.is_empty() {
+            anyhow::bail!("no matching auth method found for account `{account_id}`");
+        } else {
+            let options: Vec<String> = matched
+                .iter()
+                .filter_map(|m| {
+                    Some(format!(
+                        "{}/{}",
+                        m.get("slot")?.as_str()?,
+                        m.get("methodId")?.as_str()?
+                    ))
+                })
+                .collect();
+            anyhow::bail!(
+                "multiple auth methods available for `{account_id}` ({}); specify --slot and --method",
+                options.join(", ")
+            );
+        };
+        (
+            chosen
+                .get("slot")
+                .and_then(Value::as_str)
+                .context("missing slot")?
+                .to_owned(),
+            chosen
+                .get("methodId")
+                .and_then(Value::as_str)
+                .context("missing methodId")?
+                .to_owned(),
+        )
+    };
+
+    let res = socket_rpc_with_timeout(
+        &sock,
+        "_omni/auth/start",
+        serde_json::json!({
+            "accountId": account_id,
+            "slot": slot,
+            "methodId": method_id,
+        }),
+        Duration::from_secs(30),
+    )
+    .await?;
+
+    if json_out {
+        println!("{}", serde_json::to_string_pretty(&res)?);
+    } else {
+        println!("{}", serde_json::to_string_pretty(&res)?);
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_daemon_auth_submit(
+    paths: &OmniPaths,
+    account_id: &str,
+    step_id: &str,
+    url: Option<String>,
+    code: Option<String>,
+    poll: bool,
+    cancel: bool,
+    payload_json: Option<String>,
+    _json_out: bool,
+) -> Result<()> {
+    let payload = if let Some(raw) = payload_json {
+        serde_json::from_str::<Value>(&raw).context("invalid --payload JSON")?
+    } else if cancel {
+        serde_json::json!({ "cancel": true })
+    } else if poll {
+        serde_json::json!({ "poll": true })
+    } else if let Some(u) = url {
+        serde_json::json!({ "redirectUrl": u, "code": u })
+    } else if let Some(c) = code {
+        serde_json::json!({ "code": c })
+    } else {
+        anyhow::bail!("specify one of --url, --code, --poll, --cancel, or --payload");
+    };
+
+    let res = socket_rpc_with_timeout(
+        &paths.socket_path(),
+        "_omni/auth/submit",
+        serde_json::json!({
+            "accountId": account_id,
+            "stepId": step_id,
+            "payload": payload,
+        }),
+        Duration::from_secs(30),
+    )
+    .await?;
+
+    println!("{}", serde_json::to_string_pretty(&res)?);
+    Ok(())
+}
+
 fn prompt_line(label: &str) -> Result<String> {
     print!("{label}");
     io::stdout().flush()?;
@@ -1333,6 +1727,15 @@ fn service_unit_path() -> PathBuf {
 }
 
 async fn socket_rpc(sock_path: &std::path::Path, method: &str, params: Value) -> Result<Value> {
+    socket_rpc_with_timeout(sock_path, method, params, Duration::from_secs(15)).await
+}
+
+async fn socket_rpc_with_timeout(
+    sock_path: &std::path::Path,
+    method: &str,
+    params: Value,
+    timeout: Duration,
+) -> Result<Value> {
     let stream = UnixStream::connect(sock_path)
         .await
         .with_context(|| format!("omni daemon is not running at {}", sock_path.display()))?;
@@ -1362,7 +1765,7 @@ async fn socket_rpc(sock_path: &std::path::Path, method: &str, params: Value) ->
     w.write_all(format!("{req}\n").as_bytes()).await?;
     w.flush().await?;
 
-    while let Some(line) = tokio::time::timeout(Duration::from_secs(15), lines.next_line())
+    while let Some(line) = tokio::time::timeout(timeout, lines.next_line())
         .await
         .context("timed out waiting for daemon RPC response")??
     {
