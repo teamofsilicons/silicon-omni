@@ -1,6 +1,6 @@
 id = "antigravity"
 name = "Google Antigravity (agy)"
-version = "2.0.0"
+version = "2.1.0"
 protocol_version = 1
 entrypoint = "./omni-plugin-antigravity"
 description = "Drives Google Antigravity (`agy acp`) over native ACP with Google OAuth / Gemini API key auth and 5h/7d usage window reporting."

@@ -1,6 +1,6 @@
 id = "codex"
 name = "OpenAI Codex"
-version = "2.0.0"
+version = "2.1.0"
 protocol_version = 1
 entrypoint = "./omni-plugin-codex"
 description = "Drives OpenAI Codex over ACP (native codex-acp or built-in app-server ACP bridge) with multi-account CODEX_HOME isolation, OAuth & API key auth, and 5h/7d rate limit meters."

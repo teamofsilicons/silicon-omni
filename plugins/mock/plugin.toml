@@ -1,6 +1,6 @@
 id = "mock"
 name = "Mock ACP Harness"
-version = "2.0.0"
+version = "2.1.0"
 protocol_version = 1
 entrypoint = "./omni-plugin-mock"
 description = "Deterministic mock ACP harness plugin for testing multi-account auth, limits, switching, seeding, and mid-turn injection."

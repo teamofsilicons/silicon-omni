@@ -8,6 +8,7 @@
  *   3. WebSocket (`ws://127.0.0.1:4242/acp`) — browser, Electron, or remote host
  */
 
+import * as http from "node:http";
 import * as net from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -396,6 +397,323 @@ export interface AcpContentBlock {
   resource?: { uri: string; mimeType?: string; text?: string };
 }
 
+// ---- Schema-driven Authentication & Remote OAuth Helpers ----
+
+export type AuthStatus = "authenticated" | "expired" | "unauthenticated";
+
+export type AuthMethodKind =
+  | "oauth"
+  | "api_key"
+  | "device_code"
+  | "local_endpoint"
+  | "terminal"
+  | "custom";
+
+export interface AuthMethodDescriptor {
+  slot: string;
+  methodId: string;
+  label: string;
+  description?: string;
+  kind: AuthMethodKind;
+}
+
+export interface AuthSlotStatus {
+  slot: string;
+  status: AuthStatus;
+  methodId?: string;
+  identity?: string;
+  expiresAt?: string;
+  detail?: string;
+}
+
+export interface AccountAuthReport {
+  status: AuthStatus;
+  slots: AuthSlotStatus[];
+}
+
+export interface AuthFormField {
+  name: string;
+  label: string;
+  kind?: "text" | "secret" | "url" | "select";
+  required?: boolean;
+  placeholder?: string;
+  defaultValue?: string;
+  options?: Array<{ value: string; label: string }>;
+}
+
+export type OAuthCallback =
+  | {
+      mode: "local_redirect";
+      redirect_uri?: string;
+      poll_interval_ms?: number;
+      paste_prompt?: string;
+    }
+  | {
+      mode: "paste_code";
+      prompt: string;
+      placeholder?: string;
+      poll_interval_ms?: number;
+    };
+
+export type AuthStep =
+  | {
+      kind: "form";
+      step_id: string;
+      title: string;
+      description?: string;
+      fields: AuthFormField[];
+    }
+  | {
+      kind: "oauth";
+      step_id: string;
+      title: string;
+      description?: string;
+      authorize_url: string;
+      callback: OAuthCallback;
+    }
+  | {
+      kind: "device_code";
+      step_id: string;
+      title: string;
+      description?: string;
+      verification_uri: string;
+      user_code: string;
+      poll_interval_ms?: number;
+    }
+  | {
+      kind: "terminal";
+      step_id: string;
+      title: string;
+      command: string;
+      args?: string[];
+      instructions: string;
+    }
+  | {
+      kind: "done";
+      status: AuthStatus;
+      identity?: string;
+      message?: string;
+    };
+
+export interface LoopbackRedirectInfo {
+  host: string;
+  port: number;
+  pathname: string;
+  origin: string;
+}
+
+export interface CapturedOAuthCallback {
+  redirectUrl: string;
+  code?: string;
+  state?: string;
+  error?: string;
+  errorDescription?: string;
+}
+
+export interface LocalCallbackListenerOptions {
+  /** Override bind address (defaults to `127.0.0.1`, or `::1` when redirect_uri host is `[::1]`). */
+  bindHost?: string;
+  /** Custom HTML page served to the user's browser once the callback is captured. */
+  successHtml?: string;
+  /** Custom HTML page served when the provider redirected with `?error=...`. */
+  errorHtml?: string;
+}
+
+export interface LocalOAuthCallbackListener {
+  redirectUri: string;
+  port: number;
+  waitForCallback: Promise<CapturedOAuthCallback>;
+  close(): Promise<void>;
+}
+
+export interface CompleteOAuthOptions extends LocalCallbackListenerOptions {
+  /**
+   * Called once Omni (and any local loopback callback listener) is ready so the app can
+   * open `authorizeUrl` in the user's browser or display it in UI.
+   */
+  openUrl?: (
+    authorizeUrl: string,
+    info: {
+      mode: "local_listener_proxy" | "direct_local" | "paste_code";
+      redirectUri?: string;
+    }
+  ) => void | Promise<void>;
+  /**
+   * Optional manual fallback hook (for `paste_code` flows or when the user pastes a
+   * redirect URL / code manually while waiting). Resolve with the pasted URL or code.
+   */
+  onManualUrl?: (prompt: string) => Promise<string | null | undefined>;
+  /**
+   * When `true` (default), attempts to bind a temporary local HTTP server on
+   * `callback.redirect_uri`'s loopback port so remote Omni servers can complete browser
+   * OAuth seamlessly. Automatically falls back to direct polling if the port is already
+   * bound locally (`EADDRINUSE` — meaning Omni is running on the same machine).
+   */
+  listenLocally?: boolean;
+  /** Overall timeout in milliseconds (defaults to 5 minutes). */
+  timeoutMs?: number;
+  /** Optional AbortSignal to cancel the OAuth flow and clean up remote listeners. */
+  signal?: AbortSignal;
+}
+
+const DEFAULT_CALLBACK_SUCCESS_HTML = `<!doctype html>
+<html><head><meta charset="utf-8"><title>Omni Sign-in Complete</title></head>
+<body style="font-family:system-ui,-apple-system,sans-serif;max-width:460px;margin:12vh auto;padding:0 20px;color:#111">
+<h2>Sign-in received</h2>
+<p>Your authorization callback was forwarded to Omni. You can close this browser tab and return to your application.</p>
+</body></html>`;
+
+const DEFAULT_CALLBACK_ERROR_HTML = `<!doctype html>
+<html><head><meta charset="utf-8"><title>Omni Sign-in Failed</title></head>
+<body style="font-family:system-ui,-apple-system,sans-serif;max-width:460px;margin:12vh auto;padding:0 20px;color:#111">
+<h2>Sign-in was not completed</h2>
+<p>The provider returned an authentication error. Return to your application to retry.</p>
+</body></html>`;
+
+/**
+ * Parse a loopback HTTP `redirect_uri` (e.g. `http://localhost:54321/callback` or
+ * `http://127.0.0.1:1455/auth/callback`). Returns `null` for non-loopback or HTTPS URLs.
+ */
+export function parseLoopbackRedirectUri(redirectUri: string): LoopbackRedirectInfo | null {
+  try {
+    const parsed = new URL(redirectUri.trim());
+    if (parsed.protocol !== "http:") return null;
+    const host = parsed.hostname;
+    if (host !== "localhost" && host !== "127.0.0.1" && host !== "::1" && host !== "[::1]") {
+      return null;
+    }
+    const port = Number(parsed.port);
+    if (!Number.isInteger(port) || port <= 0 || port > 65535) return null;
+    const originHost = host === "::1" ? "[::1]" : host;
+    return {
+      host,
+      port,
+      pathname: parsed.pathname || "/",
+      origin: `http://${originHost}:${port}`,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Start a temporary local HTTP server listening on the port from `redirectUri` so a
+ * desktop/CLI/local application can intercept the browser's `http://localhost:<port>/...`
+ * OAuth redirect and forward it to a remote Omni server via `omni.authSubmit(...)`.
+ *
+ * Returns `null` cleanly if the port is already in use (`EADDRINUSE`) — which is the
+ * expected case when Omni is running locally on the same machine and the plugin's CLI
+ * already bound that loopback port.
+ */
+export async function startLocalOAuthCallbackListener(
+  redirectUri: string,
+  opts: LocalCallbackListenerOptions = {}
+): Promise<LocalOAuthCallbackListener | null> {
+  const info = parseLoopbackRedirectUri(redirectUri);
+  if (!info) return null;
+
+  const bindHost =
+    opts.bindHost ?? (info.host === "::1" || info.host === "[::1]" ? "::1" : "127.0.0.1");
+
+  let resolveCb!: (cb: CapturedOAuthCallback) => void;
+  let rejectCb!: (err: Error) => void;
+  let settled = false;
+  const waitForCallback = new Promise<CapturedOAuthCallback>((resolve, reject) => {
+    resolveCb = resolve;
+    rejectCb = reject;
+  });
+  // Prevent Node.js unhandledRejection if close() is called before a consumer awaits waitForCallback
+  // (callers that await waitForCallback still receive the rejection).
+  waitForCallback.catch(() => {});
+
+  const server = http.createServer((req, res) => {
+    const reqUrl = req.url || "/";
+    if (reqUrl === "/favicon.ico") {
+      res.writeHead(404);
+      res.end();
+      return;
+    }
+
+    const fullUrl = `${info.origin}${reqUrl}`;
+    let parsed: URL;
+    try {
+      parsed = new URL(fullUrl);
+    } catch {
+      res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end("Invalid callback URL");
+      return;
+    }
+
+    const matchesPath =
+      parsed.pathname === info.pathname ||
+      parsed.searchParams.has("code") ||
+      parsed.searchParams.has("error");
+    if (!matchesPath) {
+      res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end("Not found");
+      return;
+    }
+
+    const error = parsed.searchParams.get("error") ?? undefined;
+    const errorDescription = parsed.searchParams.get("error_description") ?? undefined;
+    const code = parsed.searchParams.get("code") ?? undefined;
+    const state = parsed.searchParams.get("state") ?? undefined;
+
+    res.writeHead(error ? 400 : 200, {
+      "Content-Type": "text/html; charset=utf-8",
+      Connection: "close",
+    });
+    res.end(error ? (opts.errorHtml ?? DEFAULT_CALLBACK_ERROR_HTML) : (opts.successHtml ?? DEFAULT_CALLBACK_SUCCESS_HTML));
+
+    if (!settled) {
+      settled = true;
+      server.close();
+      resolveCb({ redirectUrl: fullUrl, code, state, error, errorDescription });
+    }
+  });
+
+  const bound = await new Promise<boolean>((resolve, reject) => {
+    const onError = (err: NodeJS.ErrnoException) => {
+      server.off("listening", onListening);
+      if (err.code === "EADDRINUSE" || err.code === "EACCES") {
+        resolve(false);
+      } else {
+        reject(err);
+      }
+    };
+    const onListening = () => {
+      server.off("error", onError);
+      resolve(true);
+    };
+    server.once("error", onError);
+    server.once("listening", onListening);
+    server.listen(info.port, bindHost);
+  });
+
+  if (!bound) {
+    try {
+      server.close();
+    } catch {
+      // ignore
+    }
+    return null;
+  }
+
+  return {
+    redirectUri,
+    port: info.port,
+    waitForCallback,
+    close: () =>
+      new Promise<void>((resolve) => {
+        if (!settled) {
+          settled = true;
+          rejectCb(new Error("Local OAuth callback listener closed"));
+        }
+        server.close(() => resolve());
+      }),
+  };
+}
+
 interface RpcFrame {
   jsonrpc: "2.0";
   id?: number | string;
@@ -461,7 +779,7 @@ export class OmniClient {
   /** Connect directly to the persistent Omni daemon over its local Unix domain socket. */
   static async connectSocket(
     socketPath = OmniClient.defaultSocketPath(),
-    clientInfo: { name: string; version: string } = { name: "omni-acp-ts", version: "2.0.0" }
+    clientInfo: { name: string; version: string } = { name: "omni-acp-ts", version: "2.1.0" }
   ): Promise<OmniClient> {
     const sock = await new Promise<net.Socket>((resolve, reject) => {
       const s = net.createConnection(socketPath);
@@ -528,14 +846,14 @@ export class OmniClient {
         child.kill();
       },
     });
-    await client.initialize(opts.clientInfo ?? { name: "omni-acp-ts", version: "2.0.0" });
+    await client.initialize(opts.clientInfo ?? { name: "omni-acp-ts", version: "2.1.0" });
     return client;
   }
 
   /** Connect over WebSocket (`ws://127.0.0.1:4242/acp`) using native global WebSocket (Node 22+ or browser). */
   static async connectWebSocket(
     url = "ws://127.0.0.1:4242/acp",
-    clientInfo: { name: string; version: string } = { name: "omni-acp-ts", version: "2.0.0" }
+    clientInfo: { name: string; version: string } = { name: "omni-acp-ts", version: "2.1.0" }
   ): Promise<OmniClient> {
     const WsCtor = globalThis.WebSocket;
     if (!WsCtor) {
@@ -673,6 +991,241 @@ export class OmniClient {
 
   listAccounts(includeAuth = false): Promise<Array<Record<string, unknown>>> {
     return this.request("_omni/accounts/list", { includeAuth });
+  }
+
+  createAccount(
+    id: string,
+    pluginId: string,
+    label?: string
+  ): Promise<Record<string, unknown>> {
+    return this.request("_omni/accounts/create", {
+      id,
+      pluginId,
+      ...(label ? { label } : {}),
+    });
+  }
+
+  deleteAccount(accountId: string): Promise<{ ok: boolean }> {
+    return this.request("_omni/accounts/delete", { accountId });
+  }
+
+  authMethods(pluginId: string): Promise<AuthMethodDescriptor[]> {
+    return this.request("_omni/auth/methods", { pluginId });
+  }
+
+  authStatus(accountId: string): Promise<AccountAuthReport> {
+    return this.request("_omni/auth/status", { accountId });
+  }
+
+  authStart(accountId: string, slot: string, methodId: string): Promise<AuthStep> {
+    return this.request("_omni/auth/start", { accountId, slot, methodId });
+  }
+
+  authSubmit(
+    accountId: string,
+    stepId: string,
+    payload: Record<string, unknown>
+  ): Promise<AuthStep> {
+    return this.request("_omni/auth/submit", { accountId, stepId, payload });
+  }
+
+  authLogout(accountId: string, slot?: string): Promise<{ ok: boolean }> {
+    return this.request("_omni/auth/logout", {
+      accountId,
+      ...(slot ? { slot } : {}),
+    });
+  }
+
+  /**
+   * Complete an `AuthStep` of `kind: "oauth"` seamlessly for both **local** and **remote**
+   * Omni daemons across all plugins (`claude-code`, `codex`, `antigravity`, `opencode`, etc.).
+   *
+   * - For `local_redirect` callbacks: attempts to bind a temporary local HTTP server on
+   *   `callback.redirect_uri`'s port.
+   *   - When Omni is **remote**, the local server catches the browser's `localhost` redirect
+   *     and forwards the full `redirectUrl` to Omni via `_omni/auth/submit`.
+   *   - When Omni is **local**, binding returns `EADDRINUSE` (the plugin already owns the port),
+   *     so this helper polls `_omni/auth/submit` with `{ poll: true }` directly.
+   * - For `paste_code` callbacks (or optional manual fallback): submits the user-provided
+   *   redirect URL or authorization code while optionally polling concurrently.
+   */
+  async completeOAuthStep(
+    accountId: string,
+    step: Extract<AuthStep, { kind: "oauth" }>,
+    opts: CompleteOAuthOptions = {}
+  ): Promise<Extract<AuthStep, { kind: "done" }>> {
+    const timeoutMs = opts.timeoutMs ?? 5 * 60_000;
+    const cb = step.callback;
+    const isLocalRedirect = cb.mode === "local_redirect";
+    const redirectUri = cb.mode === "local_redirect" ? cb.redirect_uri : undefined;
+    const pollIntervalMs =
+      cb.mode === "local_redirect"
+        ? Math.max(500, cb.poll_interval_ms ?? 1500)
+        : cb.poll_interval_ms
+          ? Math.max(500, cb.poll_interval_ms)
+          : null;
+
+    let listener: LocalOAuthCallbackListener | null = null;
+    if (isLocalRedirect && redirectUri && opts.listenLocally !== false) {
+      listener = await startLocalOAuthCallbackListener(redirectUri, opts);
+    }
+
+    const mode: "local_listener_proxy" | "direct_local" | "paste_code" = isLocalRedirect
+      ? listener
+        ? "local_listener_proxy"
+        : "direct_local"
+      : "paste_code";
+
+    const cancelRemote = () =>
+      this.authSubmit(accountId, step.step_id, { cancel: true }).catch(() => undefined);
+
+    let finished = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let pollTimer: ReturnType<typeof setInterval> | null = null;
+
+    const cleanup = async () => {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      if (pollTimer) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+      }
+      if (listener) {
+        const l = listener;
+        listener = null;
+        await l.close().catch(() => undefined);
+      }
+    };
+
+    try {
+      await opts.openUrl?.(step.authorize_url, { mode, redirectUri });
+
+      return await new Promise<Extract<AuthStep, { kind: "done" }>>((resolve, reject) => {
+        const finishOk = (doneStep: Extract<AuthStep, { kind: "done" }>) => {
+          if (finished) return;
+          finished = true;
+          void cleanup().finally(() => resolve(doneStep));
+        };
+        const finishErr = (err: Error, shouldCancelRemote: boolean) => {
+          if (finished) return;
+          finished = true;
+          const tasks: Promise<unknown>[] = [cleanup()];
+          if (shouldCancelRemote) tasks.push(cancelRemote());
+          void Promise.all(tasks).finally(() => reject(err));
+        };
+
+        const submitCallbackValue = async (rawValue: string) => {
+          const trimmed = rawValue.trim();
+          if (!trimmed || finished) return;
+          try {
+            const next = await this.authSubmit(accountId, step.step_id, {
+              redirectUrl: trimmed,
+              code: trimmed,
+            });
+            if (next.kind === "done") {
+              finishOk(next);
+            }
+          } catch (err) {
+            finishErr(err instanceof Error ? err : new Error(String(err)), false);
+          }
+        };
+
+        // 1. Timeout
+        timer = setTimeout(() => {
+          finishErr(new Error(`OAuth sign-in timed out after ${timeoutMs}ms`), true);
+        }, timeoutMs);
+
+        // 2. AbortSignal
+        if (opts.signal) {
+          if (opts.signal.aborted) {
+            finishErr(new Error("OAuth sign-in cancelled"), true);
+            return;
+          }
+          opts.signal.addEventListener(
+            "abort",
+            () => finishErr(new Error("OAuth sign-in cancelled"), true),
+            { once: true }
+          );
+        }
+
+        // 3. Local loopback listener forwarding to remote Omni
+        if (listener) {
+          listener.waitForCallback.then(
+            (captured) => {
+              if (finished) return;
+              if (captured.error) {
+                finishErr(
+                  new Error(
+                    `OAuth provider error: ${captured.error}${captured.errorDescription ? ` (${captured.errorDescription})` : ""}`
+                  ),
+                  true
+                );
+                return;
+              }
+              void submitCallbackValue(captured.redirectUrl);
+            },
+            () => {
+              // Listener closed during normal cleanup; ignore.
+            }
+          );
+        }
+
+        // 4. Periodic polling for direct local redirects or out-of-band completion
+        if (pollIntervalMs != null) {
+          let polling = false;
+          pollTimer = setInterval(() => {
+            if (finished || polling) return;
+            polling = true;
+            this.authSubmit(accountId, step.step_id, { poll: true })
+              .then((next) => {
+                if (next.kind === "done") {
+                  finishOk(next);
+                }
+              })
+              .catch((err) => {
+                finishErr(err instanceof Error ? err : new Error(String(err)), false);
+              })
+              .finally(() => {
+                polling = false;
+              });
+          }, pollIntervalMs);
+        }
+
+        // 5. Optional manual URL/code submission hook (required for pure paste_code without polling)
+        if (opts.onManualUrl) {
+          const prompt =
+            step.callback.mode === "paste_code"
+              ? step.callback.prompt
+              : (step.callback.paste_prompt ?? "Paste redirect URL or authorization code");
+          Promise.resolve(opts.onManualUrl(prompt)).then(
+            (val) => {
+              if (finished) return;
+              if (val && val.trim()) {
+                void submitCallbackValue(val);
+              } else if (!pollIntervalMs && !listener) {
+                finishErr(new Error("OAuth sign-in cancelled (no code/URL provided)"), true);
+              }
+            },
+            (err) => {
+              if (!finished) {
+                finishErr(err instanceof Error ? err : new Error(String(err)), true);
+              }
+            }
+          );
+        } else if (!pollIntervalMs && !listener) {
+          finishErr(
+            new Error("paste_code OAuth step requires an `onManualUrl` callback"),
+            true
+          );
+        }
+      });
+    } catch (err) {
+      await cleanup();
+      await cancelRemote();
+      throw err;
+    }
   }
 
   getLimits(opts: { accountId?: string; force?: boolean } = {}): Promise<AccountLimitsReport[]> {

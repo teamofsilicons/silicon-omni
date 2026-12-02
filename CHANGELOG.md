@@ -1,5 +1,16 @@
 # Changelog
 
+## v2.1.0 — 2026-12-02
+
+Remote OAuth login across every Omni plugin, CLI, and TypeScript SDK, plus refined `2026-12-02.2` curated work categories.
+
+### Highlights
+- **Remote & Local OAuth Across All Plugins (`claude-code`, `codex`, `antigravity`, `opencode`, `mock`):** Unified callback extraction and loopback replay in `omni-plugin-sdk` (`extract_submitted_callback`, `normalize_loopback_url`, `resolve_local_redirect_url`, `replay_local_redirect`) supporting full loopback URLs, scheme-less URLs, proxy-remapped ports, `code#state`, and bare codes while strictly preventing non-loopback SSRF.
+- **Interactive & Scriptable Remote CLI Auth:** `omni auth login` now concurrently polls for automatic local redirects AND accepts pasted redirect URLs/codes over stdin (no dashboard port-forwarding required), with clean `Ctrl-C` session cancellation. Added non-interactive daemon commands `omni auth methods`, `omni auth start`, and `omni auth submit`.
+- **TypeScript SDK Local-Listener Proxy (`@teamofsilicons/omni-acp`):** Added typed `_omni/auth/*` methods plus `parseLoopbackRedirectUri`, `startLocalOAuthCallbackListener`, and `OmniClient.completeOAuthStep` so apps automatically proxy browser `localhost` redirects to remote Omni servers (or fall back to local polling on `EADDRINUSE`).
+- **Updated Default Work Categories (`2026-12-02.2`):** Expanded built-in categories to 8 (`code`, `design`, `research`, `writing`, `general`, `fast`, `economy`, `open-weight`) synced with `https://omni.teamofsilicons.com/categories.json`.
+- **Integration Docs:** Added `docs/remote-auth.md` and section `09` (*Local & Remote OAuth Integration*) on `https://omni.teamofsilicons.com/docs`.
+
 ## v2.0.0 — 2026-11-28
 
 Complete rebuild of Silicon Omni as a pure-ACP multi-harness agent orchestrator in Rust.
