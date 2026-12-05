@@ -1408,3 +1408,63 @@ async fn canonical_routing_tiers_round_robin_replacements_categories_and_restart
             .any(|m| m.as_str().unwrap().contains("gemini/neon"))
     );
 }
+
+#[tokio::test]
+async fn pending_sign_in_keeps_daemon_awake_until_it_finishes() {
+    use omni_core::engine::PowerState;
+
+    let tmp = tempfile::tempdir().unwrap();
+    // 1s idle sleep: without the pending sign-in, Omni would sleep and shut the plugin down.
+    let engine = OmniEngine::open_with_sleep_timeout(
+        OmniPaths::new(tmp.path().join("omni-home")),
+        Duration::from_secs(1),
+    )
+    .unwrap();
+    let pkg_dir = stage_mock_plugin_dir(tmp.path());
+    engine
+        .install_plugin(pkg_dir.to_str().unwrap())
+        .await
+        .unwrap();
+    engine
+        .create_account("acct-oauth".into(), "mock".into(), None)
+        .unwrap();
+
+    let step = engine
+        .auth_start("acct-oauth", "mock".into(), "oauth".into())
+        .await
+        .unwrap();
+    let step_id = match step {
+        AuthStep::OAuth { step_id, .. } => step_id,
+        other => panic!("expected an oauth step, got {other:?}"),
+    };
+    assert!(engine.has_pending_auth());
+
+    // Well past the idle timeout, the plugin holding the sign-in must still be running.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(engine.power_state(), PowerState::Active);
+
+    let done = engine
+        .auth_submit("acct-oauth", step_id, json!({ "code": "abc" }))
+        .await
+        .unwrap();
+    assert!(matches!(
+        done,
+        AuthStep::Done {
+            status: AuthStatus::Authenticated,
+            ..
+        }
+    ));
+    assert!(!engine.has_pending_auth());
+
+    // With nothing pending, idle sleep resumes.
+    let mut slept = false;
+    for _ in 0..50 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        if engine.power_state() == PowerState::Sleeping {
+            slept = true;
+            break;
+        }
+    }
+    assert!(slept, "Omni should sleep once no sign-in is pending");
+    engine.shutdown().await;
+}

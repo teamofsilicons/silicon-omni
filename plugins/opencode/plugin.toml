@@ -1,6 +1,6 @@
 id = "opencode"
 name = "OpenCode (OpenRouter / API Keys / Ollama)"
-version = "2.1.0"
+version = "2.1.1"
 protocol_version = 1
 entrypoint = "./omni-plugin-opencode"
 description = "Runs OpenCode over native ACP with isolated multi-slot auth for OpenRouter, Anthropic, OpenAI/Codex, Google API keys, and local Ollama models."

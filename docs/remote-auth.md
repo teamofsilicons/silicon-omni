@@ -82,12 +82,14 @@ Every plugin supports local and remote authentication uniformly through the exac
 | **`codex`** | `openai` / `oauth` | `oauth` (`local_redirect`) | `1455` (`http://localhost:1455/auth/callback`) | Auto-completes via local redirect | Local callback proxy on `:1455` or paste redirect URL / code |
 | **`codex`** | `openai` / `device_code` | `device_code` | None | Enter one-time code in browser + poll | Native cross-device (no localhost needed) |
 | **`codex`** | `openai` / `api_key` | `form` | None | Submit API key | Submit API key |
-| **`antigravity`** | `google` / `oauth` | `oauth` (`local_redirect` or `paste_code`) | Ephemeral if loopback, else `paste_code` | Auto-completes or paste code | Local callback proxy (if `local_redirect`) or paste callback URL / code |
+| **`antigravity`** | `google` / `oauth` | `oauth` (`paste_code`) | None (Google redirects to `https://antigravity.google/oauth-callback`, which shows the code) | Paste the code (or that page's address) | Same: paste the code (or that page's address); no localhost needed |
 | **`antigravity`** | `google` / `api_key` | `form` | None | Submit API key | Submit API key |
 | **`opencode`** | `openai` / `oauth` | `oauth` (`local_redirect`) | `1455` (`http://localhost:1455/auth/callback`) | Auto-completes via local redirect | Local callback proxy on `:1455` or paste redirect URL / code |
 | **`opencode`** | `openai` / `device_code` | `device_code` | None | Enter one-time code in browser + poll | Native cross-device (no localhost needed) |
 | **`opencode`** | `openrouter`, `anthropic`, `openai`, `google`, `xai`, `ollama` | `form` | None | Submit API key / URL | Submit API key / URL |
 | **`pi`** | `ollama`, `openrouter`, `anthropic`, `openai`, `google`, `xai`, `groq`, `deepseek` | `form` | None | Submit API key / URL | Submit API key / URL |
+
+**Antigravity notes.** `agy` signs in only from a terminal, so the plugin runs agy's own sign-in screen in a terminal (pty) it owns, reads the Google link off it, and types in the code you paste back. That screen waits up to 15 minutes for the code; if agy's screen is not recognised, the plugin falls back to `agy -p /usage`, whose link works for only about a minute. Each Omni account keeps its own Google sign-in: every `agy` the plugin runs for an account (sign-in, `/usage`, `models`, `acp`) runs with `HOME` set to `<account_dir>/agy-home`, and tools that `agy acp` runs see that `HOME` too.
 
 ---
 

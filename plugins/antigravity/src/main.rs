@@ -1,19 +1,27 @@
 //! Out-of-process Google Antigravity (`agy acp`) plugin for Omni.
+//!
+//! Each Omni account keeps its own Google sign-in: `agy` keeps its sign-in under `$HOME/.gemini`
+//! and has no other setting for where, so every `agy` this plugin runs for an account (sign-in,
+//! `/usage`, `models`, `acp`) runs with `HOME` set to `<account_dir>/agy-home`. Tools that `agy acp`
+//! runs inherit that `HOME` too.
+
+mod login;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use chrono::{TimeZone, Utc};
+use login::{LoginMode, PtyProcess};
 use omni_plugin_sdk::{
     PluginHandler,
-    oauth::{
-        AuthSessionStore, CapturedOAuthUrl, CliAuthSession, extract_code_param,
-        extract_redirect_uri, extract_submitted_callback, is_loopback_url, replay_local_redirect,
-        resolve_local_redirect_url,
-    },
+    oauth::{AuthSessionStore, extract_redirect_uri, extract_submitted_callback, is_loopback_url},
     serve_stdio,
 };
 use omni_protocol::{
@@ -54,6 +62,256 @@ fn read_api_key(account_dir: &str) -> Option<String> {
         .ok()
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty())
+}
+
+/// The folder `agy` uses as its home for this account (its sign-in lives in `.gemini` inside).
+fn agy_home(account_dir: &str) -> PathBuf {
+    Path::new(account_dir).join("agy-home")
+}
+
+fn ensure_agy_home(account_dir: &str) -> Result<PathBuf, RpcError> {
+    let home = agy_home(account_dir);
+    fs::create_dir_all(&home)
+        .map_err(|e| RpcError::internal(format!("cannot create {}: {e}", home.display())))?;
+    let _ = fs::set_permissions(&home, fs::Permissions::from_mode(0o700));
+    Ok(home)
+}
+
+/// The account's home for `agy`, and no way for it to open a browser on this machine: a signed-out
+/// `agy` opens the Google sign-in page by itself (the person opens the link Omni gives them).
+fn agy_env(home: &Path) -> std::io::Result<Vec<(String, String)>> {
+    let no_browser = login::no_browser_dir(home)?;
+    let path = std::env::var("PATH").unwrap_or_default();
+    Ok(vec![
+        ("HOME".into(), home.display().to_string()),
+        (
+            "BROWSER".into(),
+            no_browser.join("xdg-open").display().to_string(),
+        ),
+        ("PATH".into(), format!("{}:{path}", no_browser.display())),
+    ])
+}
+
+/// Run a non-interactive `agy` command for an account: the account's own home, no browser, input
+/// a pipe that is closed at once, killed (with anything it started) if it outlives `timeout`.
+///
+/// A signed-out `agy -p ...` asks for a Google sign-in and waits a minute for a code; that is
+/// answered at once as a failed run instead.
+async fn run_agy(
+    bin: &Path,
+    account_dir: &str,
+    args: &[&str],
+    use_api_key: bool,
+    timeout: Duration,
+) -> Option<std::process::Output> {
+    use std::os::unix::process::ExitStatusExt;
+    use tokio::io::AsyncReadExt;
+
+    let home = ensure_agy_home(account_dir).ok()?;
+    let mut cmd = Command::new(bin);
+    cmd.args(args)
+        .envs(agy_env(&home).ok()?)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0)
+        .kill_on_drop(true);
+    match read_api_key(account_dir).filter(|_| use_api_key) {
+        Some(key) => {
+            cmd.env("GEMINI_API_KEY", key);
+        }
+        None => {
+            cmd.env_remove("GEMINI_API_KEY");
+        }
+    }
+    let mut child = cmd.spawn().ok()?;
+    drop(child.stdin.take());
+    // Its own process group (see `process_group(0)`), so this reaches whatever it started too.
+    let pgid = child.id().and_then(|id| i32::try_from(id).ok());
+    let stop = || {
+        if let Some(pgid) = pgid {
+            // SAFETY: plain syscall; the group leader is our unreaped child, so the id is ours.
+            unsafe { libc::killpg(pgid, libc::SIGKILL) };
+        }
+    };
+    let mut stdout = child.stdout.take()?;
+    let mut stderr = child.stderr.take()?;
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let (mut out_buf, mut err_buf) = ([0u8; 4096], [0u8; 4096]);
+    let (mut out_open, mut err_open) = (true, true);
+    let deadline = tokio::time::Instant::now() + timeout;
+    while out_open || err_open {
+        tokio::select! {
+            r = stdout.read(&mut out_buf), if out_open => match r {
+                Ok(n) if n > 0 => out.extend_from_slice(&out_buf[..n]),
+                _ => out_open = false,
+            },
+            r = stderr.read(&mut err_buf), if err_open => match r {
+                Ok(n) if n > 0 => err.extend_from_slice(&err_buf[..n]),
+                _ => err_open = false,
+            },
+            _ = tokio::time::sleep_until(deadline) => {
+                stop();
+                return None;
+            }
+        }
+        if login::asks_for_sign_in(&String::from_utf8_lossy(&err))
+            || login::asks_for_sign_in(&String::from_utf8_lossy(&out))
+        {
+            stop();
+            return Some(std::process::Output {
+                status: std::process::ExitStatus::from_raw(1 << 8),
+                stdout: out,
+                stderr: err,
+            });
+        }
+    }
+    match tokio::time::timeout_at(deadline, child.wait()).await {
+        Ok(Ok(status)) => Some(std::process::Output {
+            status,
+            stdout: out,
+            stderr: err,
+        }),
+        _ => {
+            stop();
+            None
+        }
+    }
+}
+
+/// True when this account's `agy` is signed in with Google: `agy -p /usage` only succeeds then.
+async fn google_signed_in(bin: &Path, account_dir: &str, timeout: Duration) -> bool {
+    run_agy(bin, account_dir, &["-p", "/usage"], false, timeout)
+        .await
+        .is_some_and(|o| o.status.success())
+}
+
+/// How long `agy` has to show its login menu, then the Google link (`auth/start` must answer well
+/// within the daemon's 60-second limit).
+const MENU_WAIT: Duration = Duration::from_secs(15);
+const LINK_WAIT: Duration = Duration::from_secs(12);
+const FALLBACK_LINK_WAIT: Duration = Duration::from_secs(12);
+/// How long a person has to come back with the authorization code.
+const CODE_WAIT: Duration = Duration::from_secs(15 * 60);
+/// How long `agy` has to accept or refuse a code.
+const RESULT_WAIT: Duration = Duration::from_secs(40);
+
+/// A Google sign-in in progress: `agy` running in a pty, waiting for the authorization code.
+struct AgyLogin {
+    pty: PtyProcess,
+    mode: LoginMode,
+    step: AuthStep,
+    bin: PathBuf,
+    account_dir: String,
+    /// One code at a time.
+    busy: Mutex<()>,
+    expired: AtomicBool,
+}
+
+impl AgyLogin {
+    fn expire(&self) {
+        self.expired.store(true, Ordering::SeqCst);
+        self.pty.kill();
+    }
+
+    fn is_expired(&self) -> bool {
+        self.expired.load(Ordering::SeqCst)
+    }
+}
+
+/// Environment for the sign-in screen: [`agy_env`] and a terminal type.
+fn login_env(home: &Path) -> Result<Vec<(String, String)>, RpcError> {
+    let mut env = agy_env(home).map_err(|e| RpcError::internal(e.to_string()))?;
+    env.push(("TERM".into(), "xterm-256color".into()));
+    Ok(env)
+}
+
+/// Wait for a complete Google link after `mark`, letting the rest of it arrive before reading it.
+async fn wait_for_link(pty: &PtyProcess, mark: usize, timeout: Duration) -> Option<String> {
+    let first = pty.wait_for(mark, timeout, login::find_google_link).await?;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    login::find_google_link(&pty.text_since(mark)).or(Some(first))
+}
+
+/// Start agy's sign-in in a pty and return it with the Google link it shows.
+///
+/// Prefers the interactive screen (plain `agy`, "Google OAuth" from its login menu), which waits
+/// for the code with no time limit. If that screen is not recognised, falls back to
+/// `agy -p /usage` in a pty, which waits only about 60 seconds.
+async fn start_login(bin: &Path, home: &Path) -> Result<(PtyProcess, LoginMode, String), RpcError> {
+    let envs = login_env(home)?;
+    let remove = ["GEMINI_API_KEY", "OMNI_CAPTURE_FILE"];
+    let spawn_err = |e: std::io::Error| RpcError::internal(format!("cannot start agy: {e}"));
+
+    let screen = PtyProcess::spawn(bin, &[], &envs, &remove).map_err(spawn_err)?;
+    let menu = screen
+        .wait_for(0, MENU_WAIT, |t| login::shows_login_menu(t).then_some(()))
+        .await;
+    if menu.is_some() {
+        let mark = screen.mark();
+        screen
+            .type_text("\r") // the first choice is Google OAuth
+            .map_err(|e| RpcError::internal(format!("cannot type into agy: {e}")))?;
+        if let Some(link) = wait_for_link(&screen, mark, LINK_WAIT).await {
+            return Ok((screen, LoginMode::Screen, link));
+        }
+    }
+    let first_tail = login::screen_tail(&screen.text_since(0), "");
+    drop(screen);
+
+    let fallback = PtyProcess::spawn(bin, &["-p", "/usage"], &envs, &remove).map_err(spawn_err)?;
+    if let Some(link) = wait_for_link(&fallback, 0, FALLBACK_LINK_WAIT).await {
+        return Ok((fallback, LoginMode::PrintFallback, link));
+    }
+    let second_tail = login::screen_tail(&fallback.text_since(0), "");
+    Err(RpcError::internal(format!(
+        "agy did not show a Google sign-in link. Its sign-in screen showed: {}; `agy -p /usage` showed: {}",
+        if first_tail.is_empty() {
+            "nothing"
+        } else {
+            &first_tail
+        },
+        if second_tail.is_empty() {
+            "nothing"
+        } else {
+            &second_tail
+        },
+    )))
+}
+
+enum CodeOutcome {
+    SignedIn,
+    Refused(String),
+    Unfinished(String),
+}
+
+/// After a code was typed at `mark`: wait for agy to refuse it, or for the account to be signed in.
+async fn wait_for_code_result(login: &AgyLogin, mark: usize, code: &str) -> CodeOutcome {
+    let start = tokio::time::Instant::now();
+    let deadline = start + RESULT_WAIT;
+    let mut next_check = start + Duration::from_millis(2500);
+    loop {
+        let text = login.pty.text_since(mark);
+        if let Some(reason) = login::find_refusal(&text) {
+            return CodeOutcome::Refused(reason);
+        }
+        let now = tokio::time::Instant::now();
+        let exited = login.pty.exited().is_some();
+        if exited || now >= next_check {
+            if google_signed_in(&login.bin, &login.account_dir, Duration::from_secs(20)).await {
+                return CodeOutcome::SignedIn;
+            }
+            next_check = tokio::time::Instant::now() + Duration::from_secs(3);
+        }
+        if exited || tokio::time::Instant::now() >= deadline {
+            let text = login.pty.text_since(mark);
+            if let Some(reason) = login::find_refusal(&text) {
+                return CodeOutcome::Refused(reason);
+            }
+            return CodeOutcome::Unfinished(login::screen_tail(&text, code));
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
 }
 
 fn parse_agy_models(output: &str) -> Vec<ModelDescriptor> {
@@ -244,7 +502,7 @@ fn parse_reset_time(v: &Value) -> Option<String> {
 }
 
 struct AntigravityPlugin {
-    auth_sessions: AuthSessionStore<CliAuthSession>,
+    auth_sessions: AuthSessionStore<AgyLogin>,
     /// Coalesced 60s cache of `agy models` keyed by account_dir, shared by auth_status & models_list.
     models_cache: Mutex<HashMap<String, (Instant, Vec<ModelDescriptor>)>>,
     health_cache: Mutex<Option<(Instant, PluginHealth)>>,
@@ -277,15 +535,14 @@ impl AntigravityPlugin {
         let Some(bin) = find_agy() else {
             return Vec::new();
         };
-        let mut cmd = Command::new(&bin);
-        cmd.arg("models");
-        if let Some(key) = read_api_key(account_dir) {
-            cmd.env("GEMINI_API_KEY", key);
-        }
-        let out = tokio::time::timeout(Duration::from_secs(20), cmd.output())
-            .await
-            .ok()
-            .and_then(Result::ok);
+        let out = run_agy(
+            &bin,
+            account_dir,
+            &["models"],
+            true,
+            Duration::from_secs(20),
+        )
+        .await;
         let models = out
             .filter(|o| o.status.success())
             .map(|o| parse_agy_models(&String::from_utf8_lossy(&o.stdout)))
@@ -445,45 +702,31 @@ impl PluginHandler for AntigravityPlugin {
             "oauth" => {
                 let bin = find_agy()
                     .ok_or_else(|| RpcError::internal("`agy` CLI not found on PATH"))?;
-                let env = BTreeMap::new();
-                let session = CliAuthSession::spawn(
-                    &bin.display().to_string(),
-                    &["-p", "/usage"],
-                    &env,
-                    &params.account_dir,
-                )?;
+                let home = ensure_agy_home(&params.account_dir)?;
 
-                let captured = session
-                    .wait_for_oauth_url(Duration::from_secs(15), |u| {
-                        u.contains("accounts.google.com") || u.contains("antigravity.google")
-                    })
-                    .await;
+                if google_signed_in(&bin, &params.account_dir, Duration::from_secs(15)).await {
+                    let _ = fs::remove_file(api_key_file(&params.account_dir));
+                    self.invalidate_models_cache(&params.account_dir).await;
+                    return Ok(AuthStep::Done {
+                        status: AuthStatus::Authenticated,
+                        identity: Some("google-oauth".into()),
+                        message: Some("Already signed in to Google Antigravity".into()),
+                    });
+                }
 
-                let url = match captured {
-                    Ok(CapturedOAuthUrl::AlreadyCompleted) => {
-                        let _ = fs::remove_file(api_key_file(&params.account_dir));
-                        let report = self
-                            .auth_status(AccountDirParams {
-                                account_dir: params.account_dir,
-                                force: false,
-                            })
-                            .await?;
-                        return Ok(AuthStep::Done {
-                            status: report.status,
-                            identity: Some("google-oauth".into()),
-                            message: Some("Signed in to Google Antigravity".into()),
-                        });
-                    }
-                    Ok(CapturedOAuthUrl::Found { url, .. }) => url,
-                    Err(err) => {
-                        session.cancel().await;
-                        return Err(err);
-                    }
-                };
+                let (pty, mode, url) = start_login(&bin, &home).await?;
 
                 let step_id = format!("agy:oauth:{}", uuid::Uuid::new_v4());
                 let redirect_uri = extract_redirect_uri(&url);
                 let has_local_redirect = redirect_uri.as_deref().is_some_and(is_loopback_url);
+                let paste_hint = match mode {
+                    LoginMode::Screen => {
+                        "Open the link below, sign in with Google, then paste the authorization code Google shows (or the whole address of that page) below."
+                    }
+                    LoginMode::PrintFallback => {
+                        "Open the link below, sign in with Google, then paste the authorization code Google shows (or the whole address of that page) below. This link stops working about a minute after it was made; if it has, start sign-in again."
+                    }
+                };
                 let step = AuthStep::OAuth {
                     step_id: step_id.clone(),
                     title: "Sign in with Google Antigravity".into(),
@@ -491,8 +734,7 @@ impl PluginHandler for AntigravityPlugin {
                         "Open the link below to sign in with Google. Omni detects completion automatically once your browser redirects."
                             .into()
                     } else {
-                        "Open the link below to sign in with Google, then paste the authorization code or callback URL below."
-                            .into()
+                        paste_hint.into()
                     }),
                     authorize_url: url,
                     callback: if has_local_redirect {
@@ -512,13 +754,29 @@ impl PluginHandler for AntigravityPlugin {
                         }
                     },
                 };
-                session.set_step(step.clone()).await;
+                let login = Arc::new(AgyLogin {
+                    pty,
+                    mode,
+                    step: step.clone(),
+                    bin,
+                    account_dir: params.account_dir.clone(),
+                    busy: Mutex::new(()),
+                    expired: AtomicBool::new(false),
+                });
+                // A person has CODE_WAIT to come back with the code; then the screen is closed.
+                let watched = Arc::downgrade(&login);
+                tokio::spawn(async move {
+                    tokio::time::sleep(CODE_WAIT).await;
+                    if let Some(login) = watched.upgrade() {
+                        login.expire();
+                    }
+                });
                 let evicted = self
                     .auth_sessions
-                    .insert(step_id, params.account_dir, session)
+                    .insert(step_id, params.account_dir, login)
                     .await;
                 for old in evicted {
-                    old.cancel().await;
+                    old.expire();
                 }
                 Ok(step)
             }
@@ -557,8 +815,8 @@ impl PluginHandler for AntigravityPlugin {
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
             if is_cancel {
-                if let Some(session) = self.auth_sessions.remove(&params.step_id).await {
-                    session.cancel().await;
+                if let Some(login) = self.auth_sessions.remove(&params.step_id).await {
+                    login.expire();
                 }
                 return Ok(AuthStep::Done {
                     status: AuthStatus::Unauthenticated,
@@ -567,7 +825,13 @@ impl PluginHandler for AntigravityPlugin {
                 });
             }
 
-            let Some(session) = self.auth_sessions.get(&params.step_id).await else {
+            let signed_in_step = || AuthStep::Done {
+                status: AuthStatus::Authenticated,
+                identity: Some("google-oauth".into()),
+                message: Some("Signed in to Google Antigravity".into()),
+            };
+
+            let Some(login) = self.auth_sessions.get(&params.step_id).await else {
                 let report = self
                     .auth_status(AccountDirParams {
                         account_dir: params.account_dir,
@@ -575,86 +839,84 @@ impl PluginHandler for AntigravityPlugin {
                     })
                     .await?;
                 if report.status == AuthStatus::Authenticated {
-                    return Ok(AuthStep::Done {
-                        status: AuthStatus::Authenticated,
-                        identity: Some("google-oauth".into()),
-                        message: Some("Signed in to Google Antigravity".into()),
-                    });
+                    return Ok(signed_in_step());
                 }
                 return Err(RpcError::invalid_params(
                     "Antigravity login session expired — please start sign-in again",
                 ));
             };
+            let _one_code_at_a_time = login.busy.lock().await;
 
-            if let Some(raw) = extract_submitted_callback(&params.payload) {
-                let auth_url = session.authorize_url().await;
-                if let Some(replay_url) = resolve_local_redirect_url(&raw, auth_url.as_deref()) {
-                    replay_local_redirect(&replay_url).await?;
-                } else {
-                    let code = extract_code_param(&raw).unwrap_or(raw);
-                    session.send_stdin_line(&code).await?;
-                }
-
-                let outcome = session.wait_for_exit(Duration::from_secs(15)).await;
-                if let Some(ex) = outcome {
-                    self.auth_sessions.remove(&params.step_id).await;
-                    if ex.success {
-                        let _ = fs::remove_file(api_key_file(&params.account_dir));
-                        self.invalidate_models_cache(&params.account_dir).await;
-                        let report = self
-                            .auth_status(AccountDirParams {
-                                account_dir: params.account_dir,
-                                force: false,
-                            })
-                            .await?;
-                        return Ok(AuthStep::Done {
-                            status: report.status,
-                            identity: Some("google-oauth".into()),
-                            message: Some("Signed in to Google Antigravity".into()),
-                        });
-                    }
-                    let detail = session.combined_output().await;
-                    return Err(RpcError::internal(if detail.is_empty() {
-                        format!("Antigravity sign-in failed (exit {:?})", ex.code)
-                    } else {
-                        detail
-                    }));
-                }
-
-                return Err(RpcError::internal(
-                    "Antigravity sign-in did not complete — check the authorization code and try again",
-                ));
-            }
-
-            if let Some(ex) = session.exit_outcome().await {
+            // The sign-in screen has gone away (timed out, or agy's one-minute fallback ended).
+            if login.is_expired() || login.pty.exited().is_some() {
                 self.auth_sessions.remove(&params.step_id).await;
-                if ex.success {
+                login.expire();
+                if google_signed_in(&login.bin, &login.account_dir, Duration::from_secs(20)).await {
                     let _ = fs::remove_file(api_key_file(&params.account_dir));
                     self.invalidate_models_cache(&params.account_dir).await;
-                    let report = self
-                        .auth_status(AccountDirParams {
-                            account_dir: params.account_dir,
-                            force: false,
-                        })
-                        .await?;
-                    return Ok(AuthStep::Done {
-                        status: report.status,
-                        identity: Some("google-oauth".into()),
-                        message: Some("Signed in to Google Antigravity".into()),
-                    });
+                    return Ok(signed_in_step());
                 }
-                let detail = session.combined_output().await;
-                return Err(RpcError::internal(if detail.is_empty() {
-                    format!("Antigravity sign-in failed (exit {:?})", ex.code)
-                } else {
-                    detail
+                return Err(RpcError::invalid_params(match login.mode {
+                    LoginMode::Screen => {
+                        "This Antigravity sign-in has ended — please start sign-in again for a new link"
+                    }
+                    LoginMode::PrintFallback => {
+                        "agy's one-minute sign-in window has ended — please start sign-in again for a new link"
+                    }
                 }));
             }
 
-            return session
-                .step()
-                .await
-                .ok_or_else(|| RpcError::internal("missing active Antigravity OAuth step"));
+            let Some(raw) = extract_submitted_callback(&params.payload) else {
+                // A poll: the code has not been pasted yet.
+                return Ok(login.step.clone());
+            };
+            let code = login::code_from_paste(&raw);
+            if code.is_empty() {
+                return Err(RpcError::invalid_params(
+                    "Paste the authorization code Google showed you",
+                ));
+            }
+
+            let mark = login.pty.mark();
+            login
+                .pty
+                .type_text(&format!("{code}\r"))
+                .map_err(|e| RpcError::internal(format!("cannot type into agy: {e}")))?;
+            let outcome = wait_for_code_result(&login, mark, &code).await;
+            if matches!(outcome, CodeOutcome::SignedIn) {
+                // Let whatever agy shows after a first sign-in reach the log.
+                tokio::time::sleep(Duration::from_millis(1500)).await;
+            }
+            login::write_sign_in_log(
+                &agy_home(&login.account_dir),
+                match &outcome {
+                    CodeOutcome::SignedIn => "signed in",
+                    CodeOutcome::Refused(_) => "code refused",
+                    CodeOutcome::Unfinished(_) => "sign-in did not finish",
+                },
+                &login.pty.text_since(mark),
+                &code,
+            );
+            self.auth_sessions.remove(&params.step_id).await;
+            login.expire();
+
+            return match outcome {
+                CodeOutcome::SignedIn => {
+                    let _ = fs::remove_file(api_key_file(&params.account_dir));
+                    self.invalidate_models_cache(&params.account_dir).await;
+                    Ok(signed_in_step())
+                }
+                CodeOutcome::Refused(reason) => Err(RpcError::invalid_params(format!(
+                    "Google did not accept that code ({reason}). Start sign-in again for a new link; a code works only once, with the link it came from."
+                ))),
+                CodeOutcome::Unfinished(tail) => Err(RpcError::internal(if tail.is_empty() {
+                    "Antigravity did not finish the sign-in — start sign-in again".to_owned()
+                } else {
+                    format!(
+                        "Antigravity did not finish the sign-in — start sign-in again. Its screen last showed: {tail}"
+                    )
+                })),
+            };
         }
 
         Err(RpcError::invalid_params(format!(
@@ -702,15 +964,14 @@ impl PluginHandler for AntigravityPlugin {
         };
         // Note: `-p=/usage` must come AFTER `--output-format stream-json`, and slash commands
         // must remain enabled so `/usage` executes locally at 0 tokens instead of prompting the LLM.
-        let out = tokio::time::timeout(
+        let out = run_agy(
+            &bin,
+            &params.account_dir,
+            &["--output-format", "stream-json", "-p=/usage"],
+            false,
             Duration::from_secs(30),
-            Command::new(&bin)
-                .args(["--output-format", "stream-json", "-p=/usage"])
-                .output(),
         )
-        .await
-        .ok()
-        .and_then(Result::ok);
+        .await;
 
         if let Some(o) = out
             && o.status.success()
@@ -771,6 +1032,9 @@ impl PluginHandler for AntigravityPlugin {
             args.push("--dangerously-skip-permissions".into());
         }
         let mut env = BTreeMap::new();
+        // This account's own Google sign-in. Tools agy runs inherit this HOME as well.
+        let home = ensure_agy_home(&params.account_dir)?;
+        env.insert("HOME".into(), home.display().to_string());
         if let Some(key) = read_api_key(&params.account_dir) {
             env.insert("GEMINI_API_KEY".into(), key);
         }

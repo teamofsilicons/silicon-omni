@@ -1,13 +1,13 @@
 id = "antigravity"
 name = "Google Antigravity (agy)"
-version = "2.1.0"
+version = "2.1.1"
 protocol_version = 1
 entrypoint = "./omni-plugin-antigravity"
-description = "Drives Google Antigravity (`agy acp`) over native ACP with Google OAuth / Gemini API key auth and 5h/7d usage window reporting."
-isolation = "system_home"
+description = "Drives Google Antigravity (`agy acp`) over native ACP with per-account Google sign-in (agy runs with HOME set to the account's own folder), Gemini API key auth, and 5h/7d usage window reporting."
+isolation = "account_dir"
 
 [capabilities]
-multi_account = false
+multi_account = true
 multi_auth_slots = false
 system_prompt_override = false
 mid_turn_steer = false

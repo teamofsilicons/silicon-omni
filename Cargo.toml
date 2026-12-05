@@ -15,7 +15,7 @@ members = [
 ]
 
 [workspace.package]
-version = "2.1.0"
+version = "2.1.1"
 edition = "2024"
 rust-version = "1.88"
 license = "MIT"
@@ -50,10 +50,10 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 url = "2.5"
 uuid = { version = "1", features = ["v4", "v7"] }
 
-omni-protocol = { path = "crates/omni-protocol", version = "2.1.0" }
-omni-plugin-sdk = { path = "crates/omni-plugin-sdk", version = "2.1.0" }
-omni-core = { path = "crates/omni-core", version = "2.1.0" }
-omni-dashboard = { path = "crates/omni-dashboard", version = "2.1.0" }
+omni-protocol = { path = "crates/omni-protocol", version = "2.1.1" }
+omni-plugin-sdk = { path = "crates/omni-plugin-sdk", version = "2.1.1" }
+omni-core = { path = "crates/omni-core", version = "2.1.1" }
+omni-dashboard = { path = "crates/omni-dashboard", version = "2.1.1" }
 
 [profile.release]
 lto = true

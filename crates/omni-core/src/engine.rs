@@ -147,6 +147,20 @@ pub struct OmniEngine {
     limits_cache: Mutex<HashMap<String, CachedLimitsEntry>>,
     limits_fetch_lock: Mutex<()>,
     dashboard_tx: broadcast::Sender<DashboardEvent>,
+    /// OAuth / device-code sign-ins waiting for a person, keyed by account and step. The plugin
+    /// holding each one (a login process, a loopback listener) must not be shut down by idle sleep.
+    pending_auth: std::sync::Mutex<HashMap<(String, String), Instant>>,
+}
+
+/// How long a started sign-in keeps the daemon awake: plugins keep a login session this long.
+const PENDING_AUTH_TTL: Duration = Duration::from_secs(15 * 60);
+
+/// The step id of a sign-in step that a plugin process holds open while a person acts on it.
+fn held_auth_step_id(step: &AuthStep) -> Option<&str> {
+    match step {
+        AuthStep::OAuth { step_id, .. } | AuthStep::DeviceCode { step_id, .. } => Some(step_id),
+        _ => None,
+    }
 }
 
 impl OmniEngine {
@@ -189,6 +203,7 @@ impl OmniEngine {
             plugins_cache: Mutex::new(HashMap::new()),
             models_cache: Mutex::new(HashMap::new()),
             models_fetch_lock: Mutex::new(()),
+            pending_auth: std::sync::Mutex::new(HashMap::new()),
             limits_cache: Mutex::new(persisted_limits),
             limits_fetch_lock: Mutex::new(()),
             dashboard_tx,
@@ -235,8 +250,9 @@ impl OmniEngine {
                         }
                     }
 
-                    // Active detached turns keep Omni awake until they finish and commit.
-                    if busy_sessions > 0 {
+                    // Active detached turns keep Omni awake until they finish and commit, and so do
+                    // sign-ins waiting for a person (sleep would shut down the plugin holding them).
+                    if busy_sessions > 0 || eng.has_pending_auth() {
                         eng.touch_activity();
                     } else if eng.sleep_after > Duration::ZERO
                         && eng.connected_clients() == 0
@@ -716,8 +732,27 @@ impl OmniEngine {
             )
             .await
             .map_err(|e| e.to_string())?;
+        self.track_auth_step(account_id, None, Some(&step));
         self.notify_state("auth");
         Ok(step)
+    }
+
+    /// Remember sign-ins a plugin holds open for a person, and forget finished ones.
+    fn track_auth_step(&self, account_id: &str, submitted: Option<&str>, step: Option<&AuthStep>) {
+        let mut pending = self.pending_auth.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(old) = submitted {
+            pending.remove(&(account_id.to_owned(), old.to_owned()));
+        }
+        if let Some(id) = step.and_then(held_auth_step_id) {
+            pending.insert((account_id.to_owned(), id.to_owned()), Instant::now());
+        }
+    }
+
+    /// True while a started OAuth or device-code sign-in may still be completed.
+    pub fn has_pending_auth(&self) -> bool {
+        let mut pending = self.pending_auth.lock().unwrap_or_else(|e| e.into_inner());
+        pending.retain(|_, started| started.elapsed() < PENDING_AUTH_TTL);
+        !pending.is_empty()
     }
 
     pub async fn auth_submit(
@@ -728,7 +763,8 @@ impl OmniEngine {
     ) -> Result<AuthStep, String> {
         let (_, plugin, dir) = self.resolve_account_plugin(account_id)?;
         let is_poll = payload.get("poll").and_then(Value::as_bool) == Some(true);
-        let step = self
+        let submitted = step_id.clone();
+        let result = self
             .plugins
             .auth_submit(
                 &plugin,
@@ -739,7 +775,18 @@ impl OmniEngine {
                 },
             )
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| e.to_string());
+        let step = match result {
+            Ok(step) => step,
+            Err(err) => {
+                self.track_auth_step(account_id, Some(&submitted), None);
+                return Err(err);
+            }
+        };
+        let still_open = held_auth_step_id(&step) == Some(submitted.as_str());
+        if !still_open {
+            self.track_auth_step(account_id, Some(&submitted), Some(&step));
+        }
         if !is_poll || matches!(step, AuthStep::Done { .. }) {
             self.notify_state("auth");
         }

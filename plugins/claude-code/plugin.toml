@@ -1,6 +1,6 @@
 id = "claude-code"
 name = "Claude Code"
-version = "2.1.0"
+version = "2.1.1"
 protocol_version = 1
 entrypoint = "./omni-plugin-claude-code"
 description = "Drives Claude Code over ACP (native claude-agent-acp or built-in stream-json ACP bridge) with multi-account CLAUDE_CONFIG_DIR isolation, OAuth & API key auth, 5h/7d usage limits, and native JSONL session seeding."

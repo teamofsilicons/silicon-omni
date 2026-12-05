@@ -1,5 +1,19 @@
 # Changelog
 
+## v2.1.1 — 2026-12-06
+
+Google sign-in for the Antigravity plugin that works on remote servers, one Google sign-in per Omni account, and a daemon that stays awake while a sign-in waits for a person.
+
+### Fixes
+- **Antigravity Google sign-in:** `auth/start` (`oauth`) now runs agy's own sign-in screen in a pseudo-terminal the plugin owns and returns its Google link as a `paste_code` OAuth step. Google sends the person to `https://antigravity.google/oauth-callback`, which shows the code, so no localhost is needed. `auth/submit` types the pasted code (or the `code` of a pasted callback address) into that screen, reports Google's refusal in plain words, and confirms success with `agy -p /usage`. A sign-in waits up to 15 minutes for its code and is cleaned up on cancel, timeout and plugin exit. If agy's login menu does not appear, it falls back to `agy -p /usage`, whose link lasts one minute.
+- **One Google sign-in per Antigravity account:** every `agy` call runs with `HOME=<account_dir>/agy-home`, so each Omni account keeps its own sign-in (`isolation = "account_dir"`, `multi_account = true`). Accounts signed in before 2.1.1 must sign in again. Tools that agy sessions run see that `HOME` too.
+- **No browser tabs or minute-long waits from signed-out checks:** status, model and usage checks of a signed-out Antigravity account opened the Google sign-in page in the local browser and then waited a minute. They now answer within a second and never open a browser.
+- **Pending sign-ins keep the daemon awake (all plugins):** an open OAuth or device-code step counts as activity for up to 15 minutes, so idle sleep no longer shuts down the plugin holding a sign-in while the person finishes it.
+- **Sign-in log:** what agy's screen showed after a code was typed is kept in `<account_dir>/agy-home/agy-sign-in.log` (owner-only; never the code or the link), for diagnosing failed sign-ins.
+
+### Known limitation
+- `omni auth logout` for Antigravity still removes only a saved Gemini API key, not the Google sign-in.
+
 ## v2.1.0 — 2026-12-02
 
 Remote OAuth login across every Omni plugin, CLI, and TypeScript SDK, plus refined `2026-12-02.2` curated work categories.
