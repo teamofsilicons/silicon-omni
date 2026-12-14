@@ -406,6 +406,9 @@ pub struct SeedSessionParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub native_session_id: Option<String>,
     pub model: String,
+    /// Harnesses that create a new thread during import need instructions before the first item.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system_prompt: Option<SystemPromptConfig>,
     pub entries: Vec<SeedEntry>,
 }
 

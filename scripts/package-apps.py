@@ -38,7 +38,7 @@ def load_checksums(path: Path) -> dict[str, str]:
 
 def extract_verified_archive(archive: Path, destination: Path) -> None:
     expected_files = {
-        "omni", "LICENSE", "plugins/codex/codex.zst", "plugins/codex/codex-release.json",
+        "omni", "LICENSE", "plugins/codex/codex-package.tar.zst", "plugins/codex/codex-release.json",
         "plugins/codex/codex.LICENSE", "plugins/codex/codex.NOTICE",
     }
     for plugin in PLUGINS:
@@ -67,7 +67,7 @@ def extract_verified_archive(archive: Path, destination: Path) -> None:
 
     codex = destination / "plugins" / "codex"
     runtime = json.loads((codex / "codex-release.json").read_text())
-    with (codex / "codex.zst").open("rb") as fh:
+    with (codex / "codex-package.tar.zst").open("rb") as fh:
         if hashlib.file_digest(fh, "sha256").hexdigest() != runtime["sha256"]:
             raise ValueError(f"Codex checksum mismatch in {archive.name}")
     if not archive.name.endswith(f'-{runtime["target"].replace("linux-musl", "linux-gnu")}.tar.gz'):

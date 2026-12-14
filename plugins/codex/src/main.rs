@@ -6,10 +6,11 @@
 //!   writes a clean minimal `config.toml` containing ONLY consumer-supplied MCP servers, and
 //!   disables shared host skills via `skills/list` + `skills/config/write` on connect.
 //! - System prompts are always written to a private `0600` file (never CLI argv text) and
-//!   delivered over JSON-RPC (`baseInstructions` in `thread/start`), avoiding `ARG_MAX`.
+//!   delivered over JSON-RPC on thread start or resume, avoiding `ARG_MAX`.
 
 mod models;
 mod runtime;
+mod tools;
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
@@ -35,11 +36,12 @@ use omni_protocol::{
     FormFieldKind, ImplementationInfo, InitializeResult, LimitsGetResult, McpServerConfig,
     MeterState, ModelDescriptor, ModelsListResult, OAuthCallback, PermissionMode, PlanInfo,
     PluginActionDescriptor, PluginHealth, PrepareSpawnParams, QuotaKind, QuotaMeter, QuotaScope,
-    PermissionOption, PermissionOutcome, RequestPermissionParams, RequestPermissionResult,
+    PermissionOption, RequestPermissionParams, SystemPromptConfig, SystemPromptMode,
     RpcError, RpcId, RpcMessage, RpcNotification, RpcRequest, RpcResponse, RunActionParams,
-    RunActionResult, SessionLoadParams, SessionLoadResult, SessionNewParams, SessionNewResult,
+    RunActionResult, SeedSessionParams, SeedSessionResult, SessionLoadParams, SessionLoadResult,
+    SessionNewParams, SessionNewResult,
     SessionPromptParams, SessionPromptResult, SessionSetConfigOptionParams,
-    SessionSetConfigOptionResult, SessionUpdateParams, SpawnSpec, ToolKind, ToolStatus, TurnUsage,
+    SessionSetConfigOptionResult, SessionUpdateParams, SpawnSpec, TurnUsage,
     acp_method,
 };
 use serde_json::{Value, json};
@@ -907,15 +909,20 @@ impl PluginHandler for CodexPlugin {
         if params.fast_mode {
             args.push("--fast-mode".into());
         }
-        if params.permission_mode == PermissionMode::AllowAll {
-            args.push("--allow-all".into());
+        match params.permission_mode {
+            PermissionMode::AllowAll => args.push("--allow-all".into()),
+            PermissionMode::DenyAll => args.push("--deny-all".into()),
+            PermissionMode::Forward => {}
         }
         // Pass system prompt via a private file (never raw argv text) to avoid ARG_MAX.
         if let Some(sp) = &params.system_prompt
             && !sp.text.is_empty()
         {
             let prompt_path = write_prompt_file(&params.account_dir, &params.session_id, &sp.text)?;
-            args.push("--system-prompt-file".into());
+            args.push(match sp.mode {
+                SystemPromptMode::Overwrite => "--system-prompt-file".into(),
+                SystemPromptMode::Append => "--append-system-prompt-file".into(),
+            });
             args.push(prompt_path.display().to_string());
         }
 
@@ -932,6 +939,63 @@ impl PluginHandler for CodexPlugin {
             warning: None,
         })
     }
+
+    async fn seed_session(&self, params: SeedSessionParams) -> Result<SeedSessionResult, RpcError> {
+        // Older user-supplied CLIs may not support thread/inject_items.
+        let seeded = tokio::time::timeout(Duration::from_secs(20), seed_thread(params)).await;
+        Ok(match seeded {
+            Ok(Some(native_session_id)) => SeedSessionResult::Native { native_session_id },
+            _ => SeedSessionResult::Preamble { custom_preamble: None },
+        })
+    }
+}
+
+fn apply_instructions(params: &mut Value, prompt: Option<&SystemPromptConfig>) {
+    if let Some(sp) = prompt.filter(|sp| !sp.text.is_empty()) {
+        let key = match sp.mode {
+            SystemPromptMode::Overwrite => "baseInstructions",
+            SystemPromptMode::Append => "developerInstructions",
+        };
+        params[key] = json!(sp.text);
+    }
+}
+
+async fn seed_thread(params: SeedSessionParams) -> Option<String> {
+    let items: Vec<_> = params.entries.into_iter().filter(|e| !e.text.is_empty()).map(|entry| {
+        // Only replay portable text. Never recreate executable tool calls.
+        let (role, kind) = match entry.role.as_str() {
+            "user" => ("user", "input_text"),
+            _ => ("assistant", "output_text"),
+        };
+        json!({"type": "message", "role": role, "content": [{"type": kind, "text": entry.text}]})
+    }).collect();
+    if items.is_empty() {
+        return None;
+    }
+    let mut probe = CodexProbe::start(&params.account_dir).await?;
+    let mut options = json!({
+        "cwd": params.cwd, "model": params.model, "sandbox": "read-only", "approvalPolicy": "never"
+    });
+    // Codex persists initial instructions alongside the first history items.
+    apply_instructions(&mut options, params.system_prompt.as_ref());
+    let method = if let Some(id) = params.native_session_id {
+        options["threadId"] = json!(id);
+        "thread/resume"
+    } else {
+        "thread/start"
+    };
+    let response = probe.call(method, &options).await?;
+    let id = response.pointer("/thread/id")?.as_str()?.to_owned();
+    probe
+        .call(
+            "thread/inject_items",
+            &json!({"threadId": id, "items": items}),
+        )
+        .await?;
+    // Let the app server flush the thread before the ACP bridge resumes it.
+    drop(probe.stdin);
+    let _ = tokio::time::timeout(Duration::from_secs(3), probe.child.wait()).await;
+    Some(id)
 }
 
 fn format_window_label(mins: u64) -> String {
@@ -1090,10 +1154,10 @@ fn parse_codex_limits(payload: Option<&Value>, now: &str) -> (Option<PlanInfo>, 
     (plan, out)
 }
 
-/// A short-lived app-server for read-only account queries. Unlike the ACP bridge,
-/// this never starts a thread or changes the account's skill configuration.
+/// A short-lived app server for account queries and history import. It never
+/// starts a model turn or changes the account's skill configuration.
 struct CodexProbe {
-    _child: tokio::process::Child,
+    child: tokio::process::Child,
     stdin: ChildStdin,
     lines: tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
     next_id: i64,
@@ -1113,7 +1177,7 @@ impl CodexProbe {
         let mut probe = Self {
             stdin: child.stdin.take()?,
             lines: BufReader::new(child.stdout.take()?).lines(),
-            _child: child,
+            child,
             next_id: 1,
         };
         let init = json!({"clientInfo": {"name": "omni", "version": env!("CARGO_PKG_VERSION")}});
@@ -1268,10 +1332,17 @@ impl AppServerConn {
                     .clone()
                     .unwrap_or_else(|| "codex".into());
 
-                if let Some(codex_req_id) = val.get("id").cloned()
-                    && (method == "item/commandExecution/requestApproval"
-                        || method == "item/fileChange/requestApproval")
-                {
+                if let Some(codex_req_id) = val.get("id").cloned() {
+                    let Some(title) = tools::approval_title(method, params) else {
+                        // A server request needs a reply even if this client has no such UI.
+                        let reply = json!({
+                            "jsonrpc": "2.0", "id": codex_req_id,
+                            "error": {"code": -32601, "message": format!("Unsupported request {method}")}
+                        });
+                        let mut w = stdin_for_perm.lock().await;
+                        let _ = w.write_all(format!("{reply}\n").as_bytes()).await;
+                        continue;
+                    };
                     let out_perm = out_tx.clone();
                     let pend_perm = Arc::clone(&pending_client_reqs);
                     let next_id_perm = Arc::clone(&next_client_req_id);
@@ -1287,7 +1358,7 @@ impl AppServerConn {
                             session_id: sid_perm,
                             tool_call: json!({
                                 "toolCallId": params_owned.get("itemId").and_then(Value::as_str).unwrap_or("codex_tool"),
-                                "title": method_owned,
+                                "title": title,
                                 "rawInput": params_owned,
                             }),
                             options: vec![
@@ -1316,25 +1387,17 @@ impl AppServerConn {
                         if let Ok(line) = serde_json::to_string(&req) {
                             let _ = out_perm.send(line);
                         }
-                        let decision = match tokio::time::timeout(Duration::from_secs(120), rx).await {
-                            Ok(Ok(Ok(v))) => match serde_json::from_value::<RequestPermissionResult>(v) {
-                                Ok(RequestPermissionResult {
-                                    outcome: PermissionOutcome::Selected { option_id },
-                                }) if option_id == "allow_always" => "acceptForSession",
-                                Ok(RequestPermissionResult {
-                                    outcome: PermissionOutcome::Selected { option_id },
-                                }) if option_id.starts_with("allow") => "accept",
-                                _ => "decline",
-                            },
+                        let outcome = match tokio::time::timeout(Duration::from_secs(120), rx).await {
+                            Ok(Ok(Ok(v))) => serde_json::from_value(v).ok(),
                             _ => {
                                 pend_perm.lock().await.remove(&acp_id);
-                                "decline"
+                                None
                             }
                         };
                         let reply = json!({
                             "jsonrpc": "2.0",
                             "id": codex_req_id,
-                            "result": { "decision": decision }
+                            "result": tools::approval_result(&method_owned, &params_owned, outcome)
                         });
                         if let Ok(mut encoded) = serde_json::to_string(&reply) {
                             encoded.push('\n');
@@ -1390,64 +1453,9 @@ impl AppServerConn {
                             });
                         }
                     }
-                    "item/started" => {
-                        if let Some(item) = params.get("item") {
-                            let item_type = item.get("type").and_then(Value::as_str).unwrap_or("");
-                            if item_type == "commandExecution" || item_type == "fileChange" {
-                                let call_id = item
-                                    .get("id")
-                                    .and_then(Value::as_str)
-                                    .unwrap_or("tool")
-                                    .to_owned();
-                                emit_acp_update(
-                                    &out_tx,
-                                    &sid,
-                                    AcpSessionUpdate::ToolCall {
-                                        tool_call_id: call_id,
-                                        title: item_type.to_owned(),
-                                        kind: if item_type == "fileChange" {
-                                            ToolKind::Edit
-                                        } else {
-                                            ToolKind::Execute
-                                        },
-                                        status: ToolStatus::InProgress,
-                                        raw_input: item.clone(),
-                                        locations: vec![],
-                                        content: vec![],
-                                    },
-                                );
-                            }
-                        }
-                    }
-                    "item/completed" => {
-                        if let Some(item) = params.get("item") {
-                            let item_type = item.get("type").and_then(Value::as_str).unwrap_or("");
-                            if item_type == "commandExecution" || item_type == "fileChange" {
-                                let call_id = item
-                                    .get("id")
-                                    .and_then(Value::as_str)
-                                    .unwrap_or("tool")
-                                    .to_owned();
-                                let failed = item.get("status").and_then(Value::as_str) == Some("failed");
-                                emit_acp_update(
-                                    &out_tx,
-                                    &sid,
-                                    AcpSessionUpdate::ToolCallUpdate {
-                                        tool_call_id: call_id,
-                                        title: Some(item_type.to_owned()),
-                                        kind: None,
-                                        status: Some(if failed {
-                                            ToolStatus::Failed
-                                        } else {
-                                            ToolStatus::Completed
-                                        }),
-                                        raw_input: None,
-                                        raw_output: Some(item.clone()),
-                                        locations: None,
-                                        content: None,
-                                    },
-                                );
-                            }
+                    "item/started" | "item/completed" => {
+                        if let Some(update) = tools::update(&params["item"], method == "item/completed") {
+                            emit_acp_update(&out_tx, &sid, update);
                         }
                     }
                     "turn/completed" => {
@@ -1507,6 +1515,11 @@ impl AppServerConn {
                 json!({ "clientInfo": { "name": "omni", "version": env!("CARGO_PKG_VERSION") } }),
             )
             .await?;
+
+        conn.stdin.lock().await
+            .write_all(b"{\"jsonrpc\":\"2.0\",\"method\":\"initialized\"}\n")
+            .await
+            .map_err(|e| RpcError::internal(e.to_string()))?;
 
         // Disable shared host skills discovered outside CODEX_HOME so nothing interferes
         // with the consumer application's system prompt.
@@ -1600,13 +1613,33 @@ struct CodexBridgeState {
     model: Option<String>,
     effort: Option<String>,
     fast_mode: bool,
-    allow_all: bool,
-    system_prompt: Option<String>,
+    permission_mode: PermissionMode,
+    system_prompt: Option<SystemPromptConfig>,
     conn: Option<Arc<AppServerConn>>,
     active_turn_id: Option<String>,
     pending_client_reqs: Arc<Mutex<HashMap<i64, oneshot::Sender<Result<Value, RpcError>>>>>,
     next_client_req_id: Arc<AtomicI64>,
     out_tx: mpsc::UnboundedSender<String>,
+}
+
+impl CodexBridgeState {
+    // An existing thread can have been created in another workspace or under
+    // a different permission policy. Always supply the current session settings.
+    fn thread_params(&self, cwd: &str) -> Value {
+        let (approval, sandbox) = match self.permission_mode {
+            PermissionMode::AllowAll => ("never", "danger-full-access"),
+            PermissionMode::Forward => ("on-request", "workspace-write"),
+            PermissionMode::DenyAll => ("never", "read-only"),
+        };
+        let mut params = json!({
+            "cwd": cwd, "model": self.model, "approvalPolicy": approval, "sandbox": sandbox,
+        });
+        if self.fast_mode {
+            params["serviceTier"] = json!("fast");
+        }
+        apply_instructions(&mut params, self.system_prompt.as_ref());
+        params
+    }
 }
 
 async fn run_acp_bridge(args: &[String]) -> std::io::Result<()> {
@@ -1623,20 +1656,33 @@ async fn run_acp_bridge(args: &[String]) -> std::io::Result<()> {
     });
 
     // Read system prompt from private file rather than CLI argv.
-    let sp_text = flag_val(args, "--system-prompt-file")
-        .and_then(|path| fs::read_to_string(path).ok())
-        .filter(|s| !s.is_empty());
+    let prompt = flag_val(args, "--system-prompt-file")
+        .map(|path| (SystemPromptMode::Overwrite, path))
+        .or_else(|| flag_val(args, "--append-system-prompt-file")
+            .map(|path| (SystemPromptMode::Append, path)));
+    let system_prompt = match prompt {
+        Some((mode, path)) => Some(SystemPromptConfig { mode, text: fs::read_to_string(path)? }),
+        None => None,
+    };
+    let permission_mode = if args.iter().any(|arg| arg == "--deny-all") {
+        PermissionMode::DenyAll
+    } else if args.iter().any(|arg| arg == "--allow-all") {
+        PermissionMode::AllowAll
+    } else {
+        PermissionMode::Forward
+    };
 
+    let pending_client_reqs = Arc::new(Mutex::new(HashMap::new()));
     let state = Arc::new(Mutex::new(CodexBridgeState {
         account_dir: flag_val(args, "--account-dir").unwrap_or_else(|| ".".into()),
         model: flag_val(args, "--model"),
         effort: flag_val(args, "--effort"),
         fast_mode: args.iter().any(|a| a == "--fast-mode"),
-        allow_all: args.iter().any(|a| a == "--allow-all"),
-        system_prompt: sp_text,
+        permission_mode,
+        system_prompt,
         conn: None,
         active_turn_id: None,
-        pending_client_reqs: Arc::new(Mutex::new(HashMap::new())),
+        pending_client_reqs: Arc::clone(&pending_client_reqs),
         next_client_req_id: Arc::new(AtomicI64::new(20_000)),
         out_tx: out_tx.clone(),
     }));
@@ -1662,8 +1708,8 @@ async fn run_acp_bridge(args: &[String]) -> std::io::Result<()> {
             }
             Ok(RpcMessage::Response(resp)) => {
                 if let RpcId::Number(id) = resp.id {
-                    let map = state.lock().await.pending_client_reqs.clone();
-                    if let Some(tx) = map.lock().await.remove(&id) {
+                    // Approvals may arrive while thread/start holds the session lock.
+                    if let Some(tx) = pending_client_reqs.lock().await.remove(&id) {
                         let res = match resp.error {
                             Some(err) => Err(err),
                             None => Ok(resp.result.unwrap_or(Value::Null)),
@@ -1686,7 +1732,10 @@ async fn run_acp_bridge(args: &[String]) -> std::io::Result<()> {
         }
     }
 
+    // The app-server reader also holds a sender. End it when the ACP parent exits.
+    drop(state);
     drop(out_tx);
+    writer.abort();
     let _ = writer.await;
     Ok(())
 }
@@ -1733,29 +1782,10 @@ async fn handle_codex_bridge_req(req: RpcRequest, state: Arc<Mutex<CodexBridgeSt
                 Ok(c) => c,
                 Err(err) => return RpcResponse::err(req.id, err),
             };
-            let approval = if st.allow_all { "never" } else { "on-request" };
-            let sandbox = if st.allow_all {
-                "danger-full-access"
-            } else {
-                "workspace-write"
-            };
-            let mut params = json!({
-                "cwd": p.cwd,
-                "model": st.model,
-                "approvalPolicy": approval,
-                "sandbox": sandbox,
-            });
-            if st.fast_mode {
-                params["serviceTier"] = Value::String("fast".into());
+            if let Some(prompt) = p.system_prompt {
+                st.system_prompt = Some(prompt.into_config());
             }
-            if let Some(sp) = p
-                .system_prompt
-                .map(|s| s.into_config().text)
-                .or_else(|| st.system_prompt.clone())
-                .filter(|s| !s.is_empty())
-            {
-                params["baseInstructions"] = Value::String(sp);
-            }
+            let params = st.thread_params(&p.cwd);
             match conn.call("thread/start", params).await {
                 Ok(res) => {
                     let thread_id = res
@@ -1800,10 +1830,9 @@ async fn handle_codex_bridge_req(req: RpcRequest, state: Arc<Mutex<CodexBridgeSt
                 Ok(c) => c,
                 Err(err) => return RpcResponse::err(req.id, err),
             };
-            match conn
-                .call("thread/resume", json!({ "threadId": p.session_id }))
-                .await
-            {
+            let mut params = st.thread_params(&p.cwd);
+            params["threadId"] = json!(p.session_id);
+            match conn.call("thread/resume", params).await {
                 Ok(_) => {
                     *conn.active_thread.lock().await = Some(p.session_id.clone());
                     st.conn = Some(conn);

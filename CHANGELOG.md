@@ -1,5 +1,12 @@
 # Changelog
 
+## v2.1.4 — 2026-12-14
+
+- Fixed Codex shell and file tools failing to start in Test chat and agent sessions. Releases and automatic updates now install the complete official package, including the matching `codex-code-mode-host`. Existing 2.1.3 caches upgrade automatically when the new plugin starts.
+- Release builds exercise shell execution, `SILICON_HOME`, file reads, patches and tool events through the packaged Codex app server using a local test provider.
+- Codex now imports portable conversation history into native threads with the session instructions, restores the workspace and permission policy on resume, and forwards additional permission requests. Older custom CLIs can still use the conversation preamble.
+- The tool stream includes shell output, file locations, MCP calls, search and image reads. Declined commands and nonzero exit codes report failure.
+
 ## v2.1.3 — 2026-12-14
 
 - The maintained categories now start with Astra Latest High for Code and Astra Latest Max for Design and Research. Opus Max follows for Code and Design. Fable Max follows for Research. Run `omni route sync` to merge revision `2026-12-14.1` into an existing configuration.

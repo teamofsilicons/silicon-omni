@@ -1498,9 +1498,13 @@ impl SessionConductor {
         target_model: &str,
         exclude_seq: Option<u64>,
     ) -> Result<(Option<String>, Option<String>, bool), String> {
-        let (cwd, binding) = {
+        let (cwd, binding, system_prompt) = {
             let meta = self.meta.lock().await;
-            (meta.cwd.clone(), meta.bindings.get(account_id).cloned())
+            (
+                meta.cwd.clone(),
+                meta.bindings.get(account_id).cloned(),
+                meta.system_prompt.clone(),
+            )
         };
 
         // Only read events past this account's synced watermark to keep delta seeding O(delta).
@@ -1569,6 +1573,7 @@ impl SessionConductor {
                         omni_session_id: self.session_id(),
                         native_session_id: existing_native.clone(),
                         model: target_model.to_owned(),
+                        system_prompt,
                         entries: entries.clone(),
                     },
                 )

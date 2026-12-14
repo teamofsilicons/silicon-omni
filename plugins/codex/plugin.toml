@@ -1,9 +1,9 @@
 id = "codex"
 name = "OpenAI Codex"
-version = "2.1.3"
+version = "2.1.4"
 protocol_version = 1
 entrypoint = "./omni-plugin-codex"
-description = "Drives OpenAI Codex over ACP (native codex-acp or built-in app-server ACP bridge) with multi-account CODEX_HOME isolation, OAuth & API key auth, and 5h/7d rate limit meters."
+description = "Drives OpenAI Codex over the built-in app-server ACP bridge with multi-account CODEX_HOME isolation, OAuth & API key auth, native history import, and 5h/7d rate limit meters."
 isolation = "account_dir"
 
 [capabilities]
@@ -11,7 +11,7 @@ multi_account = true
 multi_auth_slots = false
 system_prompt_override = true
 mid_turn_steer = false
-native_seed = false
+native_seed = true
 custom_block_transform = false
 limits = true
 

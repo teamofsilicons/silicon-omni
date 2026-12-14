@@ -542,7 +542,7 @@ export class AcpClient {
           const init = (await this.sendRaw("initialize", {
             protocolVersion: 1,
             clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
-            clientInfo: { name: "omni-dashboard", version: "2.1.3" },
+            clientInfo: { name: "omni-dashboard", version: "2.1.4" },
           })) as { protocolVersion: number; agentInfo?: { name?: string; version?: string } };
           await this.sendRaw("_omni/subscribe", {});
           const name = init.agentInfo?.name ?? "omni";
