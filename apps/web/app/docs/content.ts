@@ -1,3 +1,5 @@
+import { UPSTREAM_CATEGORIES } from "@/lib/omni-data"
+
 export interface DocBlock {
   type: "p" | "code" | "callout" | "list" | "table"
   text?: string
@@ -203,48 +205,11 @@ my-claude-max/claude-opus-5-5`,
       {
         type: "table",
         headers: ["Category", "Intent", "Default Ladder"],
-        rows: [
-          [
-            "code",
-            "Engineering, debugging, refactors",
-            "claude/opus/latest/max -> gpt/astra/latest/max -> gemini/neon/latest/xhigh -> gpt/sol/latest/high -> claude/sonnet/latest/high",
-          ],
-          [
-            "design",
-            "Visual craft, UI systems, prototypes",
-            "claude/opus/latest/high -> gemini/neon/latest/high -> gpt/terra/latest/xhigh -> kimi/k-pro/latest/high -> claude/sonnet/latest/high",
-          ],
-          [
-            "research",
-            "Deep synthesis & verification",
-            "claude/fable/latest/max -> gpt/astra/latest/max -> claude/opus/latest/max -> gemini/neon/latest/xhigh -> kimi/k-pro/latest/high -> deepseek/v4/latest/high",
-          ],
-          [
-            "writing",
-            "Long-form prose, copy, docs",
-            "claude/opus/latest/medium -> gpt/terra/latest/medium -> claude/sonnet/latest/medium -> gemini/neon/latest/medium -> gpt/sol/latest/medium",
-          ],
-          [
-            "general",
-            "Balanced everyday assistant",
-            "claude/sonnet/latest/medium -> gemini/neon/latest/medium -> gpt/sol/latest/medium -> claude/opus/latest/medium -> gemini/hydrogen/latest/medium",
-          ],
-          [
-            "fast",
-            "Low-latency interactive turns",
-            "gpt/terra/latest/medium/fast -> claude/opus/latest/medium/fast -> gemini/hydrogen/latest/medium -> gpt/sol/latest/medium/fast -> claude/sonnet/latest/medium -> claude/haiku/latest/low",
-          ],
-          [
-            "economy",
-            "Cost-efficient automation",
-            "gemini/hydrogen/latest/low -> gpt/terra/latest/low -> deepseek/v4/latest/low -> claude/haiku/latest/low -> gpt/luna/latest/low",
-          ],
-          [
-            "open-weight",
-            "Open-weight frontier & installed local",
-            "kimi/k-pro/latest/high -> deepseek/v4/latest/high -> glm/glm/latest/high -> qwen/qwen/latest/high -> qwen/coder/latest/high -> llama/muse-spark-open/latest/medium -> llama/maverick/latest/medium",
-          ],
-        ],
+        rows: UPSTREAM_CATEGORIES.map(({ id, description, models }) => [
+          id,
+          description,
+          models.join(" -> "),
+        ]),
       },
       {
         type: "callout",

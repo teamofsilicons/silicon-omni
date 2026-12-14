@@ -530,25 +530,7 @@ impl PluginHandler for PiPlugin {
                 cache_ttl_secs: Some(30),
             });
         };
-        let out = tokio::time::timeout(
-            Duration::from_secs(5),
-            Command::new(&bin).arg("--version").output(),
-        )
-        .await
-        .ok()
-        .and_then(Result::ok);
-        let version = out
-            .filter(|o| o.status.success())
-            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
-            .filter(|s| !s.is_empty());
-        let h = PluginHealth {
-            ready: true,
-            harness_installed: true,
-            harness_version: version,
-            harness_path: Some(bin.display().to_string()),
-            message: Some("Bare-bones Pi RPC ACP bridge ready (<1k token core)".into()),
-            cache_ttl_secs: Some(60),
-        };
+        let h = omni_plugin_sdk::harness_health(&bin, "Bare-bones Pi RPC ACP bridge ready (<1k token core)").await;
         *self.health_cache.lock().await = Some((Instant::now(), h.clone()));
         Ok(h)
     }

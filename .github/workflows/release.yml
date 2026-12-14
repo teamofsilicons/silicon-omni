@@ -67,6 +67,18 @@ jobs:
             chmod 0755 "$stage/plugins/$plugin/omni-plugin-$plugin"
           done
 
+          # Stage and run the official stable native Codex CLI before publishing.
+          codex="$stage/plugins/codex/omni-plugin-codex"
+          "$codex" --bundle-codex "$stage/plugins/codex"
+          echo '{"jsonrpc":"2.0","id":1,"method":"plugin/health","params":{}}' |
+            HOME="$RUNNER_TEMP/codex-check" OMNI_CODEX_AUTO_UPDATE=0 PATH="" "$codex" |
+            python3 -c '
+          import json, sys
+          release = json.load(open(sys.argv[1]))
+          health = json.load(sys.stdin)["result"]
+          assert health["ready"] and health["harnessVersion"] == "codex-cli " + release["version"], health
+          ' "$stage/plugins/codex/codex-release.json"
+
           # Verify bundled plugin discovery from staged directory
           export OMNI_HOME="$RUNNER_TEMP/omni-bundled-check"
           mkdir -p "$OMNI_HOME"

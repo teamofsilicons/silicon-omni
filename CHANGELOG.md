@@ -1,5 +1,11 @@
 # Changelog
 
+## v2.1.3 — 2026-12-14
+
+- The maintained categories now start with Astra Latest High for Code and Astra Latest Max for Design and Research. Opus Max follows for Code and Design. Fable Max follows for Research. Run `omni route sync` to merge revision `2026-12-14.1` into an existing configuration.
+- Equal-tier accounts with native support for the requested effort take precedence over accounts that require a lower effort.
+- Release packages include the current stable Codex CLI. The Codex plugin verifies and applies background updates in a private cache. Set `OMNI_CODEX_AUTO_UPDATE=0` to disable checks or `OMNI_CODEX_BIN` to select your own executable.
+
 ## v2.1.2 — 2026-12-14
 
 - Omni now discovers each account’s Codex models from the app server, including GPT-6.3 Astra where available and entries hidden from the Codex picker. It reads reasoning efforts, vision and fast mode from the catalog and preserves native `max` effort. A failed lookup falls back to the account’s cached catalog.

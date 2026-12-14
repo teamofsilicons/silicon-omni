@@ -29,8 +29,8 @@ pub fn default_work_categories() -> BTreeMap<String, WorkCategory> {
             description: "Software engineering, debugging, refactors, and architecture review."
                 .into(),
             models: vec![
+                "gpt/astra/latest/high".into(),
                 "claude/opus/latest/max".into(),
-                "gpt/astra/latest/max".into(),
                 "gemini/neon/latest/xhigh".into(),
                 "gpt/sol/latest/high".into(),
                 "claude/sonnet/latest/high".into(),
@@ -43,7 +43,8 @@ pub fn default_work_categories() -> BTreeMap<String, WorkCategory> {
             description: "Visual craft, interfaces, layout systems, and interactive prototypes."
                 .into(),
             models: vec![
-                "claude/opus/latest/high".into(),
+                "gpt/astra/latest/max".into(),
+                "claude/opus/latest/max".into(),
                 "gemini/neon/latest/high".into(),
                 "gpt/terra/latest/xhigh".into(),
                 "kimi/k-pro/latest/high".into(),
@@ -57,8 +58,8 @@ pub fn default_work_categories() -> BTreeMap<String, WorkCategory> {
             description: "Deep investigation, synthesis, and multi-source evidence verification."
                 .into(),
             models: vec![
-                "claude/fable/latest/max".into(),
                 "gpt/astra/latest/max".into(),
+                "claude/fable/latest/max".into(),
                 "claude/opus/latest/max".into(),
                 "gemini/neon/latest/xhigh".into(),
                 "kimi/k-pro/latest/high".into(),
@@ -159,7 +160,7 @@ pub fn default_routing_config() -> RoutingConfig {
     RoutingConfig {
         schema_version: ROUTING_SCHEMA_VERSION,
         upstream_url,
-        upstream_revision: Some("2026-12-02.2".into()),
+        upstream_revision: Some("2026-12-14.1".into()),
         last_synced_at: None,
         default_tier_order: PlanTier::default_order(),
         account_tier_overrides: BTreeMap::new(),
@@ -1594,14 +1595,14 @@ fn resolve_canonical_query(
 
         // Round-robin per new session across multiple accounts at the SAME tier & top version!
         if policy.round_robin_same_tier && bucket.len() > 1 {
-            // Partition into contiguous groups that share the same `(version, fast_match_bonus)`
-            // so we round-robin across equal-quality accounts in the same tier.
+            // Rotate only equally good matches. A lower effort must not displace native Max.
             let mut i = 0;
             while i < bucket.len() {
                 let mut j = i + 1;
                 while j < bucket.len()
                     && bucket[j].version == bucket[i].version
                     && bucket[j].fast_match_bonus == bucket[i].fast_match_bonus
+                    && bucket[j].effort_distance == bucket[i].effort_distance
                 {
                     j += 1;
                 }
@@ -2113,6 +2114,60 @@ mod tests {
         assert_eq!(m5.family, "gpt");
         assert_eq!(m5.name, "terra");
         assert_eq!(m5.version.as_deref(), Some("6.2"));
+    }
+
+    #[test]
+    fn maintained_categories_prefer_latest_astra_with_task_specific_effort() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = RoutingStore::open(OmniPaths::new(tmp.path()));
+        let models = [
+            make_entry("studio", "claude-code", "claude-opus-5-5", "Opus", Some("anthropic"), true),
+            make_entry("studio", "claude-code", "claude-fable-5-2", "Fable", Some("anthropic"), true),
+            make_entry("work", "codex", "gpt-6.2-astra", "Astra", Some("openai"), true),
+            make_entry("work", "codex", "gpt-6.3-astra", "Astra", Some("openai"), true),
+        ];
+        let known = HashSet::from(["studio".to_owned(), "work".to_owned()]);
+        for (category, effort, fallback) in [
+            ("code", "high", "claude-opus-5-5"),
+            ("design", "max", "claude-opus-5-5"),
+            ("research", "max", "claude-fable-5-2"),
+        ] {
+            let route = resolve_route(
+                &[category.into()],
+                None,
+                None,
+                &models,
+                &known,
+                &HashMap::new(),
+                &store.get_config(),
+                &store,
+                false,
+            );
+            let selected = route.selected.unwrap();
+            assert_eq!(selected.model, "gpt-6.3-astra", "{category}");
+            assert_eq!(selected.effort.as_deref(), Some(effort), "{category}");
+            assert_eq!(route.candidates[1].model, fallback, "{category}");
+            assert_eq!(route.candidates[1].effort.as_deref(), Some("max"), "{category}");
+        }
+    }
+
+    #[test]
+    fn round_robin_keeps_native_max_ahead_of_lower_effort_variants() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = RoutingStore::open(OmniPaths::new(tmp.path()));
+        let models = [
+            make_entry("a", "antigravity", "claude-opus-5-5-high", "Opus High", None, false),
+            make_entry("b", "claude-code", "claude-opus-5-5", "Opus", None, false),
+        ];
+        let known = HashSet::from(["a".to_owned(), "b".to_owned()]);
+        for _ in 0..3 {
+            let route = resolve_route(
+                &["design".into()], None, None, &models, &known,
+                &HashMap::new(), &store.get_config(), &store, true,
+            );
+            assert_eq!(route.candidates.len(), 2);
+            assert_eq!(route.selected.unwrap().account_id, "b");
+        }
     }
 
     #[test]

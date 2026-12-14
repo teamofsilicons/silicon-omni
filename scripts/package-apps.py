@@ -37,7 +37,10 @@ def load_checksums(path: Path) -> dict[str, str]:
 
 
 def extract_verified_archive(archive: Path, destination: Path) -> None:
-    expected_files = {"omni", "LICENSE"}
+    expected_files = {
+        "omni", "LICENSE", "plugins/codex/codex.zst", "plugins/codex/codex-release.json",
+        "plugins/codex/codex.LICENSE", "plugins/codex/codex.NOTICE",
+    }
     for plugin in PLUGINS:
         expected_files.add(f"plugins/{plugin}/plugin.toml")
         expected_files.add(f"plugins/{plugin}/omni-plugin-{plugin}")
@@ -61,6 +64,14 @@ def extract_verified_archive(archive: Path, destination: Path) -> None:
     missing = expected_files - found
     if missing:
         raise ValueError(f"{archive.name} is missing required files: {sorted(missing)}")
+
+    codex = destination / "plugins" / "codex"
+    runtime = json.loads((codex / "codex-release.json").read_text())
+    with (codex / "codex.zst").open("rb") as fh:
+        if hashlib.file_digest(fh, "sha256").hexdigest() != runtime["sha256"]:
+            raise ValueError(f"Codex checksum mismatch in {archive.name}")
+    if not archive.name.endswith(f'-{runtime["target"].replace("linux-musl", "linux-gnu")}.tar.gz'):
+        raise ValueError(f"Wrong Codex platform in {archive.name}")
 
     (destination / "omni").chmod(0o755)
     for plugin in PLUGINS:
@@ -86,6 +97,7 @@ def main() -> None:
         default="silicon-apps",
         help="Installed Silicon Apps CLI executable",
     )
+    parser.add_argument("--target", choices=TARGETS, help="Pack only this platform and its Codex CLI")
     args = parser.parse_args()
 
     if args.output.exists():
@@ -103,9 +115,12 @@ def main() -> None:
 
     with tempfile.TemporaryDirectory(prefix="omni-apps-") as directory:
         stage = Path(directory)
-        shutil.copyfile(ROOT / "apps.yaml", stage / "apps.yaml")
+        if args.target:
+            manifest["targets"] = {args.target: manifest["targets"][args.target]}
+        (stage / "apps.yaml").write_text(json.dumps(manifest, indent=2) + "\n")
 
-        for platform, rust_target in TARGETS.items():
+        for platform in manifest["targets"]:
+            rust_target = TARGETS[platform]
             archive = args.assets / f"omni-v{version}-{rust_target}.tar.gz"
             if not archive.is_file():
                 parser.error(f"missing release archive: {archive}")

@@ -110,7 +110,7 @@ impl PluginHandler for MockPlugin {
         Ok(PluginHealth {
             ready: true,
             harness_installed: true,
-            harness_version: Some("0.1.0-mock".into()),
+            harness_version: Some(concat!(env!("CARGO_PKG_VERSION"), "-mock").into()),
             harness_path: exe,
             message: Some("Deterministic mock harness ready".into()),
             cache_ttl_secs: Some(30),

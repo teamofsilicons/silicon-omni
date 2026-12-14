@@ -22,6 +22,33 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::mpsc;
 
+/// Probe the executable itself so a broken install cannot be reported as ready.
+pub async fn harness_health(bin: &std::path::Path, ready_message: &str) -> PluginHealth {
+    let probe = tokio::process::Command::new(bin)
+        .arg("--version")
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .output();
+    let result = tokio::time::timeout(std::time::Duration::from_secs(5), probe).await;
+    let version = result.ok().and_then(Result::ok)
+        .filter(|out| out.status.success())
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+        .filter(|text| !text.is_empty());
+    let ready = version.is_some();
+    PluginHealth {
+        ready,
+        harness_installed: true,
+        harness_version: version,
+        harness_path: Some(bin.display().to_string()),
+        message: Some(if ready {
+            ready_message.to_owned()
+        } else {
+            format!("{} failed its --version check", bin.display())
+        }),
+        cache_ttl_secs: Some(if ready { 60 } else { 10 }),
+    }
+}
+
 /// Trait implemented by every out-of-process Omni plugin.
 #[async_trait]
 pub trait PluginHandler: Send + Sync {
@@ -231,4 +258,18 @@ pub async fn serve_stdio<H: PluginHandler + 'static>(handler: H) -> std::io::Res
     drop(tx);
     let _ = writer.await;
     Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod health_tests {
+    use super::harness_health;
+    use std::path::Path;
+
+    #[tokio::test]
+    async fn failed_version_probe_is_not_ready() {
+        let health = harness_health(Path::new("/bin/false"), "ready").await;
+        assert!(!health.ready);
+        assert!(health.harness_version.is_none());
+        assert!(health.message.unwrap().contains("--version"));
+    }
 }

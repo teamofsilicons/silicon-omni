@@ -9,6 +9,7 @@
 //!   delivered over JSON-RPC (`baseInstructions` in `thread/start`), avoiding `ARG_MAX`.
 
 mod models;
+mod runtime;
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
@@ -72,23 +73,15 @@ const BARE_CODEX_FLAGS: &[&str] = &[
 #[tokio::main]
 async fn main() -> std::io::Result<()> {
     let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("--bundle-codex") {
+        let dir = args.get(2).ok_or_else(|| std::io::Error::other("missing destination"))?;
+        return runtime::bundle(Path::new(dir)).await.map_err(std::io::Error::other);
+    }
     if args.iter().any(|a| a == "--acp-bridge") {
         run_acp_bridge(&args).await
     } else {
         serve_stdio(CodexPlugin::new()).await
     }
-}
-
-fn find_bin(name: &str) -> Option<PathBuf> {
-    if let Ok(path) = std::env::var("PATH") {
-        for dir in path.split(':').filter(|s| !s.is_empty()) {
-            let cand = Path::new(dir).join(name);
-            if cand.is_file() {
-                return Some(cand);
-            }
-        }
-    }
-    None
 }
 
 fn api_key_file(account_dir: &str) -> PathBuf {
@@ -248,35 +241,17 @@ impl PluginHandler for CodexPlugin {
                 return Ok(cached.clone());
             }
         }
-        let Some(bin) = find_bin("codex") else {
+        let Some(bin) = runtime::binary().await else {
             return Ok(PluginHealth {
                 ready: false,
                 harness_installed: false,
                 harness_version: None,
                 harness_path: None,
-                message: Some("`codex` CLI not found on PATH".into()),
+                message: Some("Codex unavailable. Check OMNI_CODEX_BIN, the bundled runtime or PATH.".into()),
                 cache_ttl_secs: Some(30),
             });
         };
-        let out = tokio::time::timeout(
-            Duration::from_secs(5),
-            Command::new(&bin).arg("--version").output(),
-        )
-        .await
-        .ok()
-        .and_then(Result::ok);
-        let version = out
-            .filter(|o| o.status.success())
-            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
-            .filter(|s| !s.is_empty());
-        let h = PluginHealth {
-            ready: true,
-            harness_installed: true,
-            harness_version: version,
-            harness_path: Some(bin.display().to_string()),
-            message: Some("Bare-bones Codex app-server ACP bridge ready".into()),
-            cache_ttl_secs: Some(60),
-        };
+        let h = omni_plugin_sdk::harness_health(&bin, "Bare-bones Codex app-server ACP bridge ready").await;
         *self.health_cache.lock().await = Some((Instant::now(), h.clone()));
         Ok(h)
     }
@@ -448,8 +423,8 @@ impl PluginHandler for CodexPlugin {
                 }],
             }),
             "oauth" => {
-                let bin = find_bin("codex")
-                    .ok_or_else(|| RpcError::internal("`codex` CLI not found on PATH"))?;
+                let bin = runtime::binary().await
+                    .ok_or_else(|| RpcError::internal("Codex unavailable. Check OMNI_CODEX_BIN, the bundled runtime or PATH."))?;
                 fs::create_dir_all(&params.account_dir)
                     .map_err(|e| RpcError::internal(e.to_string()))?;
 
@@ -629,8 +604,8 @@ impl PluginHandler for CodexPlugin {
                 Ok(step)
             }
             "device_code" => {
-                let bin = find_bin("codex")
-                    .ok_or_else(|| RpcError::internal("`codex` CLI not found on PATH"))?;
+                let bin = runtime::binary().await
+                    .ok_or_else(|| RpcError::internal("Codex unavailable. Check OMNI_CODEX_BIN, the bundled runtime or PATH."))?;
                 fs::create_dir_all(&params.account_dir)
                     .map_err(|e| RpcError::internal(e.to_string()))?;
 
@@ -898,10 +873,11 @@ impl PluginHandler for CodexPlugin {
     }
 
     async fn prepare_spawn(&self, params: PrepareSpawnParams) -> Result<SpawnSpec, RpcError> {
-        let _ = find_bin("codex")
-            .ok_or_else(|| RpcError::internal("`codex` CLI not found on PATH"))?;
+        let bin = runtime::binary().await
+            .ok_or_else(|| RpcError::internal("Codex unavailable. Check OMNI_CODEX_BIN, the bundled runtime or PATH."))?;
         write_bare_config_toml(&params.account_dir, &params.mcp_servers)?;
-        let env = codex_env(&params.account_dir);
+        let mut env = codex_env(&params.account_dir);
+        env.insert("OMNI_CODEX_BIN".into(), bin.display().to_string());
         let exe = std::env::current_exe()
             .map_err(|e| RpcError::internal(e.to_string()))?
             .display()
@@ -1125,7 +1101,7 @@ struct CodexProbe {
 
 impl CodexProbe {
     async fn start(account_dir: &str) -> Option<Self> {
-        let mut child = Command::new(find_bin("codex")?)
+        let mut child = Command::new(runtime::binary().await?)
             .args(BARE_CODEX_FLAGS)
             .envs(codex_env(account_dir))
             .stdin(std::process::Stdio::piped())
@@ -1200,7 +1176,7 @@ impl AppServerConn {
         pending_client_reqs: Arc<Mutex<HashMap<i64, oneshot::Sender<Result<Value, RpcError>>>>>,
         next_client_req_id: Arc<AtomicI64>,
     ) -> Result<Arc<Self>, RpcError> {
-        let bin = find_bin("codex").ok_or_else(|| RpcError::internal("codex binary not found"))?;
+        let bin = runtime::binary().await.ok_or_else(|| RpcError::internal("codex binary not found"))?;
         let mut child = Command::new(bin)
             .args(BARE_CODEX_FLAGS)
             .current_dir(cwd)

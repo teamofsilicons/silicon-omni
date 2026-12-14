@@ -1,6 +1,6 @@
 id = "codex"
 name = "OpenAI Codex"
-version = "2.1.2"
+version = "2.1.3"
 protocol_version = 1
 entrypoint = "./omni-plugin-codex"
 description = "Drives OpenAI Codex over ACP (native codex-acp or built-in app-server ACP bridge) with multi-account CODEX_HOME isolation, OAuth & API key auth, and 5h/7d rate limit meters."
@@ -17,4 +17,4 @@ limits = true
 
 [harness]
 binary = "codex"
-install_hint = "Install OpenAI Codex CLI (`codex`) and optionally `codex-acp`."
+install_hint = "Release packages include Codex. For a custom installation, set OMNI_CODEX_BIN to an absolute path."

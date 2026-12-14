@@ -17,6 +17,12 @@ curl -fsSL https://raw.githubusercontent.com/teamofsilicons/silicon-omni/main/sc
 cargo install silicon-omni-cli
 ```
 
+## Codex runtime
+
+GitHub and Silicon Apps releases include the latest stable [Codex CLI](https://github.com/openai/codex/releases/latest) available at build time. The plugin verifies the SHA-256 digest and CLI version before installing it under `~/.cache/silicon-omni/codex/`. The bundled copy works offline. While active, the plugin checks for stable updates daily and retries failed checks after an hour. Updates apply to new Codex processes and leave active sessions and global CLI installations alone.
+
+Set `OMNI_CODEX_AUTO_UPDATE=0` in the daemon environment to disable update checks. Set `OMNI_CODEX_BIN` to an absolute executable path to bypass runtime management. Unbundled development builds use `codex` from `PATH`.
+
 ## Key Capabilities
 
 - **Canonical 4-Key + Fast Addressing:** Every model from every plugin is normalized into `family / name / version / effort` + `fast` toggle—usable in slash (`claude/opus/>4.5/high/fast`, `claude/opus/latest/default/no`) or space (`claude opus 5.5 high fast`, `gemini neon 4 medium`) form, with sensible defaults (`latest`, `medium`, `fast=off`) and full backward compatibility for explicit `<account_id>/<model_id>` targets.

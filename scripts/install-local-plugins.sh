@@ -19,6 +19,10 @@ for plugin in claude-code codex antigravity opencode pi mock; do
   cp "$SRC_DIR/plugin.toml" "$DEST_DIR/plugin.toml"
   cp "$BIN_DIR/omni-plugin-$plugin" "$DEST_DIR/omni-plugin-$plugin"
   chmod +x "$DEST_DIR/omni-plugin-$plugin"
+  if [ "$plugin" = codex ]; then
+    "$DEST_DIR/omni-plugin-codex" --bundle-codex "$DEST_DIR" ||
+      echo "Codex download failed. Using codex from PATH for this development install." >&2
+  fi
   echo "Installed plugin: $plugin -> $DEST_DIR"
 done
 

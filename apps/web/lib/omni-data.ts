@@ -43,8 +43,8 @@ export interface UpstreamCategoriesPayload {
   categories: UpstreamWorkCategory[]
 }
 
-export const CATEGORIES_REVISION = "2026-12-02.2"
-export const CATEGORIES_UPDATED_AT = "2026-12-02T16:25:00Z"
+export const CATEGORIES_REVISION = "2026-12-14.1"
+export const CATEGORIES_UPDATED_AT = "2026-12-14T15:16:00Z"
 
 /**
  * Canonical Omni-maintained work-based categories served at:
@@ -61,8 +61,8 @@ export const UPSTREAM_CATEGORIES: UpstreamWorkCategory[] = [
     label: "Code",
     description: "Software engineering, debugging, refactors, and architecture review.",
     models: [
+      "gpt/astra/latest/high",
       "claude/opus/latest/max",
-      "gpt/astra/latest/max",
       "gemini/neon/latest/xhigh",
       "gpt/sol/latest/high",
       "claude/sonnet/latest/high",
@@ -74,7 +74,8 @@ export const UPSTREAM_CATEGORIES: UpstreamWorkCategory[] = [
     label: "Design",
     description: "Visual craft, interfaces, layout systems, and interactive prototypes.",
     models: [
-      "claude/opus/latest/high",
+      "gpt/astra/latest/max",
+      "claude/opus/latest/max",
       "gemini/neon/latest/high",
       "gpt/terra/latest/xhigh",
       "kimi/k-pro/latest/high",
@@ -87,8 +88,8 @@ export const UPSTREAM_CATEGORIES: UpstreamWorkCategory[] = [
     label: "Research",
     description: "Deep investigation, synthesis, and multi-source evidence verification.",
     models: [
-      "claude/fable/latest/max",
       "gpt/astra/latest/max",
+      "claude/fable/latest/max",
       "claude/opus/latest/max",
       "gemini/neon/latest/xhigh",
       "kimi/k-pro/latest/high",
@@ -931,18 +932,19 @@ export function simulateRoute(opts: {
 
     const sortedRanks = Array.from(byTier.keys()).sort((a, b) => a - b)
     const ordered: SimAccountModel[] = []
+    const requestedEffort = activeQuery.effort === "default" ? "medium" : activeQuery.effort
+    const effortPenalty = (m: SimAccountModel) => Number(!m.efforts.includes(requestedEffort))
     for (const rank of sortedRanks) {
       const group = byTier.get(rank)!
-      group.sort((a, b) => {
-        const vc = compareVersions(b.version, a.version)
-        if (vc !== 0) return vc
-        return a.accountId.localeCompare(b.accountId)
-      })
-      if (group.length > 1) {
-        const shift = opts.sessionIndex % group.length
-        ordered.push(...group.slice(shift), ...group.slice(0, shift))
-      } else {
-        ordered.push(...group)
+      const compareMatch = (a: SimAccountModel, b: SimAccountModel) =>
+        compareVersions(b.version, a.version) || effortPenalty(a) - effortPenalty(b)
+      group.sort((a, b) => compareMatch(a, b) || a.accountId.localeCompare(b.accountId))
+      for (let start = 0; start < group.length; ) {
+        let end = start + 1
+        while (end < group.length && compareMatch(group[start], group[end]) === 0) end++
+        const split = start + (opts.sessionIndex % (end - start))
+        ordered.push(...group.slice(split, end), ...group.slice(start, split))
+        start = end
       }
     }
 
@@ -952,7 +954,6 @@ export function simulateRoute(opts: {
       if (failed.has(target) || seenTargets.has(target)) continue
       seenTargets.add(target)
 
-      const requestedEffort = activeQuery.effort === "default" ? "medium" : activeQuery.effort
       const resolvedEffort = m.efforts.includes(requestedEffort)
         ? requestedEffort
         : m.efforts.includes("medium")
