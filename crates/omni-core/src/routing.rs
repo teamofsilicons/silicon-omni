@@ -1116,7 +1116,11 @@ pub fn resolve_route(
     // so one session doesn't advance the same RR counter twice if multiple selectors touch the same tier.
     let mut rr_used: HashMap<(String, PlanTier), usize> = HashMap::new();
 
-    for (selector, from_category) in expanded_work {
+    // Explicit selectors take priority. Append each family's configured backups
+    // once, even if its primary matched but later fails during a turn.
+    let mut expanded_families = HashSet::new();
+    let mut work = std::collections::VecDeque::from(expanded_work);
+    while let Some((selector, from_category)) = work.pop_front() {
         // 1. Check explicit `<account_id>/<model_id>` target (preserves 100% backward compatibility!).
         if let Some((acct_id, model_id)) = parse_explicit_account_target(&selector, known_account_ids) {
             let lim = limits_by_account.get(&acct_id);
@@ -1225,37 +1229,11 @@ pub fn resolve_route(
             }
         }
 
-        // If user explicitly added family-level fallback models on this family policy (opt-in),
-        // and this query matched nothing, also expand those opt-in fallbacks.
-        if added == 0
-            && let Some(policy) = config.families.get(&effective_query.family)
-            && !policy.fallback_models.is_empty()
+        if let Some(policy) = config.families.get(&effective_query.family)
+            && expanded_families.insert(effective_query.family.clone())
         {
-            for fb_sel in &policy.fallback_models {
-                if let Ok(fb_q) = ModelQuery::parse(fb_sel) {
-                    let fb_cands = resolve_canonical_query(
-                        &fb_q,
-                        &requested_effort,
-                        requested_fast,
-                        models,
-                        &latest_known,
-                        limits_by_account,
-                        config,
-                        routing_store,
-                        advance_round_robin,
-                        &mut rr_used,
-                        fb_sel,
-                        rule_applied.as_ref().map(|(_, desc)| desc.clone()),
-                        from_category.clone(),
-                    );
-                    for cand in fb_cands {
-                        let key = (cand.account_id.clone(), cand.model.clone());
-                        if seen_keys.insert(key) {
-                            all_candidates.push(cand);
-                            added += 1;
-                        }
-                    }
-                }
+            for fallback in &policy.fallback_models {
+                work.push_back((fallback.clone(), from_category.clone()));
             }
         }
 
@@ -1279,6 +1257,9 @@ pub fn resolve_route(
         });
     }
 
+    // Keep configured order within each group, trying known exhausted accounts last
+    // across the whole chain, including explicit account/model selectors.
+    all_candidates.sort_by_key(|candidate| !candidate.healthy);
     if all_candidates.is_empty() {
         let summary = selectors.join(" -> ");
         RouteResolution {
@@ -2135,6 +2116,36 @@ mod tests {
     }
 
     #[test]
+    fn codex_astra_routes_latest_and_pinned_versions() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = RoutingStore::open(OmniPaths::new(tmp.path()));
+        let models = ["gpt-6.2-astra", "gpt-6.3-astra"].map(|id| {
+            make_entry("work", "codex", id, id, Some("openai"), true)
+        });
+        let known = HashSet::from(["work".to_owned()]);
+        for (selector, expected) in [
+            ("gpt/astra/latest/max", "gpt-6.3-astra"),
+            ("gpt/astra/6.3/max", "gpt-6.3-astra"),
+            ("gpt/astra/6.2/max", "gpt-6.2-astra"),
+        ] {
+            let route = resolve_route(
+                &[selector.into()],
+                None,
+                None,
+                &models,
+                &known,
+                &HashMap::new(),
+                &store.get_config(),
+                &store,
+                false,
+            );
+            let selected = route.selected.unwrap();
+            assert_eq!(selected.model, expected);
+            assert_eq!(selected.effort.as_deref(), Some("max"));
+        }
+    }
+
+    #[test]
     fn ranks_tiers_20x_10x_team_1x_api_and_round_robins_same_tier() {
         let tmp = tempfile::tempdir().unwrap();
         let store = RoutingStore::open(OmniPaths::new(tmp.path()));
@@ -2368,6 +2379,31 @@ mod tests {
     }
 
     #[test]
+    fn configured_backups_follow_explicit_choices_even_when_primary_matches() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = RoutingStore::open(OmniPaths::new(tmp.path()));
+        let mut cfg = store.get_config();
+        let mut policy = FamilyRoutingPolicy::default_for("gpt");
+        policy.fallback_models = vec!["gpt/sol".into(), "gpt/astra".into()];
+        cfg.families.insert("gpt".into(), policy);
+        let models = ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-luna"]
+            .map(|id| make_entry("work", "codex", id, id, Some("openai"), true));
+        let route = resolve_route(
+            &["gpt/astra".into(), "gpt/luna".into()],
+            None,
+            None,
+            &models,
+            &HashSet::from(["work".to_owned()]),
+            &HashMap::new(),
+            &cfg,
+            &store,
+            false,
+        );
+        let order: Vec<_> = route.candidates.iter().map(|c| c.model.as_str()).collect();
+        assert_eq!(order, ["gpt-6.3-astra", "gpt-6-luna", "gpt-6.2-sol"]);
+    }
+
+    #[test]
     fn exhausted_account_deprioritized_within_tier() {
         let tmp = tempfile::tempdir().unwrap();
         let store = RoutingStore::open(OmniPaths::new(tmp.path()));
@@ -2401,6 +2437,12 @@ mod tests {
         );
         assert!(res.matched);
         assert_eq!(res.selected.unwrap().account_id, "c-healthy");
+        let chain = resolve_route(
+            &["c-exhausted/claude-opus-5-5".into(), "c-healthy/claude-sonnet-5-5".into()],
+            None, None, &models, &known, &limits, &cfg, &store, false,
+        );
+        assert_eq!(chain.selected.unwrap().account_id, "c-healthy");
+        assert_eq!(chain.candidates.last().unwrap().account_id, "c-exhausted");
     }
 
     #[test]

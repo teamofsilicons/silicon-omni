@@ -6,6 +6,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use omni_protocol::{
@@ -142,6 +143,14 @@ fn normalize_lexical(path: &Path) -> PathBuf {
     }
 }
 
+struct TurnRoute {
+    selectors: Vec<String>,
+    candidates: VecDeque<ModelTarget>,
+    attempted: HashSet<(String, String)>,
+    last_failover: Option<Value>,
+    continuing: bool,
+}
+
 struct ActiveTurn {
     account_id: String,
     plugin_id: String,
@@ -160,6 +169,7 @@ pub struct SessionConductor {
     in_flight: Arc<RwLock<Option<InFlightTurnSnapshot>>>,
     /// Serializes actual turn execution; immediate inject cancels `active` to acquire it right away.
     turn_lock: Mutex<()>,
+    cancel_requested: AtomicBool,
     store: SessionStore,
     registry: Registry,
     plugins: PluginClientPool,
@@ -186,6 +196,7 @@ impl SessionConductor {
             active: Mutex::new(None),
             in_flight: Arc::new(RwLock::new(None)),
             turn_lock: Mutex::new(()),
+            cancel_requested: AtomicBool::new(false),
             store,
             registry,
             plugins,
@@ -251,7 +262,8 @@ impl SessionConductor {
     }
 
     pub async fn is_busy(&self) -> bool {
-        self.active.lock().await.is_some()
+        // The turn also owns the session while starting or switching providers.
+        self.turn_lock.try_lock().is_err()
     }
 
     pub async fn in_flight_snapshot(&self) -> Option<InFlightTurnSnapshot> {
@@ -435,12 +447,24 @@ impl SessionConductor {
         &self,
         targets: Vec<ModelTarget>,
     ) -> Result<SessionMeta, String> {
+        let selectors = targets.iter().map(ModelTarget::to_spec).collect();
+        self.set_fallback_route(selectors, targets).await
+    }
+
+    pub(crate) async fn set_fallback_route(
+        &self,
+        selectors: Vec<String>,
+        targets: Vec<ModelTarget>,
+    ) -> Result<SessionMeta, String> {
         for t in &targets {
             self.registry
                 .get_account(&t.account_id)
                 .map_err(|e| e.to_string())?;
         }
         let mut meta = self.meta.lock().await;
+        // A retry resolves route_chain again. Never resurrect a replaced or cleared backup.
+        meta.route_chain = meta.active_target.iter().map(ModelTarget::to_spec)
+            .chain(selectors).collect();
         meta.fallback_targets = targets;
         meta.updated_at = now_iso();
         self.store.save_meta(&meta).map_err(|e| e.to_string())?;
@@ -679,6 +703,7 @@ impl SessionConductor {
 
     /// Cancel the currently running turn, if any.
     pub async fn cancel(&self) {
+        self.cancel_requested.store(true, Ordering::Release);
         let active = self.active.lock().await;
         if let Some(turn) = active.as_ref() {
             let _ = turn.client.cancel(&turn.native_session_id).await;
@@ -794,6 +819,7 @@ impl SessionConductor {
 
         // Acquire the serialized turn lock to run the turn cleanly.
         let _guard = self.turn_lock.lock().await;
+        self.cancel_requested.store(false, Ordering::Release);
         self.execute_turn(canonical_blocks, acp_blocks).await
     }
 
@@ -822,29 +848,46 @@ impl SessionConductor {
         }
 
         let user_summary = extract_text_summary(&canonical_blocks);
-        // Auto-populate a concise title from the first prompt if unset.
-        if !user_summary.is_empty() {
+        // Setup failures belong to this prompt too, including when every provider is down.
+        let turn_id = {
             let mut meta = self.meta.lock().await;
-            if meta.title.is_none() {
+            if !user_summary.is_empty() && meta.title.is_none() {
                 meta.title = Some(auto_title(&user_summary));
-                meta.updated_at = now_iso();
-                let _ = self.store.save_meta(&meta);
             }
-        }
+            let turn = meta.next_turn;
+            meta.next_turn += 1;
+            turn
+        };
+        let primary_account = self.registry.get_account(&primary_target.account_id).ok();
+        let user = self.commit_event_for_turn(
+            turn_id,
+            EventPayload::User {
+                message_id: uuid::Uuid::new_v4().to_string(),
+                blocks: canonical_blocks,
+                injected: false,
+            },
+            primary_account.as_ref().map(|a| (a.id.as_str(), a.plugin_id.as_str(), primary_target.model.as_str())),
+            false,
+        ).await?;
+        let user_seq = user.seq;
+        let _ = self.tx.send(SessionBroadcast::CanonicalEvent(user));
 
-        let mut turn_id_opt: Option<u64> = None;
-        let mut user_committed_seq: Option<u64> = None;
-        let mut failover_record: Option<Value> = None;
-        let mut attempted_this_turn: HashSet<(String, String)> = HashSet::new();
-        let mut attempt_idx: usize = 0;
-
-        while let Some(target) = candidates.pop_front() {
+        let mut route = TurnRoute {
+            selectors: route_chain,
+            candidates,
+            attempted: HashSet::new(),
+            last_failover: None,
+            continuing: false,
+        };
+        while let Some(target) = route.candidates.pop_front() {
+            if self.cancel_requested.load(Ordering::Acquire) {
+                return self.cancelled_turn(turn_id).await;
+            }
             let target_key = (target.account_id.clone(), target.model.clone());
-            if !attempted_this_turn.insert(target_key) {
+            if !route.attempted.insert(target_key) {
                 continue;
             }
-            let idx = attempt_idx;
-            attempt_idx += 1;
+            let idx = route.attempted.len() - 1;
 
             // 1. Resolve account/plugin, delta-seed foreign history, and ensure warm ACP harness.
             let setup: Result<(omni_protocol::AccountRecord, LoadedPlugin, Option<String>, Arc<AcpClient>, String, bool), String> = async {
@@ -868,7 +911,7 @@ impl SessionConductor {
                         &plugin,
                         &account_dir,
                         &target.model,
-                        user_committed_seq,
+                        (!route.continuing).then_some(user_seq),
                     )
                     .await?;
 
@@ -886,58 +929,17 @@ impl SessionConductor {
             }
             .await;
 
+            if self.cancel_requested.load(Ordering::Acquire) {
+                return self.cancelled_turn(turn_id).await;
+            }
             let (account, plugin, preamble, client, native_session_id, system_prompt_applied) =
                 match setup {
                     Ok(v) => v,
                     Err(msg) => {
-                        let kind = classify_error(&msg);
-                        if is_failover_error(&kind) {
-                            self.refresh_candidates_from_route_start(
-                                &route_chain,
-                                target.effort.clone(),
-                                Some(target.fast_mode),
-                                &attempted_this_turn,
-                                &mut candidates,
-                            )
-                            .await;
-                            if let Some(next) = candidates.front().cloned() {
-                                let sid = self.session_id();
-                                tracing::warn!(
-                                    session_id = %sid,
-                                    from = %target.to_spec(),
-                                    to = %next.to_spec(),
-                                    error = %msg,
-                                    "auto-failing over to fallback target during setup"
-                                );
-                                self.record_failover(&target, &next, &msg).await;
-                                failover_record = Some(json!({
-                                    "from": target.to_spec(),
-                                    "to": next.to_spec(),
-                                    "reason": msg,
-                                }));
-                                continue;
-                            }
-                        }
-                        return Err(msg);
+                        self.failed_attempt(turn_id, &target, &mut route, msg, Vec::new(), None).await?;
+                        continue;
                     }
                 };
-
-            // 2. Allocate turn index & commit canonical User event once across retries.
-            let turn_id = match turn_id_opt {
-                Some(t) => t,
-                None => {
-                    let t = {
-                        let mut meta = self.meta.lock().await;
-                        let t = meta.next_turn;
-                        meta.next_turn += 1;
-                        meta.updated_at = now_iso();
-                        let _ = self.store.save_meta(&meta);
-                        t
-                    };
-                    turn_id_opt = Some(t);
-                    t
-                }
-            };
 
             let trace_id = uuid::Uuid::now_v7().to_string();
             let started = Instant::now();
@@ -966,27 +968,8 @@ impl SessionConductor {
                 }),
             });
 
-            if user_committed_seq.is_none() {
-                let user_ev = self
-                    .commit_event_for_turn(
-                        turn_id,
-                        EventPayload::User {
-                            message_id: uuid::Uuid::new_v4().to_string(),
-                            blocks: canonical_blocks.clone(),
-                            injected: false,
-                        },
-                        Some((&account.id, &plugin.manifest.id, &target.model)),
-                        true,
-                    )
-                    .await?;
-                user_committed_seq = Some(user_ev.seq);
-                let _ = self.tx.send(SessionBroadcast::CanonicalEvent(user_ev));
-            } else if let Some(u_seq) = user_committed_seq {
-                // Ensure the failover account marks this prompt as originated so it isn't re-seeded later.
-                let mut meta = self.meta.lock().await;
-                if let Some(binding) = meta.bindings.get_mut(&account.id) {
-                    binding.record_originated(u_seq);
-                }
+            if let Some(binding) = self.meta.lock().await.bindings.get_mut(&account.id) {
+                binding.record_originated(user_seq);
             }
 
             // 3. Assemble outbound ACP prompt (prepending any preamble or fallback system prompt).
@@ -1011,7 +994,17 @@ impl SessionConductor {
             {
                 outbound_prompt.push(AcpContentBlock::Text { text: prefix });
             }
-            outbound_prompt.extend(raw_acp_blocks.clone());
+            if route.continuing {
+                // The request and partial response are already in the ordered history.
+                // Preserve attachments, whose history representations are only placeholders.
+                outbound_prompt.extend(raw_acp_blocks.iter()
+                    .filter(|block| !matches!(block, AcpContentBlock::Text { .. })).cloned());
+                outbound_prompt.push(AcpContentBlock::Text {
+                    text: "Continue the interrupted user request from the progress in this conversation. Do not repeat completed work. Verify the outcome of any unfinished action before retrying it. If you cannot verify a possible side effect, ask the user before repeating it.".into(),
+                });
+            } else {
+                outbound_prompt.extend(raw_acp_blocks.clone());
+            }
 
             // 4. Subscribe to live ACP updates while executing the prompt.
             let (upd_tx, mut upd_rx) = mpsc::unbounded_channel::<SessionUpdateParams>();
@@ -1256,7 +1249,11 @@ impl SessionConductor {
                 (collected, latest_usage)
             });
 
-            let prompt_res = client.prompt(native_session_id.clone(), outbound_prompt).await;
+            let prompt_res = if self.cancel_requested.load(Ordering::Acquire) {
+                Ok(cancelled_result())
+            } else {
+                client.prompt(native_session_id.clone(), outbound_prompt).await
+            };
 
             // Close update sink and drain collector.
             client.set_update_sink(None).await;
@@ -1275,6 +1272,14 @@ impl SessionConductor {
 
             let duration_ms = started.elapsed().as_millis() as i64;
 
+            // Some harnesses report an interrupt by closing the RPC stream.
+            let prompt_res = if (was_preempted || self.cancel_requested.load(Ordering::Acquire))
+                && prompt_res.is_err()
+            {
+                Ok(cancelled_result())
+            } else {
+                prompt_res
+            };
             match prompt_res {
                 Ok(mut res) => {
                     // Touch warm harness timestamp on successful turn.
@@ -1325,114 +1330,125 @@ impl SessionConductor {
                     if was_preempted {
                         res.stop_reason = "cancelled".into();
                         res.meta = Some(json!({ "omni": { "reason": "preempted_by_inject" } }));
-                    } else if let Some(fo) = failover_record {
+                    } else if let Some(fo) = route.last_failover {
                         res.meta = Some(json!({ "omni": { "failover": fo } }));
                     }
                     res.usage = usage;
                     return Ok(res);
                 }
                 Err(err) => {
-                    let msg = err.to_string();
-                    let kind = classify_error(&msg);
-
-                    // Drop broken warm harness so next turn respawns cleanly.
                     if let Some(dead) = self.warm.lock().await.remove(&account.id) {
                         dead.client.shutdown().await;
                     }
-
-                    // Seamless automatic failover if zero output has been emitted yet!
-                    // Re-evaluate `route_chain` from index 0 so previously unavailable higher-priority
-                    // candidates are tried first while skipping targets already attempted this turn.
-                    if collected_payloads.is_empty()
-                        && !was_preempted
-                        && is_failover_error(&kind)
-                    {
-                        self.refresh_candidates_from_route_start(
-                            &route_chain,
-                            target.effort.clone(),
-                            Some(target.fast_mode),
-                            &attempted_this_turn,
-                            &mut candidates,
-                        )
-                        .await;
-                        if let Some(next) = candidates.front().cloned() {
-                            let sid = self.session_id();
-                            tracing::warn!(
-                                session_id = %sid,
-                                from = %target.to_spec(),
-                                to = %next.to_spec(),
-                                error = %msg,
-                                "auto-failing over to fallback target after prompt error"
-                            );
-                            let err_ev = self
-                                .commit_event_for_turn(
-                                    turn_id,
-                                    EventPayload::Error {
-                                        kind,
-                                        message: msg.clone(),
-                                        retryable: true,
-                                    },
-                                    Some((&account.id, &plugin.manifest.id, &target.model)),
-                                    false,
-                                )
-                                .await?;
-                            let _ = self.tx.send(SessionBroadcast::CanonicalEvent(err_ev));
-                            self.traces.finish(
-                                &trace_id,
-                                duration_ms,
-                                "failover",
-                                Some("error"),
-                                None,
-                                None,
-                                Some(&msg),
-                            );
-                            self.record_failover(&target, &next, &msg).await;
-                            failover_record = Some(json!({
-                                "from": target.to_spec(),
-                                "to": next.to_spec(),
-                                "reason": msg,
-                            }));
-                            continue;
-                        }
-                    }
-
-                    collected_payloads.push(EventPayload::Error {
-                        kind,
-                        message: msg.clone(),
-                        retryable: false,
-                    });
-                    collected_payloads.push(EventPayload::TurnEnd {
-                        stop_reason: TurnStopReason::Error,
-                        usage: streamed_usage,
-                    });
-                    let committed = self
-                        .commit_events_batch_for_turn(
-                            turn_id,
-                            collected_payloads,
-                            Some((&account.id, &plugin.manifest.id, &target.model)),
-                            false,
-                            None,
-                        )
-                        .await?;
-                    for ev in committed {
-                        let _ = self.tx.send(SessionBroadcast::CanonicalEvent(ev));
-                    }
-
+                    let msg = err.to_string();
+                    let outcome = self.failed_attempt(
+                        turn_id, &target, &mut route, msg.clone(), collected_payloads, streamed_usage,
+                    ).await;
                     self.traces.finish(
                         &trace_id,
                         duration_ms,
-                        "error",
+                        if outcome.is_ok() { "failover" } else { "error" },
                         Some("error"),
                         None,
                         None,
                         Some(&msg),
                     );
-                    return Err(msg);
+                    outcome?;
                 }
             }
         }
 
+        if self.cancel_requested.load(Ordering::Acquire) {
+            return Ok(cancelled_result());
+        }
         Err("all target and fallback candidates exhausted".to_owned())
+    }
+
+    async fn cancelled_turn(&self, turn: u64) -> Result<SessionPromptResult, String> {
+        let event = self.commit_event_for_turn(
+            turn,
+            EventPayload::TurnEnd { stop_reason: TurnStopReason::Cancelled, usage: None },
+            None,
+            false,
+        ).await?;
+        let _ = self.tx.send(SessionBroadcast::CanonicalEvent(event));
+        Ok(cancelled_result())
+    }
+
+    /// Both setup and streaming failures produce one error, followed by either a
+    /// target switch or the single terminal event for this user message.
+    async fn failed_attempt(
+        &self,
+        turn: u64,
+        target: &ModelTarget,
+        route: &mut TurnRoute,
+        message: String,
+        mut progress: Vec<EventPayload>,
+        usage: Option<TurnUsage>,
+    ) -> Result<(), String> {
+        let kind = classify_error(&message);
+        if is_failover_error(&kind) {
+            self.refresh_candidates_from_route_start(
+                &route.selectors,
+                target.effort.clone(),
+                Some(target.fast_mode),
+                &route.attempted,
+                &mut route.candidates,
+            ).await;
+        } else {
+            route.candidates.clear();
+        }
+
+        let cancelled = self.cancel_requested.load(Ordering::Acquire);
+        let next = route.candidates.front().filter(|_| !cancelled);
+        // Thoughts aren't portable. With no visible work we can resend the original
+        // request. Otherwise seed both sides of the interrupted turn in order.
+        route.continuing |= progress.iter().any(|event| matches!(
+            event,
+            EventPayload::Text { .. } | EventPayload::ToolCall { .. } | EventPayload::ToolResult { .. }
+        ));
+        progress.push(EventPayload::Error {
+            kind,
+            message: message.clone(),
+            retryable: next.is_some(),
+        });
+        if let Some(next) = next {
+            let mut meta = self.meta.lock().await;
+            meta.active_target = Some(next.clone());
+            // A failed process may have persisted only part of the turn. Rebuild
+            // from canonical history if another model reuses this account.
+            meta.bindings.remove(&target.account_id);
+            progress.push(EventPayload::Meta {
+                kind: MetaKind::Failover,
+                message: format!("failed over {} -> {}: {message}", target.to_spec(), next.to_spec()),
+                detail: json!({ "from": target, "to": next, "reason": message }),
+            });
+            route.last_failover = Some(json!({
+                "from": target.to_spec(), "to": next.to_spec(), "reason": message,
+            }));
+            tracing::warn!(session_id = %self.session_id(), from = %target.to_spec(),
+                to = %next.to_spec(), error = %message, "switching to fallback target");
+        } else {
+            let stop_reason = if cancelled { TurnStopReason::Cancelled } else { TurnStopReason::Error };
+            progress.push(EventPayload::TurnEnd { stop_reason, usage });
+        }
+
+        let plugin_id = self.registry.get_account(&target.account_id)
+            .map(|account| account.plugin_id).unwrap_or_default();
+        let events = self.commit_events_batch_for_turn(
+            turn, progress, Some((&target.account_id, &plugin_id, &target.model)), false, None,
+        ).await?;
+        for event in events {
+            let _ = self.tx.send(SessionBroadcast::CanonicalEvent(event));
+        }
+        if cancelled {
+            route.candidates.clear();
+            Ok(())
+        } else if next.is_some() {
+            Ok(())
+        } else {
+            Err(message)
+        }
     }
 
     /// Re-run the session's `route_chain` from the start on failure so any higher-priority
@@ -1470,37 +1486,6 @@ impl SessionConductor {
                 }
             }
             *candidates = rebuilt;
-        }
-    }
-
-    async fn record_failover(&self, from: &ModelTarget, to: &ModelTarget, reason: &str) {
-        let ev_opt = {
-            let mut meta = self.meta.lock().await;
-            meta.active_target = Some(to.clone());
-            meta.updated_at = now_iso();
-            let seq = meta.next_seq;
-            meta.next_seq += 1;
-            let turn = meta.next_turn.saturating_sub(1);
-            let _ = self.store.save_meta(&meta);
-            let ev = Event::new(
-                seq,
-                turn,
-                self.session_id(),
-                EventPayload::Meta {
-                    kind: MetaKind::Failover,
-                    message: format!("failed over {} -> {}: {reason}", from.to_spec(), to.to_spec()),
-                    detail: json!({
-                        "from": from,
-                        "to": to,
-                        "reason": reason,
-                    }),
-                },
-            );
-            let _ = self.store.append_event(&ev);
-            Some(ev)
-        };
-        if let Some(ev) = ev_opt {
-            let _ = self.tx.send(SessionBroadcast::CanonicalEvent(ev));
         }
     }
 
@@ -2147,10 +2132,18 @@ fn auto_title(summary: &str) -> String {
     }
 }
 
+fn cancelled_result() -> SessionPromptResult {
+    SessionPromptResult {
+        stop_reason: "cancelled".into(),
+        usage: None,
+        meta: None,
+    }
+}
+
 fn is_failover_error(kind: &ErrorKind) -> bool {
     matches!(
         kind,
-        ErrorKind::Limit | ErrorKind::Unavailable | ErrorKind::Auth | ErrorKind::Crash
+        ErrorKind::Limit | ErrorKind::ContextLimit | ErrorKind::Unavailable | ErrorKind::Auth | ErrorKind::Crash
     )
 }
 

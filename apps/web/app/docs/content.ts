@@ -113,7 +113,7 @@ omni models`,
 claude/opus/latest/default/no
 claude/opus/>4.5/high/fast
 gemini/neon/4/medium
-gpt/astra/6.2/max
+gpt/astra/6.3/max
 
 # Space form (identical semantics)
 claude opus 5.5 high fast
@@ -313,7 +313,7 @@ omni route replace remove <rule-id>`,
         headers: ["Plugin", "Families", "Account Isolation"],
         rows: [
           ["claude-code", "claude", "Isolated CLAUDE_CONFIG_DIR per account; supports multiple Max 20x / Team / Pro logins simultaneously."],
-          ["codex", "gpt", "Isolated CODEX_HOME per account; supports ChatGPT Pro 20x / Plus 1x / API accounts."],
+          ["codex", "gpt", "Each ChatGPT Pro, Plus, or API account has an isolated CODEX_HOME. Omni lists models from its Codex app server, including entries hidden from the Codex picker."],
           ["antigravity", "gemini, claude", "Isolated HOME per account; runs Gemini 4 (Neon, Hydrogen) and Claude via Antigravity workspaces."],
           ["opencode", "all + local", "Isolated XDG config/data/cache per account; bridges OpenRouter, local Ollama/MLX, and direct API keys."],
           ["pi", "all", "Isolated PI_CODING_AGENT_DIR per account; lightweight headless RPC runtime."],

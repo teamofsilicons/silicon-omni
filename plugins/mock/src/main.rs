@@ -399,6 +399,9 @@ impl PluginHandler for MockPlugin {
     }
 
     async fn prepare_spawn(&self, params: PrepareSpawnParams) -> Result<SpawnSpec, RpcError> {
+        if params.model == "mock-setup-401" {
+            return Err(RpcError::new(RpcError::AUTH_REQUIRED, "401 unauthenticated"));
+        }
         let exe = std::env::current_exe()
             .map_err(|e| RpcError::internal(e.to_string()))?
             .display()
@@ -769,6 +772,10 @@ async fn handle_acp_request(
                     text: "analyzing request...".into(),
                 },
             });
+            if model == "mock-limit-after-thought" {
+                state.lock().await.cancels.remove(&p.session_id);
+                return RpcResponse::ok(req.id, json!({ "stopReason": "rate_limited" }));
+            }
 
             // Simulate slow streaming turn when prompt asks for "slow" so cancel/inject can be tested.
             if prompt_text.to_lowercase().contains("slow") {
@@ -783,6 +790,9 @@ async fn handle_acp_request(
                 };
                 state.lock().await.cancels.remove(&p.session_id);
                 if cancelled {
+                    if model == "mock-cancel-rpc" {
+                        return RpcResponse::err(req.id, RpcError::internal("process exited"));
+                    }
                     return RpcResponse::ok(
                         req.id,
                         serde_json::to_value(SessionPromptResult {
@@ -860,6 +870,14 @@ async fn handle_acp_request(
                         },
                     }]),
                 });
+            }
+
+            if model == "mock-down-after-progress" {
+                send_update(AcpSessionUpdate::AgentMessageChunk {
+                    content: AcpContentBlock::Text { text: "Saved progress.".into() },
+                });
+                state.lock().await.cancels.remove(&p.session_id);
+                return RpcResponse::err(req.id, RpcError::internal("503 service unavailable"));
             }
 
             let reply = format!(

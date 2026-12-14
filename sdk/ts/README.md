@@ -67,6 +67,27 @@ await omni.deleteSession(sessionId);
 omni.close();
 ```
 
+## Watching provider failures and retries
+
+Call `await omni.subscribeEvents()` before prompting. Use `onOmniEvent()` for account failures and model switches alongside `promptStream()` for live assistant output. The event subscription covers all sessions, so filter by `session_id`.
+
+```js
+await omni.subscribeEvents()
+const unsubscribe = omni.onOmniEvent(({ kind, event }) => {
+  if (kind !== "session_event" || event.session_id !== sessionId) return
+  if (event.type === "error") {
+    console.log(event.account_id, event.model, event.kind, event.message, event.retryable)
+  } else if (event.type === "meta" && event.kind === "failover") {
+    console.log("Switching from", event.detail.from, "to", event.detail.to)
+  } else if (event.type === "turn_end") {
+    console.log("Finished", event.turn, event.stop_reason)
+  }
+})
+// Keep the listener until the last turn_end you want to observe, then call unsubscribe().
+```
+
+An `error` event classifies the failure as `auth`, `limit`, `context_limit`, `unavailable`, `crash`, or `protocol`. When `retryable` is true, the next `meta` event with kind `failover` identifies the next attempt. The same turn can have several attempts. If all targets fail, the final error has `retryable: false`, the turn ends with `stop_reason: "error"`, and the prompt rejects. Event delivery and the prompt response are asynchronous.
+
 ## Local & Remote OAuth Integration
 
 Authenticate any plugin (`claude-code`, `codex`, `antigravity`, `opencode`, `pi`) whether Omni is local or running on a remote server (EC2/SSM, SSH devbox, container). `completeOAuthStep()` binds a temporary local loopback listener on `callback.redirect_uri`'s port when Omni is remote and forwards the captured `redirectUrl` via `_omni/auth/submit`, or falls back to direct polling when Omni is local (`EADDRINUSE`):

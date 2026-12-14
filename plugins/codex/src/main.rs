@@ -8,6 +8,8 @@
 //! - System prompts are always written to a private `0600` file (never CLI argv text) and
 //!   delivered over JSON-RPC (`baseInstructions` in `thread/start`), avoiding `ARG_MAX`.
 
+mod models;
+
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -205,6 +207,8 @@ impl CodexAuthSession {
 struct CodexPlugin {
     auth_sessions: Mutex<HashMap<String, Arc<CodexAuthSession>>>,
     health_cache: Mutex<Option<(Instant, PluginHealth)>>,
+    // Omni owns the catalog TTL. Keep the last successful response for spawn and probe failures.
+    models: Mutex<HashMap<String, Vec<ModelDescriptor>>>,
 }
 
 impl CodexPlugin {
@@ -212,6 +216,7 @@ impl CodexPlugin {
         Self {
             auth_sessions: Mutex::new(HashMap::new()),
             health_cache: Mutex::new(None),
+            models: Mutex::new(HashMap::new()),
         }
     }
 
@@ -315,6 +320,7 @@ impl PluginHandler for CodexPlugin {
                 let bytes = fs::read(&src).map_err(|e| RpcError::internal(e.to_string()))?;
                 let dest = Path::new(&dir).join("auth.json");
                 write_private_file(&dest, &bytes)?;
+                self.models.lock().await.remove(&dir);
                 let status = self
                     .auth_status(AccountDirParams { account_dir: dir, force: false })
                     .await?;
@@ -684,6 +690,7 @@ impl PluginHandler for CodexPlugin {
                 return Err(RpcError::invalid_params("api_key is required"));
             }
             write_private_file(&api_key_file(&params.account_dir), key.as_bytes())?;
+            self.models.lock().await.remove(&params.account_dir);
             return Ok(AuthStep::Done {
                 status: AuthStatus::Authenticated,
                 identity: Some("openai-api-key".into()),
@@ -759,6 +766,7 @@ impl PluginHandler for CodexPlugin {
                     match done {
                         Some(Ok(())) => {
                             self.auth_sessions.lock().await.remove(&params.step_id);
+                            self.models.lock().await.remove(&params.account_dir);
                             let _ = fs::remove_file(api_key_file(&params.account_dir));
                             let report = self
                                 .auth_status(AccountDirParams {
@@ -783,6 +791,7 @@ impl PluginHandler for CodexPlugin {
                     if let Some(ex) = cli.exit_outcome().await {
                         self.auth_sessions.lock().await.remove(&params.step_id);
                         if ex.success {
+                            self.models.lock().await.remove(&params.account_dir);
                             let _ = fs::remove_file(api_key_file(&params.account_dir));
                             let report = self
                                 .auth_status(AccountDirParams {
@@ -817,6 +826,7 @@ impl PluginHandler for CodexPlugin {
     }
 
     async fn auth_logout(&self, params: AuthLogoutParams) -> Result<Value, RpcError> {
+        self.models.lock().await.remove(&params.account_dir);
         let _ = fs::remove_file(api_key_file(&params.account_dir));
         let _ = fs::remove_file(Path::new(&params.account_dir).join("auth.json"));
         Ok(json!({ "ok": true }))
@@ -860,66 +870,30 @@ impl PluginHandler for CodexPlugin {
         })
     }
 
-    async fn models_list(&self, _params: AccountDirParams) -> Result<ModelsListResult, RpcError> {
-        let fast_note = Some("Priority tier · ~1.5–2.5× faster · ~2× token cost".into());
-        let xhigh_set = ["low", "medium", "high", "xhigh"];
-        let std_set = ["low", "medium", "high"];
+    async fn models_list(&self, params: AccountDirParams) -> Result<ModelsListResult, RpcError> {
+        let dir = &params.account_dir;
+        let live = models::discover(dir).await;
+        let ttl = if live.is_some() { 600 } else { 30 };
+        let models = match live {
+            Some(models) => Some(models),
+            None => {
+                let cached = self.models.lock().await.get(dir).cloned();
+                cached.or_else(|| models::from_disk(dir))
+            }
+        };
+        if let Some(catalog) = &models {
+            self.models.lock().await.insert(dir.clone(), catalog.clone());
+        }
         Ok(ModelsListResult {
-            models: vec![
-                ModelDescriptor {
-                    id: "gpt-5.3-codex".into(),
-                    name: "GPT-5.3 Codex".into(),
-                    slot: Some("openai".into()),
-                    efforts: xhigh_set.iter().map(|&s| s.into()).collect(),
-                    effort_map: omni_protocol::build_effort_map(
-                        &xhigh_set,
-                        false,
-                        None,
-                        Some(("minimal", "Uses Codex minimal reasoning effort")),
-                        None,
-                    ),
-                    supports_vision: true,
-                    supports_thinking: true,
-                    supports_fast_mode: true,
-                    fast_mode_note: fast_note.clone(),
-                },
-                ModelDescriptor {
-                    id: "gpt-5.2-codex".into(),
-                    name: "GPT-5.2 Codex".into(),
-                    slot: Some("openai".into()),
-                    efforts: std_set.iter().map(|&s| s.into()).collect(),
-                    effort_map: omni_protocol::build_effort_map(
-                        &std_set,
-                        false,
-                        None,
-                        Some(("minimal", "Uses Codex minimal reasoning effort")),
-                        None,
-                    ),
-                    supports_vision: true,
-                    supports_thinking: true,
-                    supports_fast_mode: true,
-                    fast_mode_note: fast_note,
-                },
-                ModelDescriptor {
-                    id: "o4-mini".into(),
-                    name: "o4-mini".into(),
-                    slot: Some("openai".into()),
-                    efforts: std_set.iter().map(|&s| s.into()).collect(),
-                    effort_map: omni_protocol::build_effort_map(&std_set, false, None, None, None),
-                    supports_vision: true,
-                    supports_thinking: true,
-                    supports_fast_mode: false,
-                    fast_mode_note: None,
-                },
-            ],
+            models: models.unwrap_or_default(),
             allows_custom_models: true,
             custom_model_hints: vec![omni_protocol::CustomModelHint {
                 prefix: String::new(),
                 label: "Codex / OpenAI model ID".into(),
-                placeholder: "gpt-5.3-codex".into(),
+                placeholder: "gpt-6.3-astra".into(),
                 slot: Some("openai".into()),
             }],
-            cache_ttl_secs: Some(600),
+            cache_ttl_secs: Some(ttl),
         })
     }
 
@@ -933,7 +907,16 @@ impl PluginHandler for CodexPlugin {
             .display()
             .to_string();
 
-        let normalized_effort = params.effort.as_deref().map(map_codex_effort);
+        let normalized_effort = {
+            let catalogs = self.models.lock().await;
+            let model = catalogs
+                .get(&params.account_dir)
+                .and_then(|models| models.iter().find(|m| m.id == params.model));
+            params
+                .effort
+                .as_deref()
+                .and_then(|raw| models::resolve_effort(model, raw))
+        };
         let mut args = vec![
             "--acp-bridge".into(),
             "--account-dir".into(),
@@ -972,14 +955,6 @@ impl PluginHandler for CodexPlugin {
             acp_effort_value: normalized_effort,
             warning: None,
         })
-    }
-}
-
-fn map_codex_effort(raw: &str) -> String {
-    match raw.trim().to_lowercase().as_str() {
-        "none" | "off" => "minimal".into(),
-        "max" => "xhigh".into(),
-        other => other.to_owned(),
     }
 }
 
@@ -1139,53 +1114,72 @@ fn parse_codex_limits(payload: Option<&Value>, now: &str) -> (Option<PlanInfo>, 
     (plan, out)
 }
 
-async fn query_codex_rate_limits(account_dir: &str) -> Option<Value> {
-    let bin = find_bin("codex")?;
-    let mut child = Command::new(bin)
-        .args(BARE_CODEX_FLAGS)
-        .envs(codex_env(account_dir))
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
-        .ok()?;
-    let mut stdin = child.stdin.take()?;
-    let stdout = child.stdout.take()?;
+/// A short-lived app-server for read-only account queries. Unlike the ACP bridge,
+/// this never starts a thread or changes the account's skill configuration.
+struct CodexProbe {
+    _child: tokio::process::Child,
+    stdin: ChildStdin,
+    lines: tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
+    next_id: i64,
+}
 
-    let init = json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "initialize",
-        "params": { "clientInfo": { "name": "omni", "version": env!("CARGO_PKG_VERSION") } }
-    });
-    let read = json!({
-        "jsonrpc": "2.0",
-        "id": 2,
-        "method": "account/rateLimits/read",
-        "params": {}
-    });
-    let batch = format!("{init}\n{read}\n");
-    stdin.write_all(batch.as_bytes()).await.ok()?;
-    stdin.flush().await.ok()?;
+impl CodexProbe {
+    async fn start(account_dir: &str) -> Option<Self> {
+        let mut child = Command::new(find_bin("codex")?)
+            .args(BARE_CODEX_FLAGS)
+            .envs(codex_env(account_dir))
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .ok()?;
+        let mut probe = Self {
+            stdin: child.stdin.take()?,
+            lines: BufReader::new(child.stdout.take()?).lines(),
+            _child: child,
+            next_id: 1,
+        };
+        let init = json!({"clientInfo": {"name": "omni", "version": env!("CARGO_PKG_VERSION")}});
+        probe.call("initialize", &init).await?;
+        probe
+            .stdin
+            .write_all(b"{\"jsonrpc\":\"2.0\",\"method\":\"initialized\"}\n")
+            .await
+            .ok()?;
+        Some(probe)
+    }
 
-    let mut lines = BufReader::new(stdout).lines();
-    let res = tokio::time::timeout(Duration::from_secs(15), async {
-        while let Ok(Some(l)) = lines.next_line().await {
-            if let Ok(v) = serde_json::from_str::<Value>(&l)
-                && v.get("id").and_then(Value::as_i64) == Some(2)
+    async fn call(&mut self, method: &str, params: &Value) -> Option<Value> {
+        let id = self.next_id;
+        self.next_id += 1;
+        let request = json!({"jsonrpc":"2.0", "id":id, "method":method, "params":params});
+        self.stdin
+            .write_all(format!("{request}\n").as_bytes())
+            .await
+            .ok()?;
+        self.stdin.flush().await.ok()?;
+        while let Ok(Some(line)) = self.lines.next_line().await {
+            if let Ok(mut message) = serde_json::from_str::<Value>(&line)
+                && message.get("method").is_none()
+                && message["id"] == id
             {
-                return v.get("result").cloned();
+                return message.get_mut("result").map(Value::take);
             }
         }
         None
+    }
+}
+
+async fn query_codex_rate_limits(account_dir: &str) -> Option<Value> {
+    tokio::time::timeout(Duration::from_secs(15), async {
+        CodexProbe::start(account_dir)
+            .await?
+            .call("account/rateLimits/read", &json!({}))
+            .await
     })
     .await
-    .ok()
-    .flatten();
-
-    let _ = child.start_kill();
-    res
+    .ok()?
 }
 
 // ---- Bare-bones ACP v1 Bridge over `codex app-server --stdio` ----
@@ -1509,17 +1503,18 @@ impl AppServerConn {
                     _ => {}
                 }
             }
+            let detail = err_tail.lock().await.join(" | ");
+            let error = RpcError::internal(if detail.is_empty() {
+                "codex app-server exited unexpectedly".to_owned()
+            } else {
+                format!("codex exited: {detail}")
+            });
+            // EOF can also arrive before turn/start acknowledges the request.
+            for (_, tx) in p_clone.lock().await.drain() {
+                let _ = tx.send(Err(error.clone()));
+            }
             if let Some(tx) = d_clone.lock().await.take() {
-                let detail = err_tail.lock().await.join(" | ");
-                if detail.is_empty() {
-                    let _ = tx.send(Ok(SessionPromptResult {
-                        stop_reason: "cancelled".into(),
-                        usage: None,
-                        meta: None,
-                    }));
-                } else {
-                    let _ = tx.send(Err(RpcError::internal(format!("codex exited: {detail}"))));
-                }
+                let _ = tx.send(Err(error));
             }
         });
 
@@ -1626,7 +1621,7 @@ fn flag_val(args: &[String], flag: &str) -> Option<String> {
 
 struct CodexBridgeState {
     account_dir: String,
-    model: String,
+    model: Option<String>,
     effort: Option<String>,
     fast_mode: bool,
     allow_all: bool,
@@ -1658,7 +1653,7 @@ async fn run_acp_bridge(args: &[String]) -> std::io::Result<()> {
 
     let state = Arc::new(Mutex::new(CodexBridgeState {
         account_dir: flag_val(args, "--account-dir").unwrap_or_else(|| ".".into()),
-        model: flag_val(args, "--model").unwrap_or_else(|| "gpt-5.3-codex".into()),
+        model: flag_val(args, "--model"),
         effort: flag_val(args, "--effort"),
         fast_mode: args.iter().any(|a| a == "--fast-mode"),
         allow_all: args.iter().any(|a| a == "--allow-all"),
@@ -1859,9 +1854,9 @@ async fn handle_codex_bridge_req(req: RpcRequest, state: Arc<Mutex<CodexBridgeSt
                 };
             let mut st = state.lock().await;
             if p.config_id == "model" {
-                st.model = p.value;
+                st.model = Some(p.value);
             } else if p.config_id == "effort" {
-                st.effort = (!p.value.is_empty()).then(|| map_codex_effort(&p.value));
+                st.effort = (!p.value.is_empty()).then_some(p.value);
             } else if p.config_id == "fast_mode" {
                 st.fast_mode = matches!(p.value.to_lowercase().as_str(), "true" | "1" | "on" | "fast");
             }

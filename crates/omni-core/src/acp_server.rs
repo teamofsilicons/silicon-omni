@@ -23,7 +23,7 @@ use omni_protocol::{
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader};
-use tokio::sync::{Mutex, mpsc, oneshot};
+use tokio::sync::{Mutex, broadcast, mpsc, oneshot};
 
 use crate::acp_client::PermissionCallback;
 use crate::conductor::{SessionBroadcast, SessionConductor};
@@ -214,7 +214,12 @@ impl AcpConnection {
         let out_tx = self.out_tx.clone();
         let subscribed_ref = Arc::clone(&self.subscribed_conductors);
         tokio::spawn(async move {
-            while let Ok(msg) = rx.recv().await {
+            loop {
+                let msg = match rx.recv().await {
+                    Ok(value) => value,
+                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(broadcast::error::RecvError::Closed) => break,
+                };
                 if let SessionBroadcast::AcpUpdate(update) = msg {
                     let notif = RpcNotification::new(
                         acp_method::SESSION_UPDATE,
@@ -754,7 +759,7 @@ impl AcpConnection {
                                 .collect()
                         };
                         let updated = conductor
-                            .set_fallback_targets(targets)
+                            .set_fallback_route(specs, targets)
                             .await
                             .map_err(RpcError::invalid_params)?;
                         self.engine.notify_state("sessions");
@@ -819,7 +824,12 @@ impl AcpConnection {
                     let mut rx = self.engine.subscribe_dashboard();
                     let out_tx = self.out_tx.clone();
                     tokio::spawn(async move {
-                        while let Ok(ev) = rx.recv().await {
+                        loop {
+                            let ev = match rx.recv().await {
+                                Ok(value) => value,
+                                Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                                Err(broadcast::error::RecvError::Closed) => break,
+                            };
                             // Forward Omni state/canonical events as `_omni/event` notifications;
                             // ACP `session/update` already streams separately for subscribed sessions.
                             if !matches!(ev, crate::engine::DashboardEvent::AcpStreamUpdate { .. })

@@ -1589,7 +1589,12 @@ impl OmniEngine {
         let mut rx = conductor.subscribe();
         let dash_tx = self.dashboard_tx.clone();
         tokio::spawn(async move {
-            while let Ok(msg) = rx.recv().await {
+            loop {
+                let msg = match rx.recv().await {
+                    Ok(value) => value,
+                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(broadcast::error::RecvError::Closed) => break,
+                };
                 match msg {
                     SessionBroadcast::CanonicalEvent(event) => {
                         let _ = dash_tx.send(DashboardEvent::SessionEvent { event });

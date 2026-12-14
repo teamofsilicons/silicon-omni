@@ -245,20 +245,35 @@ pub fn classify_error(text: &str) -> ErrorKind {
         "login",
         "signin",
         "401",
-    ]) || phrase(&["sign", "in"])
+    ]) || lowered.contains("(-32000)") || phrase(&["sign", "in"])
+        || phrase(&["not", "logged", "in"])
+        || phrase(&["invalid", "api", "key"])
+        || phrase(&["token", "expired"])
     {
         return ErrorKind::Auth;
     }
 
-    if has(&["ratelimit", "ratelimits", "limited", "quota", "429"])
+    if has(&["ratelimit", "ratelimits", "ratelimitexceeded", "usagelimitexceeded",
+        "limited", "quota", "429"])
+        || lowered.contains("(-32001)")
         || phrase(&["rate", "limit"])
         || phrase(&["usage", "limit"])
+        || phrase(&["limit", "reached"])
+        || phrase(&["hit", "your", "limit"])
+        || phrase(&["too", "many", "requests"])
+        || phrase(&["resource", "exhausted"])
+        || phrase(&["insufficient", "credits"])
     {
         return ErrorKind::Limit;
     }
 
-    if has(&["overload", "overloaded", "unavailable", "timeout", "502", "503"])
+    if has(&["overload", "overloaded", "unavailable", "timeout", "500", "502", "503",
+        "504", "econnreset", "econnrefused", "etimedout"])
         || phrase(&["timed", "out"])
+        || phrase(&["connection", "refused"])
+        || phrase(&["connection", "reset"])
+        || phrase(&["network", "error"])
+        || phrase(&["provider", "down"])
         || phrase(&["model", "not", "found"])
         || phrase(&["selected", "model"])
         || phrase(&["unrecognized", "model"])
@@ -481,5 +496,9 @@ mod tests {
         );
         assert_eq!(classify_error("upstream 503 overloaded"), ErrorKind::Unavailable);
         assert_eq!(classify_error("process panicked"), ErrorKind::Crash);
+        assert_eq!(classify_error("Invalid API key"), ErrorKind::Auth);
+        assert_eq!(classify_error("usageLimitExceeded"), ErrorKind::Limit);
+        assert_eq!(classify_error("RESOURCE_EXHAUSTED"), ErrorKind::Limit);
+        assert_eq!(classify_error("connection reset by peer"), ErrorKind::Unavailable);
     }
 }

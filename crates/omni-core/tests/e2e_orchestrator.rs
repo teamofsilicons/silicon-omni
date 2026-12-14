@@ -1468,3 +1468,214 @@ async fn pending_sign_in_keeps_daemon_awake_until_it_finishes() {
     assert!(slept, "Omni should sleep once no sign-in is pending");
     engine.shutdown().await;
 }
+
+#[tokio::test]
+async fn streams_failures_and_continues_one_turn_across_multiple_targets() {
+    let tmp = tempfile::tempdir().unwrap();
+    let engine = OmniEngine::open(OmniPaths::new(tmp.path().join("omni-home"))).unwrap();
+    let pkg = stage_mock_plugin_dir(tmp.path());
+    engine.install_plugin(pkg.to_str().unwrap()).await.unwrap();
+    for id in ["first", "backup", "removed"] {
+        engine
+            .create_account(id.into(), "mock".into(), None)
+            .unwrap();
+    }
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let conn = AcpConnection::new(Arc::clone(&engine), tx);
+    rpc_call(&conn, &mut rx, 1, "_omni/subscribe", json!({})).await;
+    let (session, _) = rpc_call(
+        &conn,
+        &mut rx,
+        2,
+        "session/new",
+        json!({
+            "cwd": tmp.path(), "mcpServers": [],
+            "_meta": {"omni": {"models": ["first/mock-setup-401", "removed/mock-fast"]}}
+        }),
+    )
+    .await;
+    let sid = session["sessionId"].as_str().unwrap();
+    let backups = [
+        "first/mock-limit-after-thought",
+        "first/mock-down-after-progress",
+        "backup/mock-fast",
+    ];
+    rpc_call(
+        &conn,
+        &mut rx,
+        3,
+        "session/set_config_option",
+        json!({
+            "sessionId": sid, "configId": "fallback_targets", "value": backups.join(",")
+        }),
+    )
+    .await;
+    let (result, mut notifications) = rpc_call(
+        &conn,
+        &mut rx,
+        4,
+        "session/prompt",
+        json!({
+            "sessionId": sid, "prompt": [{"type":"text", "text":"update the button"}]
+        }),
+    )
+    .await;
+    assert_eq!(result["stopReason"], "end_turn");
+    assert_eq!(result["_meta"]["omni"]["failover"]["to"], backups[2]);
+
+    // The independent event stream can deliver the final event after the RPC reply.
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while !notifications
+            .iter()
+            .any(|n| n["params"]["event"]["type"] == "turn_end")
+        {
+            notifications.push(serde_json::from_str(&rx.recv().await.unwrap()).unwrap());
+        }
+    })
+    .await
+    .unwrap();
+    let events: Vec<_> = notifications
+        .iter()
+        .filter(|n| n["method"] == "_omni/event" && n["params"]["kind"] == "session_event")
+        .map(|n| &n["params"]["event"])
+        .filter(|e| e["session_id"] == sid)
+        .collect();
+    let failures: Vec<_> = events.iter().filter(|e| e["type"] == "error").collect();
+    assert_eq!(failures.len(), 3);
+    for (failure, kind) in failures.iter().zip(["auth", "limit", "unavailable"]) {
+        assert_eq!(failure["kind"], kind);
+        assert_eq!(failure["retryable"], true);
+        assert_eq!(failure["account_id"], "first");
+        assert!(failure["message"].as_str().is_some_and(|m| !m.is_empty()));
+    }
+    let switches: Vec<_> = events.iter().filter(|e| e["kind"] == "failover").collect();
+    assert_eq!(switches.len(), 3);
+    for ((switch, failure), target) in switches.iter().zip(failures).zip(backups) {
+        assert_eq!(switch["detail"]["reason"], failure["message"]);
+        let to = &switch["detail"]["to"];
+        assert_eq!(
+            format!(
+                "{}/{}",
+                to["accountId"].as_str().unwrap(),
+                to["model"].as_str().unwrap()
+            ),
+            target
+        );
+    }
+    for ty in ["user", "tool_call", "tool_result", "turn_end"] {
+        assert_eq!(events.iter().filter(|e| e["type"] == ty).count(), 1, "{ty}");
+    }
+    assert!(events.iter().all(|e| e["turn"] == events[0]["turn"]));
+    let reply = events
+        .iter()
+        .find(|e| e["account_id"] == "backup" && e["type"] == "text")
+        .unwrap()["blocks"][0]["text"]
+        .as_str()
+        .unwrap();
+    assert!(
+        reply.contains("Continue the interrupted user request"),
+        "{reply}"
+    );
+    assert_eq!(reply.matches("update the button").count(), 1);
+    assert!(reply.contains("Saved progress.") && reply.contains("Updated PrimaryButton"));
+    let conductor = engine.load_session(sid).await.unwrap();
+    assert_eq!(
+        conductor
+            .meta_snapshot()
+            .await
+            .active_target
+            .unwrap()
+            .to_spec(),
+        backups[2]
+    );
+
+    // A cleared fallback must stay cleared, even when the old selectors still resolve.
+    rpc_call(
+        &conn,
+        &mut rx,
+        5,
+        "session/set_config_option",
+        json!({
+            "sessionId": sid, "configId":"route", "value":"first/mock-fail-429,backup/mock-fast"
+        }),
+    )
+    .await;
+    rpc_call(
+        &conn,
+        &mut rx,
+        6,
+        "session/set_config_option",
+        json!({
+            "sessionId": sid, "configId":"fallback_targets", "value":""
+        }),
+    )
+    .await;
+    let error = conductor
+        .prompt(vec![omni_protocol::AcpContentBlock::Text {
+            text: "next".into(),
+        }])
+        .await
+        .unwrap_err();
+    assert!(error.contains("429"));
+    let log = engine.read_session_events(sid, None).unwrap();
+    assert!(matches!(
+        log[log.len() - 2].payload,
+        EventPayload::Error {
+            retryable: false,
+            ..
+        }
+    ));
+    assert!(matches!(
+        log.last().unwrap().payload,
+        EventPayload::TurnEnd {
+            stop_reason: omni_protocol::TurnStopReason::Error,
+            ..
+        }
+    ));
+}
+
+#[tokio::test]
+async fn cancellation_reported_as_rpc_failure_does_not_start_backup() {
+    use omni_core::conductor::SessionBroadcast;
+    use omni_protocol::{AcpContentBlock, ModelTarget};
+    let tmp = tempfile::tempdir().unwrap();
+    let engine = OmniEngine::open(OmniPaths::new(tmp.path().join("omni-home"))).unwrap();
+    let pkg = stage_mock_plugin_dir(tmp.path());
+    engine.install_plugin(pkg.to_str().unwrap()).await.unwrap();
+    engine
+        .create_account("work".into(), "mock".into(), None)
+        .unwrap();
+    let session = engine
+        .create_session_full(
+            None,
+            None,
+            tmp.path().display().to_string(),
+            None,
+            Default::default(),
+            Default::default(),
+            Some(ModelTarget::parse_spec("work/mock-cancel-rpc").unwrap()),
+            vec![ModelTarget::parse_spec("work/mock-fast").unwrap()],
+            vec![],
+        )
+        .await
+        .unwrap();
+    let mut rx = session.subscribe();
+    let task = Arc::clone(&session);
+    let prompt = tokio::spawn(async move {
+        task.prompt(vec![AcpContentBlock::Text {
+            text: "slow".into(),
+        }])
+        .await
+    });
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !matches!(rx.recv().await.unwrap(), SessionBroadcast::AcpUpdate(_)) {}
+        session.cancel().await;
+        assert_eq!(prompt.await.unwrap().unwrap().stop_reason, "cancelled");
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        session.meta_snapshot().await.active_target.unwrap().model,
+        "mock-cancel-rpc"
+    );
+}

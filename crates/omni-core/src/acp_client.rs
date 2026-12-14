@@ -398,8 +398,30 @@ impl AcpClient {
             prompt,
             meta: None,
         };
-        self.send_request(acp_method::SESSION_PROMPT, &params, None)
-            .await
+        let result: SessionPromptResult = self
+            .send_request(acp_method::SESSION_PROMPT, &params, None)
+            .await?;
+        // Some adapters signal a failed turn in the result instead of a JSON-RPC error.
+        // Only inspect explicit failure signals, never the assistant's text.
+        match result.stop_reason.as_str() {
+            "error" | "failed" | "rate_limit" | "rate_limited" | "quota_exceeded"
+            | "usage_limit_reached" | "usage_limit_exceeded" | "limit_reached"
+            | "auth_required" | "unauthenticated" | "unauthorized"
+            | "provider_unavailable" | "unavailable" | "overloaded" => {
+                let detail = result.meta.as_ref().and_then(|meta| {
+                    meta.pointer("/error/message").or_else(|| meta.get("error"))?.as_str()
+                });
+                Err(AcpClientError::Rpc {
+                    method: acp_method::SESSION_PROMPT.into(),
+                    code: RpcError::INTERNAL_ERROR,
+                    message: match detail {
+                        Some(detail) => format!("{}: {detail}", result.stop_reason),
+                        None => result.stop_reason,
+                    },
+                })
+            }
+            _ => Ok(result),
+        }
     }
 
     /// Cancel an active prompt turn on the harness.

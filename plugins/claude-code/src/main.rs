@@ -2096,15 +2096,12 @@ async fn spawn_claude_proc(
         }
         if let Some(tx) = done_tx.lock().await.take() {
             let detail = stderr_tail.lock().await.join(" | ");
-            if detail.is_empty() {
-                let _ = tx.send(Ok(SessionPromptResult {
-                    stop_reason: "cancelled".into(),
-                    usage: None,
-                    meta: None,
-                }));
+            let message = if detail.is_empty() {
+                "claude exited unexpectedly".to_owned()
             } else {
-                let _ = tx.send(Err(RpcError::internal(format!("claude exited: {detail}"))));
-            }
+                format!("claude exited: {detail}")
+            };
+            let _ = tx.send(Err(RpcError::internal(message)));
         }
     });
 

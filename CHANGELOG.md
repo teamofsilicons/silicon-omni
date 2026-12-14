@@ -1,5 +1,11 @@
 # Changelog
 
+## v2.1.2 — 2026-12-14
+
+- Omni now discovers each account’s Codex models from the app server, including GPT-6.3 Astra where available and entries hidden from the Codex picker. It reads reasoning efforts, vision and fast mode from the catalog and preserves native `max` effort. A failed lookup falls back to the account’s cached catalog.
+- Ordered routes now continue after provider failures during startup, reasoning, or a partial response. Omni passes saved progress to the next target and asks it to verify unfinished actions. A cancellation stops the turn. Updated and cleared fallback lists take effect on retry, and healthy targets take priority over exhausted accounts.
+- Subscribers receive a classified `error` event for each failed attempt, a `meta` event with kind `failover` for each switch, and one `turn_end` per prompt. The TypeScript SDK README shows how to follow these events alongside `promptStream()`.
+
 ## v2.1.1 — 2026-12-06
 
 Google sign-in for the Antigravity plugin that works on remote servers, one Google sign-in per Omni account, and a daemon that stays awake while a sign-in waits for a person.
