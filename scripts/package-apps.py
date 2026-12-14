@@ -23,6 +23,33 @@ TARGETS = {
 }
 
 PLUGINS = ("claude-code", "codex", "antigravity", "opencode", "pi", "mock")
+LINUX_RUNNER_LIMIT = 128 * 1024 * 1024
+
+
+def package_linux_codex(codex: Path, runtime: dict) -> None:
+    """Fit the verified Codex runtime in the Linux runner's 128 MiB upload limit."""
+    archive = codex / "codex-package.tar.zst"
+    with tempfile.TemporaryDirectory(prefix="omni-codex-") as tmp:
+        original = Path(tmp) / "original.tar"
+        tools = Path(tmp) / "tools.tar"
+        subprocess.run(["zstd", "-qd", archive, "-o", original], check=True)
+        # Omni uses the app server over stdio. Only the optional voice stack
+        # is omitted. Copy the upstream executables and their modes unchanged.
+        with tarfile.open(original) as src, tarfile.open(tools, "w") as dest:
+            for member in src:
+                if member.name == "codex-resources/voice" or member.name.startswith("codex-resources/voice/"):
+                    continue
+                if not (member.isfile() or member.isdir()):
+                    raise ValueError(f"Unexpected Codex entry {member.name!r}")
+                dest.addfile(member, src.extractfile(member) if member.isfile() else None)
+        subprocess.run(
+            ["zstd", "-qf", "--ultra", "-22", "-T2", "--long=27", tools, "-o", archive],
+            check=True,
+        )
+    runtime["upstreamSha256"] = runtime["sha256"]
+    with archive.open("rb") as fh:
+        runtime["sha256"] = hashlib.file_digest(fh, "sha256").hexdigest()
+    (codex / "codex-release.json").write_text(json.dumps(runtime, separators=(",", ":")))
 
 
 def load_checksums(path: Path) -> dict[str, str]:
@@ -72,6 +99,8 @@ def extract_verified_archive(archive: Path, destination: Path) -> None:
             raise ValueError(f"Codex checksum mismatch in {archive.name}")
     if not archive.name.endswith(f'-{runtime["target"].replace("linux-musl", "linux-gnu")}.tar.gz'):
         raise ValueError(f"Wrong Codex platform in {archive.name}")
+    if runtime["target"].endswith("-linux-musl"):
+        package_linux_codex(codex, runtime)
 
     (destination / "omni").chmod(0o755)
     for plugin in PLUGINS:
@@ -140,6 +169,8 @@ def main() -> None:
             check=True,
         )
 
+    if args.target and args.target.startswith("linux-") and args.output.stat().st_size > LINUX_RUNNER_LIMIT:
+        parser.error(f"{args.output} exceeds the Silicon Apps Linux runner's 128 MiB limit")
     print(f"Packed Silicon Apps bundle -> {args.output}")
 
 

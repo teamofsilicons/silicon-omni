@@ -199,9 +199,12 @@ async fn package_version(root: &Path) -> Option<Version> {
 }
 
 // Release packaging runs natively on each supported platform.
-pub async fn bundle(dir: &Path) -> Result<()> {
+pub async fn bundle(dir: &Path, upstream: Option<&Path>) -> Result<()> {
     let client = client()?;
-    let release = Release::latest(&client).await?;
+    let release = match upstream {
+        Some(path) => Release::from_github(&serde_json::from_slice(&fs::read(path)?)?)?,
+        None => Release::latest(&client).await?,
+    };
     let archive = release.download(&client, dir).await?;
     let staged = release.extract(archive.path(), dir)?;
     ensure!(

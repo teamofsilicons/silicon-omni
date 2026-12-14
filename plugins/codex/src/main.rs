@@ -77,7 +77,9 @@ async fn main() -> std::io::Result<()> {
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(String::as_str) == Some("--bundle-codex") {
         let dir = args.get(2).ok_or_else(|| std::io::Error::other("missing destination"))?;
-        return runtime::bundle(Path::new(dir)).await.map_err(std::io::Error::other);
+        return runtime::bundle(Path::new(dir), args.get(3).map(Path::new))
+            .await
+            .map_err(std::io::Error::other);
     }
     if args.iter().any(|a| a == "--acp-bridge") {
         run_acp_bridge(&args).await

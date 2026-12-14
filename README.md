@@ -21,6 +21,8 @@ cargo install silicon-omni-cli
 
 GitHub and Silicon Apps releases include the latest stable [Codex CLI](https://github.com/openai/codex/releases/latest) available at build time. The package includes the matching `codex-code-mode-host`, exec server, ripgrep and Linux sandbox helper. Omni verifies the package checksum, platform, version and helpers before activating the whole directory under `~/.cache/silicon-omni/codex/`. The bundled copy installs offline. While active, the plugin checks for stable updates daily and retries failed checks after an hour. Updates apply to new Codex processes and leave active sessions and global CLI installations alone.
 
+The Silicon Apps Linux package omits optional Codex voice resources to fit the registry’s 128 MiB validation limit. It includes every tool executable. Release maintainers need `zstd` to run `scripts/package-apps.py` for Linux. The script checks the upstream SHA-256 before repacking and records both checksums in `codex-release.json`. GitHub archives and plugin updates use the full upstream package.
+
 When upgrading from 2.1.3, update the daemon and the Codex plugin together and restart the daemon. A plugin under `~/.omni/plugins/codex/` takes precedence over the one beside the binary. Check the active plugin version with `omni plugin list`. On Linux, sandboxed sessions also need the host to permit bubblewrap user namespaces. Omni keeps the requested permission policy if the sandbox cannot start.
 
 Set `OMNI_CODEX_AUTO_UPDATE=0` in the daemon environment to disable update checks. Set `OMNI_CODEX_BIN` to an absolute executable path to bypass runtime management. Unbundled development builds use `codex` from `PATH`.

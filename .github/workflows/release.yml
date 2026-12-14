@@ -67,9 +67,11 @@ jobs:
             chmod 0755 "$stage/plugins/$plugin/omni-plugin-$plugin"
           done
 
-          # Stage and run the official stable native Codex CLI before publishing.
+          # Avoid the shared runner's anonymous API limit. Keep the workflow
+          # token out of the plugin and the downloaded Codex processes.
+          GH_TOKEN="${{ github.token }}" gh api repos/openai/codex/releases/latest > "$RUNNER_TEMP/codex-upstream.json"
           codex="$stage/plugins/codex/omni-plugin-codex"
-          "$codex" --bundle-codex "$stage/plugins/codex"
+          "$codex" --bundle-codex "$stage/plugins/codex" "$RUNNER_TEMP/codex-upstream.json"
           python3 scripts/test-codex-tools.py "$codex"
 
           # Verify bundled plugin discovery from staged directory
