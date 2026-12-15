@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { InvokeCommand, LambdaClient } from "@aws-sdk/client-lambda"
 import { aws, embeddingFunction } from "./marketplace-aws"
 import { PLUGINS_REGISTRY } from "./omni-data"
@@ -22,11 +23,17 @@ function conceptFor(query: string) {
 
 type Scores = Record<string, number>
 
+function searchableMetadata(p: Plugin) {
+  return { visibility: "public", id: p.id, name: p.name, description: p.description, publisher: p.repository ? p.owner.name : p.owner.id, terms: terms(p) }
+}
+
+export function metadataHash(plugin: Plugin) {
+  return createHash("sha256").update(JSON.stringify(searchableMetadata(plugin))).digest("hex")
+}
+
 export async function indexPublic(plugins: Plugin[], concept?: string): Promise<Scores> {
   if (!lambda || !embeddingFunction) return {}
-  const docs = plugins.filter((p) => p.visibility !== "private").map((p) => ({
-    visibility: "public", id: p.id, name: p.name, description: p.description, publisher: p.owner.id, terms: terms(p),
-  }))
+  const docs = plugins.filter((p) => p.visibility !== "private").map(searchableMetadata)
   const scores: Scores = {}
   const signal = AbortSignal.timeout(4500)
   for (let start = 0; start < docs.length; start += 100) {
@@ -59,9 +66,11 @@ export async function rankPlugins(visible: Plugin[], query: string) {
   if (concept) {
     // Release metadata is public. Keep its precomputed cosine similarities
     // usable during a storage outage and for local browsing without credentials.
-    const cached = (releaseScores as Record<string, Scores>)[concept] ?? {}
+    const cached = (releaseScores.scores as Record<string, Scores>)[concept] ?? {}
+    const fingerprints: Record<string, string> = releaseScores.documents
     const pending = visible.filter((plugin) => {
-      if (plugin.owner.type !== "repository" || plugin.visibility || !Object.hasOwn(cached, plugin.id)) return true
+      if (!plugin.repository || plugin.visibility || !Object.hasOwn(cached, plugin.id) ||
+          fingerprints[plugin.id] !== metadataHash(plugin)) return true
       scores[plugin.id] = cached[plugin.id]
       return false
     })

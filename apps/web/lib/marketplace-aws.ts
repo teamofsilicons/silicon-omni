@@ -7,7 +7,7 @@ const role = process.env.OMNI_STORE_ROLE_ARN || (production && "arn:aws:iam::234
 export const storeBucket = process.env.OMNI_STORE_BUCKET || (production && "omni-plugin-store-234951665042-us-east-1")
 export const embeddingFunction = process.env.OMNI_EMBED_FUNCTION || (production && "omni-plugin-store-embed")
 export const aws = {
-  region: process.env.OMNI_AWS_REGION || "us-east-1",
+  region: process.env.OMNI_STORE_REGION || "us-east-1",
   maxAttempts: 2,
   ...(role ? { credentials: awsCredentialsProvider({ roleArn: role, clientConfig: { region: "us-east-1" } }) } : {}),
 }

@@ -40,15 +40,14 @@ export default async function PluginsPage({ searchParams }: { searchParams: Prom
       </div>
 
       <section aria-label="Plugin results">
-        {degraded && <p className="catalog-note">Community listings are temporarily unavailable. Official plugins are available below.</p>}
+        {degraded && <p className="catalog-note">Some listings are temporarily unavailable. Please try again later.</p>}
         {weak && plugins.length > 0 && <p className="catalog-note">Only loosely related plugins found.</p>}
         {plugins.length === 0 ? (
           <p>{query ? `No plugin matches “${query}”. Try a different name or provider.` : "No plugins have been published yet."}</p>
         ) : (
           <div className="grid-3">
             {plugins.map((plugin) => {
-              const official = plugin.owner.type === "repository"
-              const info = official && PLUGINS_REGISTRY.find((p) => p.id === plugin.id)
+              const info = plugin.repository && PLUGINS_REGISTRY.find((p) => p.id === plugin.id)
               return (
                 <article className="cat-card" key={plugin.id}>
                   <div className="catalog-title">
@@ -56,8 +55,9 @@ export default async function PluginsPage({ searchParams }: { searchParams: Prom
                     <span className="pill">v{latestVersion(plugin)}</span>
                   </div>
                   <p className="catalog-by">
-                    {official && <span className="pill pill-accent">Official</span>}
-                    {plugin.owner.name}{!official && <code>{plugin.owner.id}</code>}
+                    {plugin.repository
+                      ? <a href={`https://github.com/${plugin.owner.id}`}>{plugin.owner.name}</a>
+                      : <>{plugin.owner.name} <code>{plugin.owner.id}</code></>}
                   </p>
                   <p className="catalog-description">{info ? info.summary : plugin.description}</p>
                   <CopyCommand text={`omni add ${plugin.id}`} />

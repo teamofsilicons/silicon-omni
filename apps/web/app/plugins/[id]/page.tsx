@@ -35,8 +35,9 @@ export default async function PluginPage({ params }: Props) {
         <h1>{plugin.name}</h1>
         <p>{plugin.description}</p>
         <p>
-          Published by <strong>{plugin.owner.name}</strong> <span className="pill">{plugin.owner.type}</span>{" "}
-          <code>{plugin.owner.id}</code>
+          Published by {plugin.repository
+            ? <a href={`https://github.com/${plugin.owner.id}`}>{plugin.owner.name}</a>
+            : <><strong>{plugin.owner.name}</strong> <code>{plugin.owner.id}</code></>}
         </p>
       </div>
 
@@ -75,7 +76,7 @@ export default async function PluginPage({ params }: Props) {
                       {version}
                     </td>
                     <td>{entry.published_at.slice(0, 10)}</td>
-                    <td className="mono">{entry.published_by.id}</td>
+                    <td className="mono">{plugin.repository ? plugin.owner.name : entry.published_by.id}</td>
                     <td>
                       {Object.entries(entry.targets).map(([target, build]) => (
                         <span className="pill" key={target} style={{ marginRight: "0.35rem" }}>

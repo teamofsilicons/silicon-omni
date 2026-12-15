@@ -1,6 +1,7 @@
 import { fileURLToPath } from "node:url"
 
 export default {
+  serverExternalPackages: ["@aws-sdk/client-s3", "@aws-sdk/s3-request-presigner", "@aws-sdk/client-lambda"],
   outputFileTracingRoot: fileURLToPath(new URL(".", import.meta.url)),
   turbopack: { root: fileURLToPath(new URL(".", import.meta.url)) },
   async headers() {

@@ -23,7 +23,7 @@ const MAX_INVITES = 200
 
 export type Owner =
   | { type: "carbon" | "silicon"; uuid: string; id: string; name: string }
-  | { type: "organization" | "repository"; id: string; name: string }
+  | { type: "organization"; id: string; name: string }
 
 export interface PluginVersion {
   published_at: string
@@ -36,6 +36,7 @@ export interface Plugin {
   name: string
   description: string
   owner: Owner
+  repository?: string
   /** Absent means public. A private plugin is readable only by its owner's team and the invited accounts. */
   visibility?: "private"
   access?: { uuid: string; id: string }[]
@@ -90,11 +91,15 @@ async function readIndex(): Promise<{ index: StoreIndex; revision: string | null
     if (missing(error)) return empty
     // Avoid sending AWS responses, claims, bucket names or credentials to clients.
     const name = error instanceof Error ? error.name : ""
+    const status = (error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode
     const cause = name === "InvalidIdentityToken" ? "identity" :
+      name === "PermanentRedirect" || status === 301 ? "region" :
+      name === "TypeError" ? "client" : name === "ReferenceError" ? "runtime" :
+      name === "SignatureDoesNotMatch" || status === 403 ? "forbidden" :
       name === "AccessDenied" ? "access" : name === "NoSuchBucket" ? "bucket" :
       name === "VercelOidcTokenError" || name === "CredentialsProviderError" ? "credentials" :
-      name === "SyntaxError" ? "index" : "unavailable"
-    throw new StoreError(503, "store_" + cause, "Community storage is temporarily unavailable.")
+      name === "SyntaxError" ? "index" : status ? "request" : "unavailable"
+    throw new StoreError(503, "store_" + cause, "Plugin storage is temporarily unavailable.")
   }
 }
 
@@ -187,7 +192,8 @@ export function summary(plugin: Plugin) {
   const version = latestVersion(plugin)!
   return {
     id, name, description, visibility, version,
-    publisher: owner.id,
+    publisher: plugin.repository ? owner.name : owner.id,
+    ...(plugin.repository ? { repository: plugin.repository } : {}),
     owner: { type: owner.type, id: owner.id, name: owner.name },
     targets: Object.keys(plugin.versions[version].targets).sort(),
   }
@@ -224,7 +230,7 @@ async function canRead(plugin: Plugin, viewer: Viewer | undefined, teams: () => 
 // the community publisher API, nor do they claim a Silicon account identity.
 const REPO = "teamofsilicons/silicon-omni"
 type Release = { date: string; plugins: Record<string, { name: string; description: string; targets: Record<string, { sha256: string; size: number }> }> }
-function officialPlugins(): Record<string, Plugin> {
+export function officialPlugins(): Record<string, Plugin> {
   if ((devStoreDir() && process.env.OMNI_STORE_SKIP_RELEASES === "1") || process.env.OMNI_FIRST_PARTY_ORG) return {}
   const official: Record<string, Plugin> = {}
   const catalog: Record<string, Release> = releases
@@ -236,11 +242,12 @@ function officialPlugins(): Record<string, Plugin> {
         [platform, { ...build, key: `omni-plugin-${id}-v${version}-${platform}.tar.gz` }]))
       official[id] = {
         id, name: listing.name, description: listing.description,
-        owner: { type: "repository", id: REPO, name: "Team of Silicons" },
+        owner: { type: "organization", id: "teamofsilicons", name: "Team of Silicons" },
+        repository: REPO,
         created_at: official[id]?.created_at ?? date, updated_at: date,
         versions: {
           ...official[id]?.versions,
-          [version]: { published_at: date, published_by: { id: REPO }, targets },
+          [version]: { published_at: date, published_by: { id: "teamofsilicons" }, targets },
         },
       }
     }
@@ -288,7 +295,7 @@ export async function resolveDownload(id: string, target: string, version: strin
   if (!chosen || !build) {
     throw new StoreError(404, "no_build", `\`${id}\`${version ? ` ${version}` : ""} has no build for ${target}.`)
   }
-  const url = plugin.owner.type === "repository"
+  const url = plugin.repository === REPO
     ? `https://github.com/${REPO}/releases/download/v${chosen}/${build.key}`
     : await blobUrl(build.key, origin)
   return { id, version: chosen, target, sha256: build.sha256, size: build.size, url }
