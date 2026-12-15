@@ -473,20 +473,30 @@ async fn main() -> Result<()> {
 
         Commands::Search { query, json } => {
             let session = silicon_accounts::session_token(&paths);
-            let plugins = omni_core::plugin_store::search(query.as_deref(), session.as_deref())
+            let page = omni_core::plugin_store::search(query.as_deref(), session.as_deref())
                 .await
                 .map_err(anyhow::Error::msg)?;
             if json {
-                println!("{}", serde_json::to_string_pretty(&plugins)?);
-            } else if plugins.is_empty() {
-                println!("No matching plugins.");
-            } else {
-                for p in plugins {
-                    let private = if p.visibility == "private" { " [private]" } else { "" };
-                    println!("{}  v{}  {}  by {}{}\n  {}\n  omni add {}",
-                        p.id, p.version, p.name, p.publisher, private, p.description, p.id);
-                }
+                println!("{}", serde_json::to_string_pretty(&page.plugins)?);
+                return Ok(());
             }
+            if page.plugins.is_empty() {
+                println!("No matching plugins.");
+            } else if page.weak {
+                println!("Only loosely related plugins found.");
+            }
+            for p in page.plugins {
+                let private = if p.visibility == "private" { " [private]" } else { "" };
+                println!(
+                    "{}  v{}  {}  by {}{}\n  {}\n  omni add {}",
+                    p.id, p.version, p.name, p.publisher, private, p.description, p.id
+                );
+            }
+            let store = omni_core::plugin_store::store_url();
+            println!("\nDidn't find what you were looking for? Create your own plugin.");
+            println!("  Authoring guide  {store}/docs/plugins");
+            println!("  Publish          {store}/docs/plugins#publish");
+            println!("  omni publish ./my-plugin");
             Ok(())
         }
 

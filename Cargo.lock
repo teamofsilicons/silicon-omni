@@ -1029,7 +1029,7 @@ dependencies = [
 
 [[package]]
 name = "omni-core"
-version = "2.2.0"
+version = "2.2.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1057,7 +1057,7 @@ dependencies = [
 
 [[package]]
 name = "omni-dashboard"
-version = "2.2.0"
+version = "2.2.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -1074,7 +1074,7 @@ dependencies = [
 
 [[package]]
 name = "omni-plugin-antigravity"
-version = "2.2.0"
+version = "2.2.1"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1089,7 +1089,7 @@ dependencies = [
 
 [[package]]
 name = "omni-plugin-claude-code"
-version = "2.2.0"
+version = "2.2.1"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1103,7 +1103,7 @@ dependencies = [
 
 [[package]]
 name = "omni-plugin-codex"
-version = "2.2.0"
+version = "2.2.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1126,7 +1126,7 @@ dependencies = [
 
 [[package]]
 name = "omni-plugin-mock"
-version = "2.2.0"
+version = "2.2.1"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1140,7 +1140,7 @@ dependencies = [
 
 [[package]]
 name = "omni-plugin-opencode"
-version = "2.2.0"
+version = "2.2.1"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1155,7 +1155,7 @@ dependencies = [
 
 [[package]]
 name = "omni-plugin-pi"
-version = "2.2.0"
+version = "2.2.1"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1170,7 +1170,7 @@ dependencies = [
 
 [[package]]
 name = "omni-plugin-sdk"
-version = "2.2.0"
+version = "2.2.1"
 dependencies = [
  "async-trait",
  "omni-protocol",
@@ -1183,7 +1183,7 @@ dependencies = [
 
 [[package]]
 name = "omni-protocol"
-version = "2.2.0"
+version = "2.2.1"
 dependencies = [
  "chrono",
  "serde",
@@ -1703,7 +1703,7 @@ dependencies = [
 
 [[package]]
 name = "silicon-omni-cli"
-version = "2.2.0"
+version = "2.2.1"
 dependencies = [
  "anyhow",
  "clap",

@@ -107,7 +107,12 @@ pub struct SearchResult {
     pub targets: Vec<String>,
 }
 
-pub async fn search(query: Option<&str>, token: Option<&str>) -> Result<Vec<SearchResult>, String> {
+pub struct SearchPage {
+    pub plugins: Vec<SearchResult>,
+    pub weak: bool,
+}
+
+pub async fn search(query: Option<&str>, token: Option<&str>) -> Result<SearchPage, String> {
     let request = http()?
         .get(format!("{}/api/plugins", store_url()))
         .query(&[("q", query.unwrap_or_default())]);
@@ -123,7 +128,8 @@ pub async fn search(query: Option<&str>, token: Option<&str>) -> Result<Vec<Sear
             return Err("invalid plugin metadata".into());
         }
     }
-    Ok(plugins)
+    let weak = result["weak"].as_bool().unwrap_or(false);
+    Ok(SearchPage { plugins, weak })
 }
 
 const MAX_UNPACKED: u64 = 512 * 1024 * 1024;

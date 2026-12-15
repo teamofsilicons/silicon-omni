@@ -1,5 +1,9 @@
 # Changelog
 
+## v2.2.1 — 2026-12-15
+
+- Human-readable plugin search results link directly to the authoring and publishing guides, including when there are no strong matches. The JSON array stays unchanged.
+
 ## v2.2.0 — 2026-12-15
 
 - New installations start empty. Run `omni search`, `omni search <query> --json` and `omni add <id>[@version]`. Use `omni plugin list` for installed plugins.
