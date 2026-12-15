@@ -1,131 +1,85 @@
 "use client"
 
-import { List, X } from "@phosphor-icons/react"
+import { ArrowUpRight, List, X } from "@phosphor-icons/react"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
-import { useEffect, useState } from "react"
+import { useEffect, useRef } from "react"
 import { Mark } from "./mark"
 
-const HERE = [
-  { href: "/", label: "Overview" },
-  { href: "/routing", label: "Routing & Categories" },
-  { href: "/plugins", label: "Plugins" },
-  { href: "/docs", label: "Docs" },
+const links = [
+  ["/", "Overview"],
+  ["/power-users", "Power users"],
+  ["/plugins", "Plugins"],
+  ["/routing", "Routing"],
+  ["/docs", "Docs"],
 ]
+const repo = "https://github.com/teamofsilicons/silicon-omni"
 
-const AWAY = [
-  { href: "/categories.json", label: "categories.json" },
-  { href: "https://github.com/teamofsilicons/silicon-omni", label: "GitHub", external: true },
-]
+function Wordmark() {
+  return <Link className="omni-wordmark" href="/" aria-label="Silicon Omni home">
+    <Mark h={12} />
+    <span>Silicon <span>Omni</span></span>
+  </Link>
+}
 
 export function Chrome({ children }: { children: React.ReactNode }) {
   const pathname = usePathname()
-  const [open, setOpen] = useState(false)
+  const menu = useRef<HTMLDetailsElement>(null)
+  useEffect(() => { menu.current?.removeAttribute("open") }, [pathname])
 
-  useEffect(() => {
-    setOpen(false)
-  }, [pathname])
-
-  const isHere = (href: string) =>
-    href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`)
+  const pages = links.map(([href, label]) => (
+    <Link key={href} href={href} aria-current={
+      pathname === href || (href !== "/" && pathname.startsWith(href + "/")) ? "page" : undefined
+    }>{label}</Link>
+  ))
+  const github = <a href={repo}>GitHub <ArrowUpRight aria-hidden size={14} /></a>
 
   return (
     <>
-      <a className="skip" href="#start">
-        Skip to content
-      </a>
-
-      <header className="topbar">
-        <Link className="brand" href="/">
-          <Mark h={14} ramp />
-          <span>silicon omni</span>
-          <span className="brand-version">v2 · acp</span>
-        </Link>
-
-        <nav className="nav" aria-label="Primary">
-          <div className="strip">
-            {HERE.map((place) => (
-              <Link
-                key={place.href}
-                href={place.href}
-                {...(isHere(place.href)
-                  ? { "data-here": "", "aria-current": "page" as const }
-                  : {})}
-              >
-                {place.label}
-              </Link>
-            ))}
+      <a className="skip" href="#start">Skip to content</a>
+      <header className="omni-bar">
+        <div className="omni-wrap">
+          <Wordmark />
+          <nav aria-label="Primary">{pages}</nav>
+          <div className="omni-actions">
+            {github}
+            <Link className="omni-btn primary" href="/#get-started">Get started</Link>
+            <details ref={menu} onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                menu.current?.removeAttribute("open")
+                menu.current?.querySelector("summary")?.focus()
+              }
+            }} onBlur={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false
+            }}>
+              <summary aria-label="Navigation menu"><List size={23} /><X size={23} /></summary>
+              <nav aria-label="Mobile" onClick={() => menu.current?.removeAttribute("open")}>
+                {pages}
+                {github}
+              </nav>
+            </details>
           </div>
-          <span className="strip-seam" aria-hidden />
-          {AWAY.map((place) => (
-            <a
-              key={place.href}
-              className="away"
-              href={place.href}
-              {...(place.external ? { target: "_blank", rel: "noreferrer" } : {})}
-            >
-              {place.label}
-            </a>
-          ))}
-        </nav>
-
-        <button
-          type="button"
-          className="burger"
-          onClick={() => setOpen((o) => !o)}
-          aria-expanded={open}
-          aria-controls="pocket"
-          aria-label={open ? "Close menu" : "Open menu"}
-        >
-          {open ? <X size={16} weight="bold" /> : <List size={16} weight="bold" />}
-        </button>
+        </div>
       </header>
-
-      <div id="pocket" className={`pocket${open ? " open" : ""}`} hidden={!open}>
-        {HERE.map((place) => (
-          <Link
-            key={place.href}
-            href={place.href}
-            {...(isHere(place.href)
-              ? { "data-here": "", "aria-current": "page" as const }
-              : {})}
-          >
-            {place.label}
-          </Link>
-        ))}
-        <span className="pocket-seam" aria-hidden />
-        {AWAY.map((place) => (
-          <a
-            key={place.href}
-            href={place.href}
-            {...(place.external ? { target: "_blank", rel: "noreferrer" } : {})}
-          >
-            {place.label}
-          </a>
-        ))}
-      </div>
-
       <main id="start">{children}</main>
-
-      <footer className="end">
-        <div className="row">
-          <span>silicon omni</span>
-          <Link href="/routing">routing workbench</Link>
-          <Link href="/plugins">plugin store</Link>
-          <Link href="/docs">documentation</Link>
-          <a href="/categories.json">categories.json</a>
-          <a href="/registry.json">registry.json</a>
-          <a href="/health">health</a>
-          <a
-            href="https://github.com/teamofsilicons/silicon-omni"
-            target="_blank"
-            rel="noreferrer"
-          >
-            github
-          </a>
-          <a href="https://teamofsilicons.com" target="_blank" rel="noreferrer">
-            team of silicons
-          </a>
+      <footer className="omni-footer">
+        <div className="omni-wrap">
+          <Wordmark />
+          <div><strong>Explore</strong>{pages}</div>
+          <div>
+            <strong>Build</strong>
+            <Link href="/power-users#fallback">Configure fallbacks</Link>
+            <Link href="/docs/plugins">Create a plugin</Link>
+            <a href={repo + "/tree/main/sdk/ts"}>TypeScript SDK</a>
+            {github}
+          </div>
+          <div>
+            <strong>Resources</strong>
+            <a href="/categories.json">categories.json</a>
+            <a href="/registry.json">registry.json</a>
+            <a href="/health">Health</a>
+            <a href="https://teamofsilicons.com">Team of Silicons <ArrowUpRight aria-hidden size={13} /></a>
+          </div>
         </div>
       </footer>
     </>
