@@ -1,0 +1,167 @@
+#!/usr/bin/env python3
+"""Omni plugin control and ACP transport. Edit integration.py instead."""
+import copy
+import getpass
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import threading
+import uuid
+
+# Keep print() calls in integrations off the JSON-RPC stream.
+wire, sys.stdout = sys.stdout, sys.stderr
+sys.dont_write_bytecode = True
+if sys.version_info < (3, 9):
+    sys.exit("This plugin requires Python 3.9 or newer.")
+from integration import MODEL, REQUIRES_API_KEY, respond
+
+EXE = str(Path(__file__).resolve())
+LOCK = threading.RLock()
+sessions = {}
+pending = {}
+
+
+def send(**message):
+    with LOCK:
+        print(json.dumps({"jsonrpc": "2.0", **message}), file=wire, flush=True)
+
+
+def fail(request_id, code, message):
+    send(id=request_id, error={"code": code, "message": message})
+
+
+def key_file(account_dir):
+    return Path(account_dir) / "__ID__.key"
+
+
+def key_for(account_dir):
+    if REQUIRES_API_KEY:
+        try:
+            return key_file(account_dir).read_text(encoding="utf-8").strip()
+        except FileNotFoundError:
+            return None
+
+
+def control(method, p):
+    if method == "plugin/ping":
+        return {"pong": True}
+    if method == "plugin/health":
+        return {"ready": True, "harnessInstalled": True, "harnessPath": EXE,
+                "harnessVersion": "Python " + sys.version.split()[0]}
+    if method == "plugin/actions":
+        return {"actions": []}
+    if method == "models/list":
+        return {"models": [{"id": MODEL, "name": MODEL}]}
+    if method == "auth/methods":
+        return {"methods": [{"slot": "provider", "methodId": "api_key",
+                             "kind": "api_key", "label": "API key"}] if REQUIRES_API_KEY else []}
+    if method == "auth/start" and REQUIRES_API_KEY:
+        return {"kind": "form", "step_id": "key", "title": "Enter your API key",
+                "fields": [{"name": "api_key", "label": "API key", "kind": "secret"}]}
+    if method == "auth/submit" and REQUIRES_API_KEY:
+        key = p["payload"].get("api_key", "").strip()
+        if p["stepId"] != "key" or not key:
+            raise ValueError
+        path = key_file(p["accountDir"])
+        # Create privately (0600), then atomically replace only this account's key.
+        with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", encoding="utf-8", delete=False) as f:
+            f.write(key)
+        os.replace(f.name, path)
+        return {"kind": "done", "status": "authenticated"}
+    if method == "auth/logout":
+        if REQUIRES_API_KEY:
+            key_file(p["accountDir"]).unlink(missing_ok=True)
+        return {"ok": True}
+    if method in ("auth/status", "limits/get"):
+        ready = not REQUIRES_API_KEY or bool(key_for(p["accountDir"]))
+        if method == "limits/get":
+            return {"authenticated": ready, "meters": []}
+        status = "authenticated" if ready else "unauthenticated"
+        return {"status": status, "slots": [{"slot": "provider", "status": status}]}
+    if method == "session/prepare_spawn":
+        return {"command": EXE, "args": ["--acp"], "cwd": p["cwd"],
+                "env": {"OMNI_PLUGIN_ACCOUNT_DIR": p["accountDir"]}, "systemPromptApplied": True}
+    raise NotImplementedError
+
+
+def answer(request_id, sid, prompt, history):
+    try:
+        key = key_for(os.environ["OMNI_PLUGIN_ACCOUNT_DIR"])
+        if REQUIRES_API_KEY and not key:
+            raise PermissionError
+        result = respond(prompt, history, key)
+        if not isinstance(result, str):
+            raise TypeError
+    except Exception as error:
+        with LOCK:
+            if pending.get(sid) == request_id:
+                del pending[sid]
+                fail(request_id, -32603, "Integration failed (" + type(error).__name__ + "). Check auth and integration.py.")
+        return
+    with LOCK:
+        if pending.get(sid) != request_id:
+            return
+        del pending[sid]
+        sessions[sid].extend([{"role": "user", "content": prompt},
+                              {"role": "assistant", "content": result}])
+        send(method="session/update", params={"sessionId": sid, "update": {
+            "sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": result}}})
+        send(id=request_id, result={"stopReason": "end_turn"})
+
+
+def acp(request_id, method, p):
+    if method == "initialize":
+        return {"protocolVersion": 1, "agentCapabilities": {"systemPrompt": {
+            "append": True, "mode": {"override": True}}}, "authMethods": []}
+    if method == "session/new":
+        sid = uuid.uuid4().hex
+        system = p.get("systemPrompt")
+        if isinstance(system, dict):
+            system = system.get("text")
+        sessions[sid] = [{"role": "system", "content": system}] if system else []
+        return {"sessionId": sid, "configOptions": []}
+    if method == "session/prompt":
+        sid = p["sessionId"]
+        parts = [b["text"] for b in p["prompt"] if b.get("type") == "text"]
+        if not parts or len(parts) != len(p["prompt"]) or sid not in sessions or sid in pending:
+            raise ValueError
+        pending[sid] = request_id
+        threading.Thread(target=answer, daemon=True, args=(
+            request_id, sid, "\n".join(parts), copy.deepcopy(sessions[sid]))).start()
+        return None  # The worker sends the response. Cancellation discards late results.
+    raise NotImplementedError
+
+
+def serve(harness):
+    for line in sys.stdin.buffer:
+        request_id = None
+        try:
+            req = json.loads(line)
+            method, p = req["method"], req.get("params") or {}
+            with LOCK:
+                if "id" not in req:
+                    if harness and method == "session/cancel":
+                        cancelled = pending.pop(p["sessionId"], None)
+                        if cancelled is not None:
+                            send(id=cancelled, result={"stopReason": "cancelled"})
+                    continue
+                request_id = req["id"]
+                result = acp(request_id, method, p) if harness else control(method, p)
+                if result is not None:
+                    send(id=request_id, result=result)
+        except NotImplementedError:
+            fail(request_id, -32601, "Unsupported method")
+        except (KeyError, TypeError, ValueError):
+            fail(request_id, -32602, "Invalid request. This starter accepts text prompts.")
+        except Exception:
+            fail(request_id, -32603, "Plugin operation failed")
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["--test"]:
+        key = getpass.getpass("Temporary API key: ") if REQUIRES_API_KEY else None
+        print(respond(" ".join(sys.argv[2:]) or "Hello", [], key), file=wire)
+    else:
+        serve("--acp" in sys.argv)

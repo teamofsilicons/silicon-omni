@@ -15,6 +15,7 @@ use serde_json::{Map, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 
+mod init;
 mod silicon_accounts;
 
 #[derive(Parser)]
@@ -61,6 +62,15 @@ enum Commands {
     Plugin {
         #[command(subcommand)]
         action: PluginCmd,
+    },
+    /// Create a working Python 3.9+ plugin with an offline example
+    #[command(long_about = "Create a working Python 3.9+ plugin. With a name, create a new subfolder. With no name, use the current empty folder if its name is a valid plugin id, otherwise create ./my-plugin. Existing files are never replaced. Nothing is installed or published.")]
+    Init {
+        /// New folder and store id, for example my-plugin
+        name: Option<String>,
+        /// Print the generated id, path, files and runtime as JSON
+        #[arg(long)]
+        json: bool,
     },
     /// Browse plugins available to install. Filter by id, name, description or publisher.
     Search {
@@ -471,6 +481,8 @@ async fn main() -> Result<()> {
             Ok(())
         }
 
+        Commands::Init { name, json } => init::init(name, json),
+
         Commands::Search { query, json } => {
             let session = silicon_accounts::session_token(&paths);
             let page = omni_core::plugin_store::search(query.as_deref(), session.as_deref())
@@ -481,7 +493,7 @@ async fn main() -> Result<()> {
                 return Ok(());
             }
             if page.degraded {
-                eprintln!("Community listings are temporarily unavailable. Showing official results only.");
+                eprintln!("Some listings are temporarily unavailable. Please try again later.");
             }
             if page.plugins.is_empty() {
                 println!("No matching plugins.");
@@ -490,13 +502,29 @@ async fn main() -> Result<()> {
             }
             for p in page.plugins {
                 let private = if p.visibility == "private" { " [private]" } else { "" };
-                println!(
-                    "{}  v{}  {}  by {}{}\n  {}\n  omni add {}",
-                    p.id, p.version, p.name, p.publisher, private, p.description, p.id
-                );
+                let publisher = match &p.owner {
+                    Some(o) => {
+                        let kind = match o.kind.as_str() {
+                            "organization" => "Organization",
+                            "carbon" => "Carbon",
+                            "silicon" => "Silicon",
+                            "repository" => "Repository release",
+                            _ => "Publisher",
+                        };
+                        if o.id == o.name { format!("{kind} {}", o.id) }
+                        else { format!("{} ({kind} {})", o.name, o.id) }
+                    }
+                    None => p.publisher,
+                };
+                println!("{}  v{}  {}  by {}{}\n  {}", p.id, p.version, p.name, publisher, private, p.description);
+                if let Some(org) = p.organization_id {
+                    println!("  {}/plugins/org/{org}", omni_core::plugin_store::store_url());
+                }
+                println!("  omni add {}", p.id);
             }
             let store = omni_core::plugin_store::store_url();
             println!("\nDidn't find what you were looking for? Create your own plugin.");
+            println!("  omni init my-plugin");
             println!("  Authoring guide  {store}/docs/plugins");
             println!("  Publish          {store}/docs/plugins#publish");
             println!("  omni publish ./my-plugin");
@@ -1375,7 +1403,11 @@ async fn run_cli_auth_wizard(
                         .as_ref()
                         .map(|d| format!(" [{d}]"))
                         .unwrap_or_default();
-                    let val = prompt_line(&format!("{}{def_hint}: ", f.label))?;
+                    let val = if f.kind == omni_protocol::FormFieldKind::Secret && std::io::IsTerminal::is_terminal(&io::stdin()) {
+                        rpassword::prompt_password(format!("{}: ", f.label))?
+                    } else {
+                        prompt_line(&format!("{}{def_hint}: ", f.label))?
+                    };
                     let final_val = if val.is_empty() {
                         f.default_value.unwrap_or_default()
                     } else {

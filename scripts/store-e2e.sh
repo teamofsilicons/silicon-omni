@@ -154,4 +154,5 @@ fails "already belongs" as alice publish "$(stage hello 2.0.0)" --org acme
 ok as alice publish "$(stage teamtool 1.0.1)" --public
 ok as nobody add teamtool
 
+python3 scripts/test-init.py "$OMNI" --store
 echo "plugin store e2e: all checks passed"

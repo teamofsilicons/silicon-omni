@@ -70,6 +70,8 @@ jobs:
           assert items == [], f"release archive must not bundle plugins: {items}"
           '
 
+          python3 scripts/test-init.py "$stage/omni"
+
           mkdir -p dist
           COPYFILE_DISABLE=1 tar -czf "dist/omni-$version-${{ matrix.target }}.tar.gz" -C "$stage" .
 

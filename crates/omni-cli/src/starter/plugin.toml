@@ -1,0 +1,17 @@
+id = "__ID__"
+name = "__ID__"
+version = "0.1.0"
+description = "A text assistant for Omni. Requires Python 3.9 or newer."
+protocol_version = 1
+entrypoint = "./omni-plugin"
+# Only the manifest, executable and these files are published.
+assets = ["integration.py"]
+isolation = "account_dir"
+
+[capabilities]
+multi_account = true
+system_prompt_override = true
+
+[harness]
+binary = "python3"
+install_hint = "Install Python 3.9+ with python3 on PATH."

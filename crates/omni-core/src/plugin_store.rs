@@ -97,11 +97,23 @@ fn signed(request: reqwest::RequestBuilder, token: Option<&str>) -> reqwest::Req
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
+pub struct Publisher {
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct SearchResult {
     pub id: String,
     pub name: String,
     pub description: String,
     pub publisher: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<Publisher>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub organization_id: Option<String>,
     pub version: String,
     pub visibility: String,
     pub targets: Vec<String>,
@@ -122,6 +134,17 @@ pub async fn search(query: Option<&str>, token: Option<&str>) -> Result<SearchPa
         .map_err(|e| format!("invalid plugin search response: {e}"))?;
     for p in &plugins {
         if !is_valid_plugin_id(&p.id)
+            || p.owner.as_ref().is_some_and(|owner| {
+                [&owner.kind, &owner.id, &owner.name]
+                    .iter()
+                    .any(|s| s.chars().any(char::is_control))
+            })
+            || p.organization_id.as_ref().is_some_and(|id| {
+                !(3..=30).contains(&id.len())
+                    || !id.bytes().all(|b| {
+                        b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_'
+                    })
+            })
             || [&p.name, &p.description, &p.publisher, &p.version]
                 .iter()
                 .any(|s| s.chars().any(char::is_control))

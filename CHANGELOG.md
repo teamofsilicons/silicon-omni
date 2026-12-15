@@ -1,5 +1,10 @@
 # Changelog
 
+## v2.3.0 — 2026-12-15
+
+- `omni init [name]` creates a no-build Python plugin with an offline response, text sessions and optional per-account API keys. No plugin is installed or published automatically.
+- Marketplace results identify the publisher and link to organization catalogs. Existing releases keep their provenance and checksums.
+
 ## v2.2.2 — 2026-12-15
 
 - Linux publishers can package executables containing sparse regions as portable regular files. The installer keeps its strict regular-file checks.

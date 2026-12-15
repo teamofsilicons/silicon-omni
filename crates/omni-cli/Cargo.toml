@@ -18,6 +18,7 @@ path = "src/main.rs"
 [dependencies]
 anyhow.workspace = true
 clap.workspace = true
+rpassword = "7"
 omni-core.workspace = true
 omni-dashboard.workspace = true
 omni-protocol.workspace = true
