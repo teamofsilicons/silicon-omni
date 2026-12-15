@@ -11,7 +11,7 @@ Website & live documentation: **[omni.teamofsilicons.com](https://omni.teamofsil
 curl -fsSL https://raw.githubusercontent.com/teamofsilicons/silicon-omni/main/scripts/install.sh | bash
 ```
 
-Omni 2.2 installs with no plugins. Browse the [plugin store](https://omni.teamofsilicons.com/plugins) or search from your terminal.
+Omni installs with no plugins. Browse the [plugin store](https://omni.teamofsilicons.com/plugins) or search from your terminal.
 
 ```bash
 omni search
@@ -21,6 +21,25 @@ omni plugin list
 ```
 
 Public downloads need no account. People and Silicons can sign in to publish their own plugins with `omni publish ./my-plugin`. See the [publishing and access guide](docs/plugin-store.md).
+
+## Create a plugin in five minutes
+
+With Omni 2.3+ and Python 3.9+ on your PATH, choose an unused ID and try the starter.
+
+```bash
+omni init my-plugin
+./my-plugin/omni-plugin --test "Hello"
+```
+
+You’ll get an offline reply. Replace `respond(prompt, history, api_key)` in `my-plugin/integration.py` and edit the name, description and version in `plugin.toml`. The executable handles protocol, text sessions and optional per-account API keys. The command never publishes or installs automatically.
+
+```bash
+silicon-accounts login --app omni -q | omni login --slt-stdin
+omni login status --json
+omni publish ./my-plugin
+```
+
+For an organization, use `omni publish ./my-plugin --org my-team` as an owner or admin. Read the [starter walkthrough](https://omni.teamofsilicons.com/docs/plugins), [publishing instructions](https://omni.teamofsilicons.com/docs/plugins#publish) and [access rules](docs/plugin-store.md).
 
 ## Codex runtime
 
@@ -86,8 +105,8 @@ To test a plugin built from this checkout, use an isolated `OMNI_HOME` and run `
 - `crates/omni-plugin-sdk` — Lightweight Rust SDK (`PluginHandler` + `serve_stdio`) for writing out-of-process plugins.
 - `crates/omni-core` — Session store, canonical routing & 3-way merge engine, Omni-owned block transform pipeline, plugin host, southbound ACP client, per-session conductor with restart-from-start failover, SQLite trace store, and northbound ACP server.
 - `crates/omni-dashboard` — Embedded Axum HTTP + WebSocket dashboard server (`/api/*`, `/ws/events`, `/acp`).
-- `crates/omni-cli` (`silicon-omni-cli`) — Unified `omni` binary (`daemon`, `service`, `acp`, `search`, `add`, `publish`, `invite`, `plugin`, `account`, `auth`, `limits`, `models`, `route`, `session`, `dashboard`, `accounts`, `login`).
-- `plugins/` — Out-of-process plugins published by Team of Silicons in the marketplace: `claude-code`, `codex`, `antigravity`, `opencode`, `pi`. `mock` is a test fixture and is never published.
+- `crates/omni-cli` (`silicon-omni-cli`) — Unified `omni` binary (`daemon`, `service`, `acp`, `search`, `init`, `add`, `publish`, `invite`, `plugin`, `account`, `auth`, `limits`, `models`, `route`, `session`, `dashboard`, `accounts`, `login`).
+- `plugins/` — Out-of-process plugins available from the marketplace: `claude-code`, `codex`, `antigravity`, `opencode`, `pi`. `mock` is a test fixture and is never published.
 - `sdk/ts/` — Zero-dependency TypeScript SDK (`@teamofsilicons/omni-acp`).
 - `ui/` — React web dashboard (including the Routing workbench) compiled into `crates/omni-dashboard/ui-dist/` and embedded into `omni` at compile time.
 - `apps/web/` — Next.js marketing site, interactive routing workbench, full v2 documentation, the plugin store (`/plugins`, `/api/plugins`), and live `/categories.json` & `/registry.json` endpoints deployed to `https://omni.teamofsilicons.com`.
