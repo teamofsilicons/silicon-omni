@@ -75,8 +75,9 @@ export default function HomePage() {
             </div>
 
             <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem", marginTop: "0.35rem" }}>
-              <CopyCommand text="silicon-apps install omni" />
-              <CopyCommand text="cargo install silicon-omni-cli" />
+              <CopyCommand text="curl -fsSL https://raw.githubusercontent.com/teamofsilicons/silicon-omni/main/scripts/install.sh | bash" />
+              <CopyCommand text="omni search" />
+              <CopyCommand text="omni add codex" />
               <CopyCommand text="omni daemon" />
             </div>
           </div>
@@ -355,7 +356,7 @@ export default function HomePage() {
           <div className="section-grid">
             <div style={{ display: "flex", flexDirection: "column", gap: "1.15rem" }}>
               <div className="eyebrow">06 · Pure ACP &amp; Application SDK</div>
-              <h2>One daemon, five first-party plugins, zero vendor lock-in.</h2>
+              <h2>One daemon, the plugins you choose, zero vendor lock-in.</h2>
               <p>
                 Applications connect over standard Agent Client Protocol (ACP) Unix Socket
                 (<code>~/.omni/omni.sock</code>), WebSocket (<code>ws://127.0.0.1:4242/acp</code>),
@@ -365,6 +366,7 @@ export default function HomePage() {
                 without losing context.
               </p>
 
+              <Link href="/plugins">Browse the plugin marketplace →</Link>
               <div style={{ display: "flex", flexDirection: "column", gap: "0.6rem" }}>
                 {PLUGINS_REGISTRY.map((plugin) => (
                   <div

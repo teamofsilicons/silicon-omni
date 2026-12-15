@@ -33,14 +33,14 @@ export const DOC_SECTIONS: DocSection[] = [
       {
         type: "code",
         label: "Install Silicon Omni v2 and start the daemon",
-        text: `# Install via Silicon Apps (includes omni + all 6 first-party plugins)
-silicon-apps install omni
-
-# Or via Cargo (crates.io)
-cargo install silicon-omni-cli
-
-# Or via GitHub Releases shell installer (macOS / Linux)
+        text: `# Install from GitHub Releases (macOS / Linux)
 curl -fsSL https://raw.githubusercontent.com/teamofsilicons/silicon-omni/main/scripts/install.sh | bash
+
+# Choose your plugins
+omni search
+omni search "local models" --json
+omni add claude-code
+omni add codex
 
 # Start the persistent daemon + embedded local dashboard (http://127.0.0.1:4242)
 omni daemon
@@ -271,8 +271,12 @@ omni route replace remove <rule-id>`,
     number: "08",
     title: "Plugins & Multi-Account Isolation",
     summary:
-      "Five first-party plugins out of the box, each running per-account credentials in complete filesystem isolation.",
+      "Plugins are added from the public plugin store with `omni add`. Each runs per-account credentials in complete filesystem isolation.",
     blocks: [
+      {
+        type: "p",
+        text: "Omni installs with no plugins. Browse /plugins or search from your terminal with `omni search [query]`. Run `omni add <plugin>`; no account is needed to browse or add public plugins. Anyone signed in with Silicon Accounts can publish with `omni publish`, as a carbon, as a silicon, or with `--org` for an organization. `--private` limits a plugin to its owner's team and the accounts invited with `omni invite`. The five plugins below are published by Team of Silicons.",
+      },
       {
         type: "table",
         headers: ["Plugin", "Families", "Account Isolation"],

@@ -1,0 +1,147 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Omni plugin store - private versioned bucket and the Vercel workload identity allowed to use it
+Parameters:
+  GeminiSecret:
+    Type: String
+    Description: Secrets Manager secret containing the authorized GEMINI_API_KEY field
+  VercelTeam:
+    Type: String
+  VercelProject:
+    Type: String
+  ExistingVercelOidcProviderArn:
+    Type: String
+    Default: ''
+    Description: An account holds one OIDC provider per Vercel team. Pass its ARN if it already exists; leave empty to create it.
+Conditions:
+  CreateOidcProvider: !Equals [!Ref ExistingVercelOidcProviderArn, '']
+Resources:
+  Store:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Sub omni-plugin-store-${AWS::AccountId}-${AWS::Region}
+      # Versioning keeps every earlier store.json, which is the recovery path after a bad write.
+      VersioningConfiguration:
+        Status: Enabled
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+  StoreTransportPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref Store
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Deny
+            Principal: '*'
+            Action: s3:*
+            Resource:
+              - !GetAtt Store.Arn
+              - !Sub ${Store.Arn}/*
+            Condition:
+              Bool:
+                aws:SecureTransport: 'false'
+  VercelIdentity:
+    Type: AWS::IAM::OIDCProvider
+    Condition: CreateOidcProvider
+    Properties:
+      Url: !Sub https://oidc.vercel.com/${VercelTeam}
+      ClientIdList:
+        - !Sub https://vercel.com/${VercelTeam}
+  EmbeddingCache:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - {AttributeName: pk, AttributeType: S}
+      KeySchema:
+        - {AttributeName: pk, KeyType: HASH}
+      TimeToLiveSpecification:
+        AttributeName: expires
+        Enabled: true
+  EmbeddingRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action: sts:AssumeRole
+            Principal: {Service: lambda.amazonaws.com}
+      Policies:
+        - PolicyName: EmbeddingCache
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem]
+                Resource: !GetAtt EmbeddingCache.Arn
+  EmbeddingFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub ${AWS::StackName}-embed
+      Code: search/
+      Handler: index.handler
+      Role: !GetAtt EmbeddingRole.Arn
+      Runtime: python3.13
+      Timeout: 20
+      MemorySize: 256
+      Environment:
+        Variables:
+          TABLE: !Ref EmbeddingCache
+          GEMINI_API_KEY: !Sub '{{resolve:secretsmanager:${GeminiSecret}:SecretString:GEMINI_API_KEY}}'
+  StoreRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Description: Only this Vercel production project may read or publish the Omni plugin store
+      AssumeRolePolicyDocument:
+        Fn::Sub:
+          - |
+            {
+              "Version": "2012-10-17",
+              "Statement": [{
+                "Effect": "Allow",
+                "Principal": {"Federated": "${Provider}"},
+                "Action": "sts:AssumeRoleWithWebIdentity",
+                "Condition": {"StringEquals": {
+                  "oidc.vercel.com/${VercelTeam}:aud": "https://vercel.com/${VercelTeam}",
+                  "oidc.vercel.com/${VercelTeam}:sub": "owner:${VercelTeam}:project:${VercelProject}:environment:production"
+                }}
+              }]
+            }
+          - Provider: !If [CreateOidcProvider, !Ref VercelIdentity, !Ref ExistingVercelOidcProviderArn]
+      Policies:
+        - PolicyName: PluginStore
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource: !GetAtt EmbeddingFunction.Arn
+              # ListBucket lets a missing store.json read as "empty store" instead of AccessDenied.
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource: !GetAtt Store.Arn
+              - Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                Resource: !Sub ${Store.Arn}/store.json
+              - Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                Resource: !Sub ${Store.Arn}/plugins/*
+Outputs:
+  Bucket:
+    Value: !Ref Store
+  RoleArn:
+    Value: !GetAtt StoreRole.Arn

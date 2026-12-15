@@ -1,0 +1,14 @@
+[
+  ["chatgpt|openai|gpt|astra|codex|oai|tool host|shell tools|file patches", "OpenAI Codex coding with a ChatGPT subscription, GPT Astra, shell tools and file patches"],
+  ["anthropic|claude|sonnet|opus|haiku|fable", "Anthropic Claude Code agent with Claude Max, Sonnet, Opus or Haiku"],
+  ["google|gemini|agy|antigravity|neon|hydrogen|workspace", "Google Gemini in Antigravity with Google Workspace sign-in"],
+  ["offline|local|self hosted|on device|on my machine|on my laptop|open weights|ollama|mlx|llama", "Run local open-weight models on my computer with Ollama or MLX"],
+  ["lightweight|minimal|small|tiny|bare bones|headless|rpc|custom endpoint|low overhead|system prompt", "Lightweight headless coding agent with a minimal core and configurable system prompt"],
+  ["openrouter|multi vendor|many providers|multiple providers|multiple vendors|deepseek|qwen|moonshot|kimi|opencode", "Connect to many model providers and open models through OpenRouter with isolated credentials"],
+  ["oauth|sign in|login|log in|subscription|without api key|no api key", "Use a subscription or browser sign-in without supplying an API key"],
+  ["api key|byok|bring your own", "Configure direct API keys and custom providers"],
+  ["multiple accounts|multi account|isolation|isolated accounts|separate profiles", "Keep several provider accounts and credentials isolated"],
+  ["quota|usage|limits|rate limit|meter", "Track subscription usage and remaining quota"],
+  ["history|session import|transcript|resume|continuity", "Import previous conversation history and resume a coding session"],
+  ["coding|code|programming|agent|harness|terminal|cli|developer|assistant", "Command-line coding assistant for software development"]
+]
