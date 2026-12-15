@@ -1,32 +1,38 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Build the workspace and install all first-party out-of-process plugins into OMNI_HOME.
+# Development builds only. Never replace an existing plugin in the user's home.
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-OMNI_HOME="${OMNI_HOME:-$HOME/.omni}"
-
-echo "Building omni and first-party plugins..."
-cargo build --workspace --manifest-path "$ROOT/Cargo.toml"
-
-BIN_DIR="$ROOT/target/debug"
-mkdir -p "$OMNI_HOME/plugins"
-
-for plugin in claude-code codex antigravity opencode pi; do
-  SRC_DIR="$ROOT/plugins/$plugin"
-  DEST_DIR="$OMNI_HOME/plugins/$plugin"
-  rm -rf "$DEST_DIR"
-  mkdir -p "$DEST_DIR"
-  cp "$SRC_DIR/plugin.toml" "$DEST_DIR/plugin.toml"
-  cp "$BIN_DIR/omni-plugin-$plugin" "$DEST_DIR/omni-plugin-$plugin"
-  chmod +x "$DEST_DIR/omni-plugin-$plugin"
-  if [ "$plugin" = codex ]; then
-    "$DEST_DIR/omni-plugin-codex" --bundle-codex "$DEST_DIR" ||
-      echo "Codex download failed. Using codex from PATH for this development install." >&2
-  fi
-  echo "Installed plugin: $plugin -> $DEST_DIR"
+export OMNI_HOME="${OMNI_HOME:-$HOME/.omni}"
+cd "$ROOT"
+for plugin in "$@"; do
+  case "$plugin" in
+    claude-code|codex|antigravity|opencode|pi) ;;
+    *) echo "Unknown plugin. Choose claude-code, codex, antigravity, opencode or pi." >&2; exit 1 ;;
+  esac
 done
+cargo build --locked -p silicon-omni-cli
+BIN_DIR="${CARGO_TARGET_DIR:-$ROOT/target}/debug"
+if [ "$#" -eq 0 ]; then
+  echo "Built Omni without plugins. Browse with $BIN_DIR/omni search"
+  echo "For a local plugin build, specify an id, e.g. ./scripts/install-local-plugins.sh pi"
+  exit 0
+fi
 
-echo ""
-echo "Done! Try:"
-echo "  $BIN_DIR/omni plugin list"
-echo "  $BIN_DIR/omni daemon --port 4242"
+STAGE="$(mktemp -d)"
+trap 'rm -rf "$STAGE"' EXIT
+for plugin in "$@"; do
+  destination="$OMNI_HOME/plugins/$plugin"
+  if [[ -e "$destination" || -L "$destination" ]]; then
+    echo "Keeping existing plugin $plugin in $destination"
+    continue
+  fi
+  cargo build --locked -p "omni-plugin-$plugin"
+  dir="$STAGE/$plugin"
+  mkdir "$dir"
+  cp "plugins/$plugin/plugin.toml" "$BIN_DIR/omni-plugin-$plugin" "$dir/"
+  if [ "$plugin" = codex ]; then
+    "$dir/omni-plugin-codex" --bundle-codex "$dir"
+  fi
+  "$BIN_DIR/omni" plugin install "$dir"
+done

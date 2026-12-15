@@ -42,13 +42,18 @@ Set `OMNI_CODEX_AUTO_UPDATE=0` in the daemon environment to disable update check
 ## Quick Start
 
 ```bash
-# 1. Start the persistent daemon + embedded local web dashboard (http://127.0.0.1:4242)
+# 1. Choose your plugins before starting the daemon
+omni search
+omni add claude-code
+omni add codex
+omni add opencode
+
+# Start the persistent daemon + embedded local web dashboard (http://127.0.0.1:4242)
 omni daemon
 # Or install as a persistent background LaunchAgent / systemd user service
 omni service install
 
 # 2. Manage plugins, accounts, auth (local or remote SSH/SSM), canonical catalog, and routing via CLI
-omni add claude-code && omni add codex && omni add opencode
 omni plugin list
 omni account create claude-work --plugin claude-code
 omni account create codex-work --plugin codex
@@ -67,9 +72,13 @@ omni acp
 ### Building from source
 
 ```bash
-./scripts/install-local-plugins.sh
+cargo build --locked -p silicon-omni-cli
+./target/debug/omni search
+./target/debug/omni add codex
 ./target/debug/omni daemon
 ```
+
+To test a plugin built from this checkout, use an isolated `OMNI_HOME` and run `./scripts/install-local-plugins.sh pi` with the desired id. The helper leaves existing plugins alone. Running it without ids builds only Omni.
 
 ## Workspace Layout
 
@@ -78,7 +87,7 @@ omni acp
 - `crates/omni-core` — Session store, canonical routing & 3-way merge engine, Omni-owned block transform pipeline, plugin host, southbound ACP client, per-session conductor with restart-from-start failover, SQLite trace store, and northbound ACP server.
 - `crates/omni-dashboard` — Embedded Axum HTTP + WebSocket dashboard server (`/api/*`, `/ws/events`, `/acp`).
 - `crates/omni-cli` (`silicon-omni-cli`) — Unified `omni` binary (`daemon`, `service`, `acp`, `search`, `add`, `publish`, `invite`, `plugin`, `account`, `auth`, `limits`, `models`, `route`, `session`, `dashboard`, `accounts`, `login`).
-- `plugins/` — First-party out-of-process plugins, published to the plugin store rather than shipped with `omni`: `claude-code`, `codex`, `antigravity`, `opencode`, `pi`. `mock` is a test fixture and is never published.
+- `plugins/` — Out-of-process plugins published by Team of Silicons in the marketplace: `claude-code`, `codex`, `antigravity`, `opencode`, `pi`. `mock` is a test fixture and is never published.
 - `sdk/ts/` — Zero-dependency TypeScript SDK (`@teamofsilicons/omni-acp`).
 - `ui/` — React web dashboard (including the Routing workbench) compiled into `crates/omni-dashboard/ui-dist/` and embedded into `omni` at compile time.
 - `apps/web/` — Next.js marketing site, interactive routing workbench, full v2 documentation, the plugin store (`/plugins`, `/api/plugins`), and live `/categories.json` & `/registry.json` endpoints deployed to `https://omni.teamofsilicons.com`.

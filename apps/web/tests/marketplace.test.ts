@@ -1,12 +1,19 @@
 import test from "node:test"
 import assert from "node:assert/strict"
+import { S3Client } from "@aws-sdk/client-s3"
 import { LambdaClient } from "@aws-sdk/client-lambda"
 
 // No credentials or network in tests. Exercise the production integrations
 // against in-memory substitutes at the HTTP and Lambda boundaries.
 process.env.OMNI_EMBED_FUNCTION = "fixture"
 delete process.env.OMNI_STORE_DIR
-delete process.env.OMNI_STORE_BUCKET
+process.env.OMNI_STORE_BUCKET = "fixture-marketplace"
+process.env.AWS_ACCESS_KEY_ID = "fixture"
+process.env.AWS_SECRET_ACCESS_KEY = "fixture"
+delete process.env.AWS_SESSION_TOKEN
+delete process.env.AWS_PROFILE
+delete process.env.OMNI_FIRST_PARTY_ORG
+delete process.env.OMNI_STORE_ROLE_ARN
 delete process.env.VERCEL_ENV
 
 test("browsing, privacy, exact IDs, semantic ranking and provider outage", async (t) => {
@@ -69,17 +76,47 @@ test("SLT exchange verifies audience and every request rechecks revocation", asy
   await assert.rejects(requireAccount(request), /revoked/)
 })
 
-test("S3 signatures bind the payload, size and overwrite protection", async () => {
-  const { S3Client, PutObjectCommand } = await import("@aws-sdk/client-s3")
-  const { getSignedUrl } = await import("@aws-sdk/s3-request-presigner")
-  const client = new S3Client({ region: "us-east-1", credentials: { accessKeyId: "fixture", secretAccessKey: "fixture" } })
-  const command = new PutObjectCommand({
-    Bucket: "test", Key: "fixture", ContentLength: 1, IfNoneMatch: "*",
-    ChecksumSHA256: Buffer.alloc(32).toString("base64"),
-  })
-  const url = new URL(await getSignedUrl(client, command, { expiresIn: 600, signableHeaders: new Set(["content-length", "if-none-match"]) }))
+test("signed upload authorization binds the actual payload and forbids claiming reserved IDs", async (t) => {
+  const { beginPublish } = await import("../lib/plugin-store")
+  t.mock.method(S3Client.prototype, "send", async () => { throw Object.assign(new Error(), { name: "NoSuchKey" }) })
+  const viewer = { account: { id: "si:example", kind: "silicon" as const, uuid: "example", display_name: "Example" }, accessToken: "fixture" }
+  const request = { version: "1.0.0", target: "linux-aarch64", size: 1, sha256: "ab".repeat(32), name: "Harness", description: "Fixture" }
+  await assert.rejects(beginPublish("pi", request, viewer, "https://example.com"), /reserved/)
+  const result = await beginPublish("example", request, viewer, "https://example.com")
+  const url = new URL(result.upload_url)
+  assert.equal(url.protocol, "https:")
   assert.match(url.searchParams.get("X-Amz-SignedHeaders")!, /content-length/)
   assert.match(url.searchParams.get("X-Amz-SignedHeaders")!, /if-none-match/)
-  assert.ok(url.searchParams.has("x-amz-checksum-sha256"))
-  client.destroy()
+  assert.equal(url.searchParams.get("x-amz-checksum-sha256"), Buffer.from(request.sha256, "hex").toString("base64"))
+  assert.equal(url.searchParams.get("X-Amz-Expires"), "600")
+})
+
+test("release metadata is ranked locally, attributed to the organization, and invalidated on edit", async (t) => {
+  const { officialPlugins, summary, listPlugins } = await import("../lib/plugin-store")
+  const { rankPlugins } = await import("../lib/plugin-search")
+  const releases = Object.values(officialPlugins())
+  assert.equal(releases.length, 5)
+  for (const plugin of releases) {
+    assert.equal(summary(plugin).publisher, "Team of Silicons")
+    assert.equal(plugin.owner.type, "organization")
+    assert.equal(plugin.owner.id, "teamofsilicons")
+    assert.equal(Object.keys(summary(plugin).targets).length, 4)
+    assert.notEqual(plugin.id, "mock")
+  }
+  const invoke = t.mock.method(LambdaClient.prototype, "send", async () => { throw new Error("offline") })
+  for (const [query, id] of Object.entries({ offline: "opencode", lightweight: "pi", ChatGPT: "codex", Google: "antigravity", Anthropic: "claude-code" })) {
+    const result = await rankPlugins(releases, query)
+    assert.equal(result.ranking, "hybrid")
+    assert.equal(result.plugins[0].id, id)
+  }
+  assert.equal((await rankPlugins(releases, "coding assistant terminal")).weak, true)
+  assert.equal((await rankPlugins(releases, "codex")).plugins.length, 1)
+  assert.equal(invoke.mock.callCount(), 0)
+  const revised = { ...releases[0], description: "new offline capability" }
+  assert.equal((await rankPlugins([revised], "offline")).ranking, "text")
+  assert.equal(invoke.mock.callCount(), 1)
+  t.mock.method(S3Client.prototype, "send", async () => { throw new Error("simulated outage") })
+  const fallback = await listPlugins("offline")
+  assert.equal(fallback.degraded, true)
+  assert.equal(fallback.plugins[0].id, "opencode")
 })

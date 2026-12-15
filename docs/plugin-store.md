@@ -41,7 +41,7 @@ Build the executable for the platform you publish. The [Rust plugin SDK](../crat
 
 Each publish covers one platform. The default is the current machine. Use `--target linux-x86_64`, `linux-aarch64`, `macos-x86_64` or `macos-aarch64` for a build made elsewhere. Use `--json` for machine-readable results.
 
-IDs are global and start with a lowercase ASCII letter or digit. They can contain 2–30 lowercase letters, digits, hyphens and underscores. The first publisher owns the id. Choose a new `major.minor.patch` version to replace an existing platform build. The five official ids are reserved, as are `mock` and `constructor`.
+IDs are global and start with a lowercase ASCII letter or digit. They can contain 2–30 lowercase letters, digits, hyphens and underscores. The first publisher owns the id. Choose a new `major.minor.patch` version to replace an existing platform build. The five existing Team of Silicons ids are reserved, as are `mock` and `constructor`.
 
 ## Access and organizations
 
@@ -84,7 +84,7 @@ Publish requests include `version`, `target`, `sha256`, `size`, `name`, `descrip
 ## Release and deployment
 
 1. Tag the matching Cargo version. The release workflow stages only the CLI and license, tests a clean home, and produces five independent plugin archives on each of four runners. The Codex plugin includes the matching upstream runtime archive, metadata, license and notice. Native tool smoke tests run before packaging.
-2. Download the draft release assets into a fresh folder. Run `scripts/index-release.py <folder>` on that release's source. It checks the project release digests, SHA256SUMS, exact manifests, executable files and Codex package checksums and platforms. Publish the verified GitHub release and deploy the resulting `apps/web/lib/official-releases.json` through the production branch. The marketplace lists these as repository releases. It never writes a reserved listing as a Silicon account.
+2. Download the draft release assets into a fresh folder. Run `scripts/index-release.py <folder>` on that release's source. It checks the project release digests, SHA256SUMS, exact manifests, executable files and Codex package checksums and platforms. Publish the verified GitHub release and deploy the resulting `apps/web/lib/official-releases.json` through the production branch. The publisher is the [Team of Silicons organization](https://github.com/teamofsilicons) that owns the release repository. The repository field records the source separately. To update cached rankings, run `OMNI_EMBED_FUNCTION=omni-plugin-store-embed ./node_modules/.bin/tsx scripts/refresh-release-scores.ts` from `apps/web` with the deployment profile in us-east-1. Commit the resulting metadata fingerprints and scores. Changed listings skip stale scores automatically.
 3. For an installation explicitly using a first-party organization instead, configure `OMNI_FIRST_PARTY_ORG`. This disables the repository catalog. Only a signed-in owner or admin of that organization can run `scripts/publish-first-party.sh <tag> <organization>` to publish reserved ids.
 4. Build Silicon Apps packages with `scripts/package-apps.py --assets <folder> --target <platform> --output <new-file>`. Release through an authorized app author.
 
