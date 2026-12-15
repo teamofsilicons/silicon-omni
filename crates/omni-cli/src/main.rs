@@ -480,6 +480,9 @@ async fn main() -> Result<()> {
                 println!("{}", serde_json::to_string_pretty(&page.plugins)?);
                 return Ok(());
             }
+            if page.degraded {
+                eprintln!("Community listings are temporarily unavailable. Showing official results only.");
+            }
             if page.plugins.is_empty() {
                 println!("No matching plugins.");
             } else if page.weak {

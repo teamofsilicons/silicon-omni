@@ -110,6 +110,7 @@ pub struct SearchResult {
 pub struct SearchPage {
     pub plugins: Vec<SearchResult>,
     pub weak: bool,
+    pub degraded: bool,
 }
 
 pub async fn search(query: Option<&str>, token: Option<&str>) -> Result<SearchPage, String> {
@@ -129,7 +130,12 @@ pub async fn search(query: Option<&str>, token: Option<&str>) -> Result<SearchPa
         }
     }
     let weak = result["weak"].as_bool().unwrap_or(false);
-    Ok(SearchPage { plugins, weak })
+    let degraded = result["degraded"].as_bool().unwrap_or(false);
+    Ok(SearchPage {
+        plugins,
+        weak,
+        degraded,
+    })
 }
 
 const MAX_UNPACKED: u64 = 512 * 1024 * 1024;
@@ -205,6 +211,9 @@ fn pack(dir: &Path) -> anyhow::Result<Vec<u8>> {
         flate2::Compression::fast(),
     ));
     tar.follow_symlinks(false);
+    // Linkers may emit sparse ELF binaries on Linux. Store their logical
+    // bytes as regular files, matching the portable allow-list on install.
+    tar.sparse(false);
     for path in package_files(dir)? {
         tar.append_path_with_name(dir.join(&path), &path)?;
         anyhow::ensure!(
@@ -486,6 +495,12 @@ mod tests {
         fs::write(root.join("data/tool"), "tool").unwrap();
         fs::write(root.join(".env"), "private").unwrap();
         fs::write(root.join("bin"), "run").unwrap();
+        fs::OpenOptions::new()
+            .write(true)
+            .open(root.join("bin"))
+            .unwrap()
+            .set_len(1024 * 1024)
+            .unwrap();
         fs::set_permissions(root.join("bin"), fs::Permissions::from_mode(0o755)).unwrap();
         fs::write(
             root.join("plugin.toml"),
@@ -501,6 +516,7 @@ assets = ["data/tool"]"#,
         fs::write(&archive, pack(root).unwrap()).unwrap();
         let dest = root.join("ok");
         unpack(&archive, &dest, "example", "1.0.0").unwrap();
+        assert_eq!(dest.join("bin").metadata().unwrap().len(), 1024 * 1024);
         assert_eq!(fs::read(dest.join("data/tool")).unwrap(), b"tool");
         assert!(!dest.join(".env").exists());
         assert!(unpack(&archive, &root.join("bad"), "example", "1.0.1").is_err());

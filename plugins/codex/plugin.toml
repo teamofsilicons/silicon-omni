@@ -1,6 +1,6 @@
 id = "codex"
 name = "OpenAI Codex"
-version = "2.2.1"
+version = "2.2.2"
 protocol_version = 1
 assets = ["codex-package.tar.zst", "codex-release.json", "codex.LICENSE", "codex.NOTICE"]
 entrypoint = "./omni-plugin-codex"

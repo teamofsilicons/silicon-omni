@@ -1,5 +1,10 @@
 # Changelog
 
+## v2.2.2 — 2026-12-15
+
+- Linux publishers can package executables containing sparse regions as portable regular files. The installer keeps its strict regular-file checks.
+- Official plugin search stays available during community storage outages. Human-readable search indicates when listings are incomplete.
+
 ## v2.2.1 — 2026-12-15
 
 - Human-readable plugin search results link directly to the authoring and publishing guides, including when there are no strong matches. The JSON array stays unchanged.
