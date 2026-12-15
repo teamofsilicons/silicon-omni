@@ -113,5 +113,120 @@
         }
       }
     }
+  },
+  "2.2.2": {
+    "date": "2026-12-15T14:50:19Z",
+    "plugins": {
+      "claude-code": {
+        "name": "Claude Code",
+        "description": "Drives Claude Code over ACP (native claude-agent-acp or built-in stream-json ACP bridge) with multi-account CLAUDE_CONFIG_DIR isolation, OAuth & API key auth, 5h/7d usage limits, and native JSONL session seeding.",
+        "targets": {
+          "linux-x86_64": {
+            "sha256": "93dfce865e58352237f486fd8cb74f4ab9088ec19da73b1f8cac706f70a8e7ae",
+            "size": 924331
+          },
+          "linux-aarch64": {
+            "sha256": "93328a40304c632b2cc92dcec25c7797d63ce41015567c754c39a4b75e7afb61",
+            "size": 859503
+          },
+          "macos-aarch64": {
+            "sha256": "37c47ba8a7a5d479b497df4fc83c108e2053a881b038c9db17d61c397b473489",
+            "size": 824796
+          },
+          "macos-x86_64": {
+            "sha256": "2ecf1e09a98140c176f33dc3f3176ac61fa8a020dd5c76594ede4505894b1302",
+            "size": 888968
+          }
+        }
+      },
+      "codex": {
+        "name": "OpenAI Codex",
+        "description": "Drives OpenAI Codex over the built-in app-server ACP bridge with multi-account CODEX_HOME isolation, OAuth & API key auth, native history import, and 5h/7d rate limit meters.",
+        "targets": {
+          "linux-x86_64": {
+            "sha256": "36a03e3090417290479e5081e9f36f30380f39256a96c256def5a56b5b5a8b02",
+            "size": 144299314
+          },
+          "linux-aarch64": {
+            "sha256": "7e3b0fe7049f863e01980cce0992051180feab75485491b7a020dbcb480cdf2e",
+            "size": 143743602
+          },
+          "macos-aarch64": {
+            "sha256": "9de90d92cc266e5ccefeeeaa54b889e8600dd131acbf9f1845725df248a4bd12",
+            "size": 125481005
+          },
+          "macos-x86_64": {
+            "sha256": "cf4cfee463495ab04b693e3b540fd07e3bfe9fba71f959dacb0057300b70cd0a",
+            "size": 136845274
+          }
+        }
+      },
+      "antigravity": {
+        "name": "Google Antigravity (agy)",
+        "description": "Drives Google Antigravity (`agy acp`) over native ACP with per-account Google sign-in (agy runs with HOME set to the account's own folder), Gemini API key auth, and 5h/7d usage window reporting.",
+        "targets": {
+          "linux-x86_64": {
+            "sha256": "cc362523b687bed304e02e9b976d4f8b43f8e2a7e3f5acbc86dcfb82878211c1",
+            "size": 722614
+          },
+          "linux-aarch64": {
+            "sha256": "5bda3d647980103acd35c9e5c76b1b29212b8fc56040518169b92ca5335a0950",
+            "size": 675148
+          },
+          "macos-aarch64": {
+            "sha256": "f6a5b3f79a74d5a4461ec4223e86684b3ee898f7b045088a17f2b9a7721215e7",
+            "size": 643598
+          },
+          "macos-x86_64": {
+            "sha256": "8a82b62f4a01fea0371bec7251292ebe5cc9762c0902f62122758302bb1c5e2b",
+            "size": 690005
+          }
+        }
+      },
+      "opencode": {
+        "name": "OpenCode (OpenRouter / API Keys / Ollama)",
+        "description": "Runs OpenCode over native ACP with isolated multi-slot auth for OpenRouter, Anthropic, OpenAI/Codex, Google API keys, and local Ollama models.",
+        "targets": {
+          "linux-x86_64": {
+            "sha256": "ca04f4579b6f0a31bb5cdbeee787181cb47b179c966dbcd174af235eeeac305e",
+            "size": 1860973
+          },
+          "linux-aarch64": {
+            "sha256": "f9f7d7f61f4f5e6ecfd5217b335bb8a240131e5672cb76d03cdd15882fb66b4f",
+            "size": 1743409
+          },
+          "macos-aarch64": {
+            "sha256": "6aa42554a2b57e305decf6ae78b42b052111af10d3376826dc3e21b505abbd0e",
+            "size": 1649885
+          },
+          "macos-x86_64": {
+            "sha256": "a56facda7443ee4a9d803e164cd1c5d6b32dfa30e9d837b5ddddc14cb7cd9b1b",
+            "size": 1773263
+          }
+        }
+      },
+      "pi": {
+        "name": "Pi Coding Agent",
+        "description": "Lightweight bare-bones general-purpose harness over `pi --mode rpc` (<1k token core, isolated PI_CODING_AGENT_DIR, file-backed system prompt overwrite, Ollama, OpenRouter, custom OpenAI-compatible endpoints, and direct API keys).",
+        "targets": {
+          "linux-x86_64": {
+            "sha256": "3a03f1172547d2038f0e054340a20c01822de4f14b554bec16761d95267bc09d",
+            "size": 1889302
+          },
+          "linux-aarch64": {
+            "sha256": "cfba4ffb1835fc3cf07489f605e4cc12fb17861a9ffad66930c674ff612476ab",
+            "size": 1770333
+          },
+          "macos-aarch64": {
+            "sha256": "51e661ab7e4367b43188b5438757449cb2f7c4bc74759a1d04afd00f64a6eafd",
+            "size": 1675244
+          },
+          "macos-x86_64": {
+            "sha256": "298eb3972142054c1aaaf2fc04918d8a72dfb993ab9e455bf4f61fcba5f4a3e9",
+            "size": 1801091
+          }
+        }
+      }
+    }
   }
 }
