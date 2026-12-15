@@ -149,7 +149,8 @@ if __name__ == "__main__":
         server.turn = 0
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
-            check(Path(sys.argv[1]).resolve(), Path(root), f"http://127.0.0.1:{server.server_port}")
+            # macOS temporary homes under /var and /tmp resolve under /private.
+            check(Path(sys.argv[1]).resolve(), Path(root).resolve(), f"http://127.0.0.1:{server.server_port}")
             assert server.seeded, "Missing history or appended system prompt on resume"
         finally:
             server.shutdown()
