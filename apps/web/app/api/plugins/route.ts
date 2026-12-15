@@ -8,8 +8,8 @@ export const dynamic = "force-dynamic"
 export async function GET(request: Request): Promise<Response> {
   try {
     const query = new URL(request.url).searchParams.get("q") || ""
-    const { plugins, ranking, weak } = await listPlugins(query, await optionalAccount(request))
-    return json({ plugins: plugins.map(summary), ranking, weak })
+    const { plugins, ranking, weak, degraded } = await listPlugins(query, await optionalAccount(request))
+    return json({ plugins: plugins.map(summary), ranking, weak, degraded })
   } catch (error) {
     return errorResponse(error)
   }

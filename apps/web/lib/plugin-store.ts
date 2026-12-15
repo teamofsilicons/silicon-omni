@@ -88,7 +88,13 @@ async function readIndex(): Promise<{ index: StoreIndex; revision: string | null
     return { index: JSON.parse(await result.Body.transformToString()), revision: result.ETag }
   } catch (error) {
     if (missing(error)) return empty
-    throw error
+    // Avoid sending AWS responses, claims, bucket names or credentials to clients.
+    const name = error instanceof Error ? error.name : ""
+    const cause = name === "InvalidIdentityToken" ? "identity" :
+      name === "AccessDenied" ? "access" : name === "NoSuchBucket" ? "bucket" :
+      name === "VercelOidcTokenError" || name === "CredentialsProviderError" ? "credentials" :
+      name === "SyntaxError" ? "index" : "unavailable"
+    throw new StoreError(503, "store_" + cause, "Community storage is temporarily unavailable.")
   }
 }
 
@@ -246,11 +252,20 @@ function officialPlugins(): Record<string, Plugin> {
 export async function listPlugins(query = "", viewer?: Viewer) {
   const teams = teamsOf(viewer)
   const found: Plugin[] = []
-  const all = { ...(await readIndex()).index.plugins, ...officialPlugins() }
+  const official = officialPlugins()
+  let community: Record<string, Plugin> = {}
+  let degraded = false
+  try {
+    community = (await readIndex()).index.plugins
+  } catch (error) {
+    if (!(error instanceof StoreError) || error.status !== 503 || !Object.keys(official).length) throw error
+    degraded = true
+  }
+  const all = { ...community, ...official }
   for (const plugin of Object.values(all)) {
     if (await canRead(plugin, viewer, teams)) found.push(plugin)
   }
-  return rankPlugins(found, query)
+  return { ...await rankPlugins(found, query), degraded }
 }
 
 /** A private plugin the viewer may not read answers exactly like one that does not exist. */

@@ -14,7 +14,7 @@ export const metadata: Metadata = {
 export default async function PluginsPage({ searchParams }: { searchParams: Promise<{ q?: string | string[] }> }) {
   const raw = (await searchParams).q
   const query = ((Array.isArray(raw) ? raw[0] : raw) || "").trim()
-  const { plugins, ranking, weak } = await listPlugins(query)
+  const { plugins, ranking, weak, degraded } = await listPlugins(query)
   const publishing = Boolean(process.env.SILICON_APP_SECRET || (!process.env.VERCEL && process.env.OMNI_STORE_DIR))
 
   return (
@@ -40,6 +40,7 @@ export default async function PluginsPage({ searchParams }: { searchParams: Prom
       </div>
 
       <section aria-label="Plugin results">
+        {degraded && <p className="catalog-note">Community listings are temporarily unavailable. Official plugins are available below.</p>}
         {weak && plugins.length > 0 && <p className="catalog-note">Only loosely related plugins found.</p>}
         {plugins.length === 0 ? (
           <p>{query ? `No plugin matches “${query}”. Try a different name or provider.` : "No plugins have been published yet."}</p>

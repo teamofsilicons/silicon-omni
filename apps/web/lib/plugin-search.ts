@@ -3,6 +3,7 @@ import { aws, embeddingFunction } from "./marketplace-aws"
 import { PLUGINS_REGISTRY } from "./omni-data"
 import type { Plugin } from "./plugin-store"
 import concepts from "./search-concepts.json"
+import releaseScores from "./release-similarity.json"
 
 const lambda = embeddingFunction ? new LambdaClient({ ...aws, maxAttempts: 1 }) : undefined
 const clean = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()
@@ -54,7 +55,18 @@ export async function rankPlugins(visible: Plugin[], query: string) {
   const phrase = clean(needle)
   const exact = visible.some((p) => p.id === needle)
   const concept = conceptFor(needle)
-  const scores = concept ? await indexPublic(visible, concept) : {}
+  const scores: Scores = {}
+  if (concept) {
+    // Release metadata is public. Keep its precomputed cosine similarities
+    // usable during a storage outage and for local browsing without credentials.
+    const cached = (releaseScores as Record<string, Scores>)[concept] ?? {}
+    const pending = visible.filter((plugin) => {
+      if (plugin.owner.type !== "repository" || plugin.visibility || !Object.hasOwn(cached, plugin.id)) return true
+      scores[plugin.id] = cached[plugin.id]
+      return false
+    })
+    Object.assign(scores, await indexPublic(pending, concept))
+  }
   const semantic = Object.keys(scores).length > 0
   const best = Math.max(0, ...Object.values(scores))
   const tokens = phrase.split(" ").filter((s) => s.length > 2 && !["the", "for", "and", "with", "from", "that", "can", "use"].includes(s))
