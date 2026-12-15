@@ -1,6 +1,6 @@
 "use client"
 
-import { ArrowUpRight, List, X } from "@phosphor-icons/react"
+import { ArrowUpRight, ArrowDownRight, List, X, GithubLogo } from "@phosphor-icons/react"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { useEffect, useRef } from "react"
@@ -17,7 +17,7 @@ const repo = "https://github.com/teamofsilicons/silicon-omni"
 
 function Wordmark() {
   return <Link className="omni-wordmark" href="/" aria-label="Silicon Omni home">
-    <Mark h={12} />
+    <Mark h={15} />
     <span>Silicon <span>Omni</span></span>
   </Link>
 }
@@ -32,7 +32,7 @@ export function Chrome({ children }: { children: React.ReactNode }) {
       pathname === href || (href !== "/" && pathname.startsWith(href + "/")) ? "page" : undefined
     }>{label}</Link>
   ))
-  const github = <a href={repo}>GitHub <ArrowUpRight aria-hidden size={14} /></a>
+  const github = <a href={repo}><GithubLogo aria-hidden weight="fill" size={19} />GitHub</a>
 
   return (
     <>
@@ -43,7 +43,7 @@ export function Chrome({ children }: { children: React.ReactNode }) {
           <nav aria-label="Primary">{pages}</nav>
           <div className="omni-actions">
             {github}
-            <Link className="omni-btn primary" href="/#get-started">Get started</Link>
+            <Link className="omni-btn primary" href="/#get-started">Get started <ArrowDownRight aria-hidden /></Link>
             <details ref={menu} onKeyDown={(event) => {
               if (event.key === "Escape") {
                 menu.current?.removeAttribute("open")
