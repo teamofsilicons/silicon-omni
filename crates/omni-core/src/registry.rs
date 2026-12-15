@@ -57,22 +57,6 @@ pub struct Registry {
 impl Registry {
     pub fn new(paths: OmniPaths) -> Self {
         let mut extra_plugin_dirs = Vec::new();
-        // Lowest precedence: bundled plugins shipped alongside the `omni` executable
-        // (Silicon Apps packages, GitHub Release archives, /usr/local/lib/omni/plugins).
-        if let Ok(exe) = std::env::current_exe() {
-            let resolved = fs::canonicalize(&exe).unwrap_or(exe);
-            if let Some(bin_dir) = resolved.parent() {
-                for candidate in [
-                    bin_dir.join("plugins"),
-                    bin_dir.join("../plugins"),
-                    bin_dir.join("../lib/omni/plugins"),
-                ] {
-                    if candidate.is_dir() && !extra_plugin_dirs.contains(&candidate) {
-                        extra_plugin_dirs.push(candidate);
-                    }
-                }
-            }
-        }
         if let Ok(raw) = std::env::var("OMNI_PLUGINS_DIR") {
             for dir in raw.split(':').filter(|s| !s.is_empty()) {
                 let p = PathBuf::from(dir);
@@ -174,17 +158,46 @@ impl Registry {
         };
 
         let validated = load_plugin_dir(&source_dir)?;
-        let dest_dir = self.paths.plugins_dir().join(&validated.manifest.id);
-        if dest_dir.exists() {
-            fs::remove_dir_all(&dest_dir)?;
+        let dest_dir = self.plugin_dir(&validated.manifest.id)?;
+        // Keep incomplete copies and backups out of discovery. Only replace the
+        // existing installation once the copy is ready, on the same filesystem.
+        let stage = tempfile::tempdir_in(self.paths.plugins_dir())?;
+        let next = stage.path().join("next");
+        let previous = stage.path().join("previous");
+        copy_dir_recursive(&source_dir, &next)?;
+        load_plugin_dir(&next)?;
+        if dest_dir.try_exists()? {
+            fs::rename(&dest_dir, &previous)?;
         }
-        copy_dir_recursive(&source_dir, &dest_dir)?;
+        if let Err(error) = fs::rename(&next, &dest_dir) {
+            if previous.exists() && fs::rename(&previous, &dest_dir).is_err() {
+                let backup = stage.keep().join("previous");
+                return Err(RegistryError::InstallFailed(format!(
+                    "{error}. Previous installation saved at {}", backup.display()
+                )));
+            }
+            return Err(error.into());
+        }
         load_plugin_dir(&dest_dir)
+    }
+
+    /// `~/.omni/plugins/<id>`. Ids come from manifests we did not write, and this path is later
+    /// deleted and overwritten, so anything but one plain folder name (`../x`, `/abs`) is refused.
+    fn plugin_dir(&self, plugin_id: &str) -> Result<PathBuf, RegistryError> {
+        let mut parts = Path::new(plugin_id).components();
+        match (parts.next(), parts.next()) {
+            (Some(std::path::Component::Normal(_)), None) => {
+                Ok(self.paths.plugins_dir().join(plugin_id))
+            }
+            _ => Err(RegistryError::InstallFailed(format!(
+                "`{plugin_id}` is not a valid plugin id"
+            ))),
+        }
     }
 
     /// Remove an installed plugin from `~/.omni/plugins/<plugin_id>`.
     pub fn remove_plugin(&self, plugin_id: &str) -> Result<(), RegistryError> {
-        let dir = self.paths.plugins_dir().join(plugin_id);
+        let dir = self.plugin_dir(plugin_id)?;
         if !dir.exists() {
             return Err(RegistryError::PluginNotFound(plugin_id.to_owned()));
         }
@@ -282,7 +295,7 @@ impl Registry {
     }
 }
 
-fn load_plugin_dir(dir: &Path) -> Result<LoadedPlugin, RegistryError> {
+pub(crate) fn load_plugin_dir(dir: &Path) -> Result<LoadedPlugin, RegistryError> {
     let manifest_path = dir.join("plugin.toml");
     let raw = fs::read_to_string(&manifest_path)?;
     let manifest: PluginManifest =
@@ -376,5 +389,19 @@ isolation = "{isolation}"
             .create_account("agy-second".into(), "antigravity".into(), None)
             .unwrap_err();
         assert!(matches!(err, RegistryError::SystemHomeAccountLimit { .. }));
+    }
+
+    #[test]
+    fn refuses_plugin_ids_that_escape_the_plugins_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let reg = Registry::new(OmniPaths::new(tmp.path().join("home")));
+        let victim = tmp.path().join("home").join("victim");
+        fs::create_dir_all(&victim).unwrap();
+        let src = tmp.path().join("src-evil");
+        write_manifest(&src, "../victim", "account_dir");
+
+        assert!(reg.install_plugin(src.to_str().unwrap()).is_err());
+        assert!(reg.remove_plugin("../victim").is_err());
+        assert!(victim.is_dir(), "a traversing id must not delete outside plugins/");
     }
 }

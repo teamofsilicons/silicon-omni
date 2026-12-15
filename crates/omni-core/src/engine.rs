@@ -616,6 +616,21 @@ impl OmniEngine {
         Ok(res)
     }
 
+    /// Downloads a plugin from the Omni plugin store (`id` or `id@version`) and installs it.
+    /// `session` is a store session token, needed only for private plugins.
+    pub async fn add_plugin(
+        &self,
+        spec: &str,
+        session: Option<&str>,
+    ) -> Result<InstalledPluginView, String> {
+        let (id, version) = match spec.split_once('@') {
+            Some((id, version)) => (id, Some(version)),
+            None => (spec, None),
+        };
+        let (_tmp, dir) = crate::plugin_store::fetch(id, version, session).await?;
+        self.install_plugin(&dir.display().to_string()).await
+    }
+
     pub async fn install_plugin(&self, source: &str) -> Result<InstalledPluginView, String> {
         let loaded = self.registry.install_plugin(source).map_err(|e| e.to_string())?;
         self.plugins.evict(&loaded.manifest.id).await;

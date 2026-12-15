@@ -1,26 +1,31 @@
 //! Silicon Accounts integration and Silicon Apps CLI contract (`accounts`, `login`, `logout`).
 //!
 //! Silicon Accounts identity is independent of per-harness inference provider logins
-//! (`omni account` / `omni auth`).
+//! (`omni account` / `omni auth`). It is what the plugin store knows you by: needed to
+//! publish, and to add private plugins.
 
 use std::fs;
 use std::io::{self, Read};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use omni_core::OmniPaths;
+use omni_core::{OmniPaths, plugin_store};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 pub const APP_ID: &str = "omni";
 pub const DEFAULT_ACCOUNTS_URL: &str = "https://accounts.teamofsilicons.com";
-pub const DEFAULT_BASE_URL: &str = "https://omni.teamofsilicons.com";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct StoredSiliconSession {
     token: String,
     #[serde(default)]
+    store: String,
+    #[serde(default)]
     account: Option<Value>,
+    /// When the store session ends (RFC 3339). Files from before sign-in was exchanged lack it and count as signed out.
+    #[serde(default)]
+    expires_at: Option<String>,
 }
 
 fn accounts_url() -> String {
@@ -31,10 +36,7 @@ fn accounts_url() -> String {
 }
 
 fn base_url() -> String {
-    std::env::var("OMNI_BASE_URL")
-        .ok()
-        .filter(|v| !v.trim().is_empty())
-        .unwrap_or_else(|| DEFAULT_BASE_URL.to_owned())
+    plugin_store::store_url()
 }
 
 fn session_file_path(paths: &OmniPaths) -> PathBuf {
@@ -66,14 +68,9 @@ pub fn print_accounts(json_out: bool) -> Result<()> {
 }
 
 pub fn print_login_status(paths: &OmniPaths, json_out: bool) -> Result<()> {
-    let path = session_file_path(paths);
-    let stored = fs::read_to_string(&path)
-        .ok()
-        .and_then(|raw| serde_json::from_str::<StoredSiliconSession>(&raw).ok());
-
-    let (authenticated, account) = match stored {
-        Some(sess) if !sess.token.trim().is_empty() => (true, sess.account),
-        _ => (false, None),
+    let (authenticated, account) = match load_session(paths) {
+        Some(sess) => (true, sess.account),
+        None => (false, None),
     };
 
     if json_out {
@@ -96,7 +93,29 @@ pub fn print_login_status(paths: &OmniPaths, json_out: bool) -> Result<()> {
     Ok(())
 }
 
-pub fn login(
+/// The saved store session, if there is one and it has not expired. Works offline.
+fn load_session(paths: &OmniPaths) -> Option<StoredSiliconSession> {
+    let raw = fs::read_to_string(session_file_path(paths)).ok()?;
+    let session: StoredSiliconSession = serde_json::from_str(&raw).ok()?;
+    let live = session
+        .expires_at
+        .as_deref()
+        .is_some_and(|at| !plugin_store::session_expired(at));
+    (live && session.store == base_url() && !session.token.trim().is_empty()).then_some(session)
+}
+
+/// The store session token when signed in. `omni add` sends it so private plugins resolve.
+pub fn session_token(paths: &OmniPaths) -> Option<String> {
+    load_session(paths).map(|s| s.token)
+}
+
+fn require_session(paths: &OmniPaths) -> Result<String> {
+    session_token(paths).context(
+        "not signed in, or the 30-minute session ended. Run: silicon-accounts login --app omni -q | omni login --slt-stdin",
+    )
+}
+
+pub async fn login(
     paths: &OmniPaths,
     slt: Option<String>,
     slt_stdin: bool,
@@ -131,17 +150,22 @@ pub fn login(
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).with_context(|| format!("create {}", parent.display()))?;
     }
+    // An SLT is single-use and dies in two minutes, so it is traded for a store session right away.
+    let exchanged = plugin_store::exchange_slt(&token)
+        .await
+        .map_err(anyhow::Error::msg)?;
     let session = StoredSiliconSession {
-        token,
-        account: None,
+        store: base_url(),
+        token: exchanged["session_token"]
+            .as_str()
+            .context("the plugin store returned no session")?
+            .to_owned(),
+        account: exchanged.get("account").cloned(),
+        expires_at: exchanged["expires_at"].as_str().map(str::to_owned),
     };
     let data = serde_json::to_vec_pretty(&session)?;
-    fs::write(&path, data).with_context(|| format!("write {}", path.display()))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
-    }
+    omni_core::paths::atomic_write_private(&path, &data)
+        .with_context(|| format!("write {}", path.display()))?;
 
     print_login_status(paths, json_out)
 }
@@ -162,6 +186,67 @@ pub fn logout(paths: &OmniPaths, json_out: bool) -> Result<()> {
         );
     } else {
         println!("Signed out of Silicon Accounts.");
+    }
+    Ok(())
+}
+
+pub async fn publish(
+    paths: &OmniPaths,
+    dir: &Path,
+    target: Option<&str>,
+    org: Option<&str>,
+    visibility: Option<&str>,
+    json_out: bool,
+) -> Result<()> {
+    let token = require_session(paths)?;
+    let plugin = plugin_store::publish(dir, target, org, visibility, &token)
+        .await
+        .map_err(anyhow::Error::msg)?;
+    if json_out {
+        println!("{}", serde_json::to_string_pretty(&plugin)?);
+        return Ok(());
+    }
+    let id = plugin["id"].as_str().unwrap_or_default();
+    let private = plugin["visibility"] == "private";
+    println!(
+        "Published `{id}` as {} ({}).",
+        plugin["owner"]["id"].as_str().unwrap_or("you"),
+        if private { "private" } else { "public" }
+    );
+    if private {
+        println!("Give others access with: omni invite {id} <c:name|si:name>");
+    }
+    println!("Install with: omni add {id}");
+    Ok(())
+}
+
+/// Invites accounts to a private plugin and/or removes them; with neither, shows who has access.
+pub async fn access(
+    paths: &OmniPaths,
+    plugin: &str,
+    invite: &[String],
+    remove: &[String],
+    json_out: bool,
+) -> Result<()> {
+    let token = require_session(paths)?;
+    let result = plugin_store::update_access(plugin, invite, remove, &token)
+        .await
+        .map_err(anyhow::Error::msg)?;
+    if json_out {
+        println!("{}", serde_json::to_string_pretty(&result)?);
+        return Ok(());
+    }
+    let invited: Vec<&str> = result["access"]
+        .as_array()
+        .map(|list| list.iter().filter_map(|a| a["id"].as_str()).collect())
+        .unwrap_or_default();
+    println!(
+        "`{plugin}` is {}. Invited: {}",
+        result["visibility"].as_str().unwrap_or("public"),
+        if invited.is_empty() { "nobody".to_owned() } else { invited.join(", ") }
+    );
+    if result["visibility"] != "private" {
+        println!("It is public, so invites change nothing until you run: omni publish --private");
     }
     Ok(())
 }

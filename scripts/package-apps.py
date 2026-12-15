@@ -22,34 +22,7 @@ TARGETS = {
     "macos-aarch64": "aarch64-apple-darwin",
 }
 
-PLUGINS = ("claude-code", "codex", "antigravity", "opencode", "pi", "mock")
 LINUX_RUNNER_LIMIT = 128 * 1024 * 1024
-
-
-def package_linux_codex(codex: Path, runtime: dict) -> None:
-    """Fit the verified Codex runtime in the Linux runner's 128 MiB upload limit."""
-    archive = codex / "codex-package.tar.zst"
-    with tempfile.TemporaryDirectory(prefix="omni-codex-") as tmp:
-        original = Path(tmp) / "original.tar"
-        tools = Path(tmp) / "tools.tar"
-        subprocess.run(["zstd", "-qd", archive, "-o", original], check=True)
-        # Omni uses the app server over stdio. Only the optional voice stack
-        # is omitted. Copy the upstream executables and their modes unchanged.
-        with tarfile.open(original) as src, tarfile.open(tools, "w") as dest:
-            for member in src:
-                if member.name == "codex-resources/voice" or member.name.startswith("codex-resources/voice/"):
-                    continue
-                if not (member.isfile() or member.isdir()):
-                    raise ValueError(f"Unexpected Codex entry {member.name!r}")
-                dest.addfile(member, src.extractfile(member) if member.isfile() else None)
-        subprocess.run(
-            ["zstd", "-qf", "--ultra", "-22", "-T2", "--long=27", tools, "-o", archive],
-            check=True,
-        )
-    runtime["upstreamSha256"] = runtime["sha256"]
-    with archive.open("rb") as fh:
-        runtime["sha256"] = hashlib.file_digest(fh, "sha256").hexdigest()
-    (codex / "codex-release.json").write_text(json.dumps(runtime, separators=(",", ":")))
 
 
 def load_checksums(path: Path) -> dict[str, str]:
@@ -64,21 +37,14 @@ def load_checksums(path: Path) -> dict[str, str]:
 
 
 def extract_verified_archive(archive: Path, destination: Path) -> None:
-    expected_files = {
-        "omni", "LICENSE", "plugins/codex/codex-package.tar.zst", "plugins/codex/codex-release.json",
-        "plugins/codex/codex.LICENSE", "plugins/codex/codex.NOTICE",
-    }
-    for plugin in PLUGINS:
-        expected_files.add(f"plugins/{plugin}/plugin.toml")
-        expected_files.add(f"plugins/{plugin}/omni-plugin-{plugin}")
-
+    expected_files = {"omni", "LICENSE"}
     found: set[str] = set()
     with tarfile.open(archive, "r:gz") as source:
         for member in source.getmembers():
-            rel = member.name.lstrip("./")
+            rel = member.name.removeprefix("./")
             if not rel or member.isdir():
                 continue
-            if rel not in expected_files:
+            if rel not in expected_files or rel in found:
                 raise ValueError(f"Unexpected entry {rel!r} in {archive.name}")
             if not member.isfile() or member.size == 0:
                 raise ValueError(f"Non-regular or empty file {rel!r} in {archive.name}")
@@ -92,19 +58,7 @@ def extract_verified_archive(archive: Path, destination: Path) -> None:
     if missing:
         raise ValueError(f"{archive.name} is missing required files: {sorted(missing)}")
 
-    codex = destination / "plugins" / "codex"
-    runtime = json.loads((codex / "codex-release.json").read_text())
-    with (codex / "codex-package.tar.zst").open("rb") as fh:
-        if hashlib.file_digest(fh, "sha256").hexdigest() != runtime["sha256"]:
-            raise ValueError(f"Codex checksum mismatch in {archive.name}")
-    if not archive.name.endswith(f'-{runtime["target"].replace("linux-musl", "linux-gnu")}.tar.gz'):
-        raise ValueError(f"Wrong Codex platform in {archive.name}")
-    if runtime["target"].endswith("-linux-musl"):
-        package_linux_codex(codex, runtime)
-
     (destination / "omni").chmod(0o755)
-    for plugin in PLUGINS:
-        (destination / "plugins" / plugin / f"omni-plugin-{plugin}").chmod(0o755)
 
 
 def main() -> None:
@@ -126,7 +80,7 @@ def main() -> None:
         default="silicon-apps",
         help="Installed Silicon Apps CLI executable",
     )
-    parser.add_argument("--target", choices=TARGETS, help="Pack only this platform and its Codex CLI")
+    parser.add_argument("--target", choices=TARGETS, help="Pack only this platform")
     args = parser.parse_args()
 
     if args.output.exists():

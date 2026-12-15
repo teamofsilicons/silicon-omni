@@ -1,7 +1,8 @@
 id = "codex"
 name = "OpenAI Codex"
-version = "2.1.4"
+version = "2.2.0"
 protocol_version = 1
+assets = ["codex-package.tar.zst", "codex-release.json", "codex.LICENSE", "codex.NOTICE"]
 entrypoint = "./omni-plugin-codex"
 description = "Drives OpenAI Codex over the built-in app-server ACP bridge with multi-account CODEX_HOME isolation, OAuth & API key auth, native history import, and 5h/7d rate limit meters."
 isolation = "account_dir"

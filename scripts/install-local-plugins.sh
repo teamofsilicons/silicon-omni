@@ -11,7 +11,7 @@ cargo build --workspace --manifest-path "$ROOT/Cargo.toml"
 BIN_DIR="$ROOT/target/debug"
 mkdir -p "$OMNI_HOME/plugins"
 
-for plugin in claude-code codex antigravity opencode pi mock; do
+for plugin in claude-code codex antigravity opencode pi; do
   SRC_DIR="$ROOT/plugins/$plugin"
   DEST_DIR="$OMNI_HOME/plugins/$plugin"
   rm -rf "$DEST_DIR"

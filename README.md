@@ -7,23 +7,26 @@ Website & live documentation: **[omni.teamofsilicons.com](https://omni.teamofsil
 ## Install
 
 ```bash
-# Silicon Apps (recommended — includes omni + all 6 first-party plugins)
-silicon-apps install omni
-
-# macOS / Linux shell installer (GitHub Releases — includes omni + all 6 plugins)
+# GitHub Releases for macOS and Linux
 curl -fsSL https://raw.githubusercontent.com/teamofsilicons/silicon-omni/main/scripts/install.sh | bash
-
-# Cargo (crates.io — installs `omni` and `silicon-omni`)
-cargo install silicon-omni-cli
 ```
+
+Omni 2.2 installs with no plugins. Browse the [plugin store](https://omni.teamofsilicons.com/plugins) or search from your terminal.
+
+```bash
+omni search
+omni search codex --json
+omni add codex
+omni plugin list
+```
+
+Public downloads need no account. People and Silicons can sign in to publish their own plugins with `omni publish ./my-plugin`. See the [publishing and access guide](docs/plugin-store.md).
 
 ## Codex runtime
 
-GitHub and Silicon Apps releases include the latest stable [Codex CLI](https://github.com/openai/codex/releases/latest) available at build time. The package includes the matching `codex-code-mode-host`, exec server, ripgrep and Linux sandbox helper. Omni verifies the package checksum, platform, version and helpers before activating the whole directory under `~/.cache/silicon-omni/codex/`. The bundled copy installs offline. While active, the plugin checks for stable updates daily and retries failed checks after an hour. Updates apply to new Codex processes and leave active sessions and global CLI installations alone.
+The Codex plugin includes the latest stable [Codex CLI](https://github.com/openai/codex/releases/latest) available at build time. The package includes the matching `codex-code-mode-host`, exec server, ripgrep and Linux sandbox helper. Omni verifies the package checksum, platform, version and helpers before activating the whole directory under `~/.cache/silicon-omni/codex/`. The bundled copy installs offline. While active, the plugin checks for stable updates daily and retries failed checks after an hour. Updates apply to new Codex processes and leave active sessions and global CLI installations alone.
 
-The Silicon Apps Linux package omits optional Codex voice resources to fit the registry’s 128 MiB validation limit. It includes every tool executable. Release maintainers need `zstd` to run `scripts/package-apps.py` for Linux. The script checks the upstream SHA-256 before repacking and records both checksums in `codex-release.json`. GitHub archives and plugin updates use the full upstream package.
-
-When upgrading from 2.1.3, update the daemon and the Codex plugin together and restart the daemon. A plugin under `~/.omni/plugins/codex/` takes precedence over the one beside the binary. Check the active plugin version with `omni plugin list`. On Linux, sandboxed sessions also need the host to permit bubblewrap user namespaces. Omni keeps the requested permission policy if the sandbox cannot start.
+When upgrading, restart the daemon and use `omni add codex` to update the installed plugin. Check the active plugin version with `omni plugin list`. On Linux, sandboxed sessions also need the host to permit bubblewrap user namespaces. Omni keeps the requested permission policy if the sandbox cannot start.
 
 Set `OMNI_CODEX_AUTO_UPDATE=0` in the daemon environment to disable update checks. Set `OMNI_CODEX_BIN` to an absolute executable path to bypass runtime management. Unbundled development builds use `codex` from `PATH`.
 
@@ -34,7 +37,7 @@ Set `OMNI_CODEX_AUTO_UPDATE=0` in the daemon environment to disable update check
 - **Ordered Fallback Chains with Restart-from-Start:** Pass an ordered list (`models: ["claude/opus", "claude/sonnet", "gemini/neon", "gpt/astra"]`). Omni picks the first healthy match, errors clearly if nothing can run, and on failure re-evaluates the list **from the beginning** (excluding targets already attempted in the current turn).
 - **Work-Based Categories & 3-Way Upstream Merge:** Curated categories (`design`, `code`, `research`, `fast`, `economy`, `open-weight`) sync from `https://omni.teamofsilicons.com/categories.json` via 3-way merge—cleanly applying upstream improvements while leaving user-edited categories untouched on conflict.
 - **Replacement Rules Power Tool:** Redirect patterns globally inside the dashboard or CLI with capture variables, e.g. `claude/opus/>4.5/x/y -> gemini/neon/4/x/y`.
-- **Pure ACP-in, ACP-out & Multi-Account Isolation:** Plugins live bundled alongside `omni` or under `~/.omni/plugins/<id>/`, accounts run in isolated directories under `~/.omni/accounts/<account_id>/`, and canonical sessions persist in `~/.omni/sessions/` with mid-conversation provider switching and delta seeding.
+- **Pure ACP-in, ACP-out & Multi-Account Isolation:** Plugins are added from the plugin store into `~/.omni/plugins/<id>/`, accounts run in isolated directories under `~/.omni/accounts/<account_id>/`, and canonical sessions persist in `~/.omni/sessions/` with mid-conversation provider switching and delta seeding.
 
 ## Quick Start
 
@@ -45,6 +48,7 @@ omni daemon
 omni service install
 
 # 2. Manage plugins, accounts, auth (local or remote SSH/SSM), canonical catalog, and routing via CLI
+omni add claude-code && omni add codex && omni add opencode
 omni plugin list
 omni account create claude-work --plugin claude-code
 omni account create codex-work --plugin codex
@@ -73,9 +77,10 @@ omni acp
 - `crates/omni-plugin-sdk` — Lightweight Rust SDK (`PluginHandler` + `serve_stdio`) for writing out-of-process plugins.
 - `crates/omni-core` — Session store, canonical routing & 3-way merge engine, Omni-owned block transform pipeline, plugin host, southbound ACP client, per-session conductor with restart-from-start failover, SQLite trace store, and northbound ACP server.
 - `crates/omni-dashboard` — Embedded Axum HTTP + WebSocket dashboard server (`/api/*`, `/ws/events`, `/acp`).
-- `crates/omni-cli` (`silicon-omni-cli`) — Unified `omni` binary (`daemon`, `service`, `acp`, `plugin`, `account`, `auth`, `limits`, `models`, `route`, `session`, `dashboard`, `accounts`, `login`).
-- `plugins/` — First-party out-of-process plugins: `claude-code`, `codex`, `antigravity`, `opencode`, `pi`, and `mock`.
+- `crates/omni-cli` (`silicon-omni-cli`) — Unified `omni` binary (`daemon`, `service`, `acp`, `search`, `add`, `publish`, `invite`, `plugin`, `account`, `auth`, `limits`, `models`, `route`, `session`, `dashboard`, `accounts`, `login`).
+- `plugins/` — First-party out-of-process plugins, published to the plugin store rather than shipped with `omni`: `claude-code`, `codex`, `antigravity`, `opencode`, `pi`. `mock` is a test fixture and is never published.
 - `sdk/ts/` — Zero-dependency TypeScript SDK (`@teamofsilicons/omni-acp`).
 - `ui/` — React web dashboard (including the Routing workbench) compiled into `crates/omni-dashboard/ui-dist/` and embedded into `omni` at compile time.
-- `apps/web/` — Next.js marketing site, interactive routing workbench, full v2 documentation, and live `/categories.json` & `/registry.json` endpoints deployed to `https://omni.teamofsilicons.com`.
+- `apps/web/` — Next.js marketing site, interactive routing workbench, full v2 documentation, the plugin store (`/plugins`, `/api/plugins`), and live `/categories.json` & `/registry.json` endpoints deployed to `https://omni.teamofsilicons.com`.
+- `docs/plugin-store.md` — Adding, publishing and private plugins; the store's HTTP API; how to run it (`infra/store.yml`).
 - `docs/remote-auth.md` — Developer guide for local & remote OAuth across all plugins (CLI paste-back, two-step daemon commands, and embedding a local `localhost` callback proxy in consumer applications).

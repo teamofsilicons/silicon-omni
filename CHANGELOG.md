@@ -1,5 +1,12 @@
 # Changelog
 
+## v2.2.0 — 2026-12-15
+
+- New installations start empty. Run `omni search`, `omni search <query> --json` and `omni add <id>[@version]`. Use `omni plugin list` for installed plugins.
+- Claude Code, Codex, Antigravity, OpenCode and Pi have individual downloads on macOS and Linux for Intel/AMD and ARM64. Codex includes its verified runtime and matching tool host.
+- People and Silicons can publish a plugin with `omni publish <folder>` after Silicon Accounts sign-in. Private plugins support invitations and organization membership.
+- Upgrades preserve user-installed plugins, accounts and routing settings. If you relied on a plugin beside the old binary, add it by id and restart the daemon.
+
 ## v2.1.4 — 2026-12-14
 
 - Fixed Codex shell and file tools failing to start in Test chat and agent sessions. Releases and automatic updates now install the complete official package, including the matching `codex-code-mode-host`. Existing 2.1.3 caches upgrade automatically when the new plugin starts.

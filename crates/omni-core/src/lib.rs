@@ -9,6 +9,7 @@ pub mod engine;
 pub mod env;
 pub mod paths;
 pub mod plugin_client;
+pub mod plugin_store;
 pub mod registry;
 pub mod routing;
 pub mod store;

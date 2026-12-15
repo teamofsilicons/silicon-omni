@@ -15,10 +15,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { runner: ubuntu-24.04, target: x86_64-unknown-linux-gnu }
-          - { runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu }
-          - { runner: macos-15-intel, target: x86_64-apple-darwin }
-          - { runner: macos-15, target: aarch64-apple-darwin }
+          # `store` is the plugin store's name for the same platform.
+          - { runner: ubuntu-24.04, target: x86_64-unknown-linux-gnu, store: linux-x86_64 }
+          - { runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, store: linux-aarch64 }
+          - { runner: macos-15-intel, target: x86_64-apple-darwin, store: macos-x86_64 }
+          - { runner: macos-15, target: aarch64-apple-darwin, store: macos-aarch64 }
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
@@ -28,7 +29,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: Build omni and all first-party plugins (release)
-        run: cargo build --workspace --locked --release --target ${{ matrix.target }}
+        run: cargo build --workspace --exclude omni-plugin-mock --locked --release --target ${{ matrix.target }}
 
       - name: Validate native CLI & Silicon Apps contract
         shell: bash
@@ -43,7 +44,7 @@ jobs:
           "$binary" accounts --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["app_id"] == "omni", d'
           "$binary" login status --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["authenticated"] is False, d'
 
-      - name: Package release archive with bundled plugins
+      - name: Package release archive
         shell: bash
         run: |
           set -euo pipefail
@@ -55,38 +56,38 @@ jobs:
 
           stage="$RUNNER_TEMP/stage-${{ matrix.target }}"
           rm -rf "$stage"
-          mkdir -p "$stage/plugins"
+          mkdir -p "$stage"
           cp "target/${{ matrix.target }}/release/omni" "$stage/omni"
           chmod 0755 "$stage/omni"
           cp LICENSE "$stage/LICENSE"
 
-          for plugin in claude-code codex antigravity opencode pi mock; do
-            mkdir -p "$stage/plugins/$plugin"
-            cp "plugins/$plugin/plugin.toml" "$stage/plugins/$plugin/plugin.toml"
-            cp "target/${{ matrix.target }}/release/omni-plugin-$plugin" "$stage/plugins/$plugin/omni-plugin-$plugin"
-            chmod 0755 "$stage/plugins/$plugin/omni-plugin-$plugin"
-          done
-
-          # Avoid the shared runner's anonymous API limit. Keep the workflow
-          # token out of the plugin and the downloaded Codex processes.
-          GH_TOKEN="${{ github.token }}" gh api repos/openai/codex/releases/latest > "$RUNNER_TEMP/codex-upstream.json"
-          codex="$stage/plugins/codex/omni-plugin-codex"
-          "$codex" --bundle-codex "$stage/plugins/codex" "$RUNNER_TEMP/codex-upstream.json"
-          python3 scripts/test-codex-tools.py "$codex"
-
-          # Verify bundled plugin discovery from staged directory
-          export OMNI_HOME="$RUNNER_TEMP/omni-bundled-check"
+          # No plugin ships with omni: a fresh install must list none.
+          export OMNI_HOME="$RUNNER_TEMP/omni-empty-check"
           mkdir -p "$OMNI_HOME"
           "$stage/omni" plugin list --json | python3 -c '
           import json, sys
           items = json.load(sys.stdin)
-          ids = {p["manifest"]["id"] for p in items}
-          expected = {"claude-code", "codex", "antigravity", "opencode", "pi", "mock"}
-          assert expected.issubset(ids), f"missing bundled plugins: {expected - ids}"
+          assert items == [], f"release archive must not bundle plugins: {items}"
           '
 
           mkdir -p dist
           COPYFILE_DISABLE=1 tar -czf "dist/omni-$version-${{ matrix.target }}.tar.gz" -C "$stage" .
+
+          # Fetch authenticated metadata without passing the token to the plugin.
+          GH_TOKEN="${{ github.token }}" gh api repos/openai/codex/releases/latest > "$RUNNER_TEMP/codex-upstream.json"
+          for plugin in claude-code codex antigravity opencode pi; do
+            pdir="$RUNNER_TEMP/plugin-$plugin-${{ matrix.store }}"
+            rm -rf "$pdir"
+            mkdir -p "$pdir"
+            cp "plugins/$plugin/plugin.toml" "$pdir/plugin.toml"
+            cp "target/${{ matrix.target }}/release/omni-plugin-$plugin" "$pdir/omni-plugin-$plugin"
+            chmod 0755 "$pdir/omni-plugin-$plugin"
+            if [[ "$plugin" == codex ]]; then
+              "$pdir/omni-plugin-codex" --bundle-codex "$pdir" "$RUNNER_TEMP/codex-upstream.json"
+              python3 scripts/test-codex-tools.py "$pdir/omni-plugin-codex"
+            fi
+            COPYFILE_DISABLE=1 tar -czf "dist/omni-plugin-$plugin-$version-${{ matrix.store }}.tar.gz" -C "$pdir" .
+          done
 
       - uses: actions/upload-artifact@v4
         with:
@@ -115,7 +116,6 @@ jobs:
           set -euo pipefail
           cd dist
           sha256sum omni-*.tar.gz > SHA256SUMS
-          gh release view "$RELEASE_TAG" >/dev/null 2>&1 || gh release create "$RELEASE_TAG" \
-            --title "Silicon Omni $RELEASE_TAG — Pure-ACP Multi-Harness Orchestrator" \
-            --generate-notes
-          gh release upload "$RELEASE_TAG" ./* --clobber
+          gh release create "$RELEASE_TAG" --verify-tag --draft \
+            --title "Silicon Omni $RELEASE_TAG" --generate-notes ./*
+          echo "Verify the draft assets and catalog before publishing $RELEASE_TAG." >> "$GITHUB_STEP_SUMMARY"

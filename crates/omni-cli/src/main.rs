@@ -62,6 +62,49 @@ enum Commands {
         #[command(subcommand)]
         action: PluginCmd,
     },
+    /// Browse plugins available to install. Filter by id, name, description or publisher.
+    Search {
+        query: Option<String>,
+        /// Return an array of plugin summaries
+        #[arg(long)]
+        json: bool,
+    },
+    /// Add a plugin from the Omni plugin store (`omni add claude-code`, `omni add name@1.2.3`)
+    Add { plugin: String },
+    /// Publish a plugin folder (plugin.toml + its executable) to the Omni plugin store; needs `omni login`
+    Publish {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        /// Platform this build is for: linux-x86_64, linux-aarch64, macos-x86_64 or macos-aarch64 (default: this machine)
+        #[arg(long)]
+        target: Option<String>,
+        /// Publish for an organization you own or administer
+        #[arg(long)]
+        org: Option<String>,
+        /// Only the owning team and invited accounts can see and add the plugin
+        #[arg(long, conflicts_with = "public")]
+        private: bool,
+        /// Make a private plugin public
+        #[arg(long)]
+        public: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Invite accounts (`c:name`, `si:name`) to a private plugin you own; with none, show who has access
+    Invite {
+        plugin: String,
+        accounts: Vec<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Remove accounts from a private plugin you own
+    Uninvite {
+        plugin: String,
+        #[arg(required = true)]
+        accounts: Vec<String>,
+        #[arg(long)]
+        json: bool,
+    },
     /// Manage multi-account isolated profiles per plugin
     Account {
         #[command(subcommand)]
@@ -401,7 +444,7 @@ async fn main() -> Result<()> {
                     if json {
                         println!("{}", serde_json::to_string_pretty(&plugins)?);
                     } else if plugins.is_empty() {
-                        println!("No plugins installed. Install with: omni plugin install <path-or-git-url>");
+                        println!("No plugins installed. Run `omni search`, then `omni add <plugin>`.");
                     } else {
                         for p in plugins {
                             let status = if p.health.ready { "ready" } else { "not-ready" };
@@ -426,6 +469,50 @@ async fn main() -> Result<()> {
                 }
             }
             Ok(())
+        }
+
+        Commands::Search { query, json } => {
+            let session = silicon_accounts::session_token(&paths);
+            let plugins = omni_core::plugin_store::search(query.as_deref(), session.as_deref())
+                .await
+                .map_err(anyhow::Error::msg)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&plugins)?);
+            } else if plugins.is_empty() {
+                println!("No matching plugins.");
+            } else {
+                for p in plugins {
+                    let private = if p.visibility == "private" { " [private]" } else { "" };
+                    println!("{}  v{}  {}  by {}{}\n  {}\n  omni add {}",
+                        p.id, p.version, p.name, p.publisher, private, p.description, p.id);
+                }
+            }
+            Ok(())
+        }
+
+        Commands::Add { plugin } => {
+            let session = silicon_accounts::session_token(&paths);
+            let engine = OmniEngine::open(paths)?;
+            let p = engine
+                .add_plugin(&plugin, session.as_deref())
+                .await
+                .map_err(anyhow::Error::msg)?;
+            println!("Added plugin `{}` v{} -> {}", p.manifest.id, p.manifest.version, p.path);
+            println!("Next: omni account create <name> --plugin {}", p.manifest.id);
+            Ok(())
+        }
+
+        Commands::Publish { dir, target, org, private, public, json } => {
+            let visibility = if private { Some("private") } else if public { Some("public") } else { None };
+            silicon_accounts::publish(&paths, &dir, target.as_deref(), org.as_deref(), visibility, json).await
+        }
+
+        Commands::Invite { plugin, accounts, json } => {
+            silicon_accounts::access(&paths, &plugin, &accounts, &[], json).await
+        }
+
+        Commands::Uninvite { plugin, accounts, json } => {
+            silicon_accounts::access(&paths, &plugin, &[], &accounts, json).await
         }
 
         Commands::Account { action } => {
@@ -957,7 +1044,7 @@ Fallback order ({}):", res.candidates.len());
             Some(LoginCmd::Status { json: sub_json }) => {
                 silicon_accounts::print_login_status(&paths, json || sub_json)
             }
-            None => silicon_accounts::login(&paths, slt, slt_stdin, json),
+            None => silicon_accounts::login(&paths, slt, slt_stdin, json).await,
         },
 
         Commands::Logout { json } => silicon_accounts::logout(&paths, json),

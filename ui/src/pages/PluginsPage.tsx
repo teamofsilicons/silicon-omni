@@ -60,7 +60,7 @@ export function PluginsPage({
             <EmptyState
               icon={<Blocks size={22} strokeWidth={1.8} />}
               title="No plugins installed"
-              description="Install a first-party or custom ACP plugin from a local directory or git repository."
+              description="Run omni search in your terminal, then omni add <plugin>. You can also install from a folder or Git repository."
               action={
                 <Button variant="primary" size="sm" onClick={() => setInstallOpen(true)}>
                   Install Plugin
