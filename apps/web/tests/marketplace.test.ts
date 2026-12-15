@@ -12,7 +12,6 @@ process.env.AWS_ACCESS_KEY_ID = "fixture"
 process.env.AWS_SECRET_ACCESS_KEY = "fixture"
 delete process.env.AWS_SESSION_TOKEN
 delete process.env.AWS_PROFILE
-delete process.env.OMNI_FIRST_PARTY_ORG
 delete process.env.OMNI_STORE_ROLE_ARN
 delete process.env.VERCEL_ENV
 
@@ -76,12 +75,12 @@ test("SLT exchange verifies audience and every request rechecks revocation", asy
   await assert.rejects(requireAccount(request), /revoked/)
 })
 
-test("signed upload authorization binds the actual payload and forbids claiming reserved IDs", async (t) => {
+test("signed upload authorization binds the actual payload and protects existing IDs", async (t) => {
   const { beginPublish } = await import("../lib/plugin-store")
   t.mock.method(S3Client.prototype, "send", async () => { throw Object.assign(new Error(), { name: "NoSuchKey" }) })
   const viewer = { account: { id: "si:example", kind: "silicon" as const, uuid: "example", display_name: "Example" }, accessToken: "fixture" }
   const request = { version: "1.0.0", target: "linux-aarch64", size: 1, sha256: "ab".repeat(32), name: "Harness", description: "Fixture" }
-  await assert.rejects(beginPublish("pi", request, viewer, "https://example.com"), /reserved/)
+  await assert.rejects(beginPublish("pi", request, viewer, "https://example.com"), /requires --org/)
   const result = await beginPublish("example", request, viewer, "https://example.com")
   const url = new URL(result.upload_url)
   assert.equal(url.protocol, "https:")
@@ -91,15 +90,16 @@ test("signed upload authorization binds the actual payload and forbids claiming 
   assert.equal(url.searchParams.get("X-Amz-Expires"), "600")
 })
 
-test("release metadata is ranked locally, attributed to the organization, and invalidated on edit", async (t) => {
-  const { officialPlugins, summary, listPlugins } = await import("../lib/plugin-store")
+test("release metadata is ranked locally, linked to its intended organization without claiming a publish, and invalidated on edit", async (t) => {
+  const { archivedPlugins, summary, listPlugins } = await import("../lib/plugin-store")
   const { rankPlugins } = await import("../lib/plugin-search")
-  const releases = Object.values(officialPlugins())
+  const releases = Object.values(archivedPlugins())
   assert.equal(releases.length, 5)
   for (const plugin of releases) {
-    assert.equal(summary(plugin).publisher, "Team of Silicons")
-    assert.equal(plugin.owner.type, "organization")
-    assert.equal(plugin.owner.id, "teamofsilicons")
+    assert.equal(summary(plugin).organization_id, "tos")
+    assert.equal(summary(plugin).publisher_url, "/plugins/org/tos")
+    assert.equal(plugin.owner.type, "repository")
+    assert.equal(plugin.owner.id, "teamofsilicons/silicon-omni")
     assert.equal(Object.keys(summary(plugin).targets).length, 4)
     assert.notEqual(plugin.id, "mock")
   }
@@ -116,7 +116,48 @@ test("release metadata is ranked locally, attributed to the organization, and in
   assert.equal((await rankPlugins([revised], "offline")).ranking, "text")
   assert.equal(invoke.mock.callCount(), 1)
   t.mock.method(S3Client.prototype, "send", async () => { throw new Error("simulated outage") })
-  const fallback = await listPlugins("offline")
-  assert.equal(fallback.degraded, true)
-  assert.equal(fallback.plugins[0].id, "opencode")
+  await assert.rejects(listPlugins("offline"), /temporarily unavailable/)
+})
+
+test("an actual organization publication needs current admin access and preserves previous artifacts", async (t) => {
+  const { beginPublish, completePublish, publisherCatalog, resolveDownload, publicView } = await import("../lib/plugin-store")
+  const viewer = { account: { id: "si:example", kind: "silicon" as const, uuid: "example", display_name: "Example" }, accessToken: "fixture" }
+  const request = { version: "2.3.0", target: "linux-aarch64", size: 1, sha256: "ab".repeat(32), name: "Harness", description: "Fixture", organization: "tos" }
+  const origin = "https://example.com"
+  let admin = false
+  let index = '{"plugins":{}}'
+  const logo = "https://organizations.teamofsilicons.com/v1/logos/logo-id"
+  t.mock.method(globalThis, "fetch", async () => Response.json({ organizations: [
+    { org_id: "tos", name: "Example organization", logo_url: logo, capabilities: { admin } },
+  ] }))
+  t.mock.method(S3Client.prototype, "send", async (command: { input: { Key: string; Body?: string } }) => {
+    const { Key, Body } = command.input
+    if (Key !== "store.json") return { ContentLength: 1, ChecksumSHA256: Buffer.from(request.sha256, "hex").toString("base64") }
+    if (Body) index = Body
+    return { Body: { transformToString: async () => index }, ETag: "fixture" }
+  })
+  t.mock.method(LambdaClient.prototype, "send", async () => ({}))
+  const before = await publisherCatalog("tos")
+  assert.equal(before.current.length, 0)
+  assert.equal(before.previous.length, 5)
+  const old = await resolveDownload("pi", request.target, "2.2.2", origin)
+  await assert.rejects(beginPublish("pi", request, viewer, origin), /owners and admins/)
+  admin = true
+  await assert.rejects(beginPublish("pi", { ...request, organization: "another" }, viewer, origin), /requires --org/)
+  await assert.rejects(beginPublish("pi", { ...request, version: "2.2.2" }, viewer, origin), /already published/)
+  const { upload_id } = await beginPublish("pi", request, viewer, origin)
+  admin = false
+  await assert.rejects(completePublish("pi", { ...request, upload_id }, viewer), /owners and admins/)
+  admin = true
+  const plugin = await completePublish("pi", { ...request, upload_id }, viewer)
+  const published = publicView(plugin)
+  assert.equal(published.owner.type, "organization")
+  assert.equal(published.organization?.logo_url, logo)
+  assert.deepEqual(published.versions["2.3.0"].published_by, { id: "si:example", type: "silicon" })
+  assert.equal(published.versions["2.2.2"].published_by.type, "repository")
+  assert.deepEqual(await resolveDownload("pi", request.target, "2.2.2", origin), old)
+  const after = await publisherCatalog("tos")
+  assert.equal(after.current.length, 1)
+  assert.equal(after.previous.length, 4)
+  assert.equal(after.organization.name, "Example organization")
 })

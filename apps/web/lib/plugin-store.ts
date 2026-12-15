@@ -8,7 +8,7 @@ import { HeadObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from 
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner"
 import { aws, storeBucket } from "./marketplace-aws"
 import { indexPublic, rankPlugins } from "./plugin-search"
-import releases from "./official-releases.json"
+import archived from "./legacy-catalog.json"
 import { devStoreDir, myOrganizations, resolveAccount, StoreError, type Organizations, type Viewer } from "./store-auth"
 
 export const TARGETS = ["linux-x86_64", "linux-aarch64", "macos-x86_64", "macos-aarch64"]
@@ -16,19 +16,24 @@ const ID = /^[a-z0-9][a-z0-9_-]{1,29}$/
 const VERSION = /^(0|[1-9]\d{0,12})\.(0|[1-9]\d{0,12})\.(0|[1-9]\d{0,12})$/
 const BLOB_KEY = /^plugins\/[a-z0-9][a-z0-9_-]{1,29}\/\d+\.\d+\.\d+\/[a-z0-9_-]+\.[a-f0-9]{32}\.tar\.gz$/
 const MAX_BYTES = 256 * 1024 * 1024
-// Names people already trust from Omni's own plugins: only the first-party organization may claim them.
-const FIRST_PARTY = ["claude-code", "codex", "antigravity", "opencode", "pi"]
 const INDEX_KEY = "store.json"
 const MAX_INVITES = 200
 
+export interface OrganizationProfile {
+  id: string
+  name: string
+  logo_url?: string
+}
+
 export type Owner =
   | { type: "carbon" | "silicon"; uuid: string; id: string; name: string }
-  | { type: "organization"; id: string; name: string }
+  | ({ type: "organization" } & OrganizationProfile)
+  | { type: "repository"; id: string; name: string; organization: OrganizationProfile }
 
 export interface PluginVersion {
   published_at: string
-  published_by: { uuid?: string; id: string }
-  targets: Record<string, { sha256: string; size: number; key: string }>
+  published_by: { uuid?: string; id: string; type?: "carbon" | "silicon" | "repository" }
+  targets: Record<string, { sha256: string; size: number; key: string; published_by?: { id: string; type: "carbon" | "silicon" } }>
 }
 
 export interface Plugin {
@@ -36,7 +41,6 @@ export interface Plugin {
   name: string
   description: string
   owner: Owner
-  repository?: string
   /** Absent means public. A private plugin is readable only by its owner's team and the invited accounts. */
   visibility?: "private"
   access?: { uuid: string; id: string }[]
@@ -186,15 +190,25 @@ export function latestVersion(plugin: Plugin, target?: string): string | undefin
     .at(-1)
 }
 
+export function organizationOf(plugin: Plugin): OrganizationProfile | undefined {
+  const { owner } = plugin
+  if (owner.type === "repository") return owner.organization
+  if (owner.type === "organization") return { id: owner.id, name: owner.name, logo_url: owner.logo_url }
+}
+
 /** What readers get: the plugin without its invite list, which only the owner may see. */
 export function summary(plugin: Plugin) {
   const { id, name, description, owner, visibility = "public" } = plugin
   const version = latestVersion(plugin)!
+  const organization = organizationOf(plugin)
   return {
     id, name, description, visibility, version,
-    publisher: plugin.repository ? owner.name : owner.id,
-    ...(plugin.repository ? { repository: plugin.repository } : {}),
+    publisher: owner.id,
     owner: { type: owner.type, id: owner.id, name: owner.name },
+    ...(organization && {
+      organization_id: organization.id, organization,
+      publisher_url: `/plugins/org/${organization.id}`,
+    }),
     targets: Object.keys(plugin.versions[version].targets).sort(),
   }
 }
@@ -203,9 +217,10 @@ export function publicView(plugin: Plugin) {
   const versions = Object.fromEntries(Object.entries(plugin.versions).map(([version, release]) => [
     version,
     {
-      published_by: { id: release.published_by.id },
+      published_by: { id: release.published_by.id, type: release.published_by.type ??
+        (release.published_by.id.startsWith("si:") ? "silicon" : "carbon") },
       published_at: release.published_at,
-      targets: Object.fromEntries(Object.entries(release.targets).map(([platform, { size, sha256 }]) => [platform, { size, sha256 }])),
+      targets: Object.fromEntries(Object.entries(release.targets).map(([platform, { size, sha256, published_by }]) => [platform, { size, sha256, published_by }])),
     },
   ]))
   return { ...summary(plugin), created_at: plugin.created_at, updated_at: plugin.updated_at, versions }
@@ -225,62 +240,46 @@ async function canRead(plugin: Plugin, viewer: Viewer | undefined, teams: () => 
   return "uuid" in plugin.owner && plugin.owner.uuid === viewer.account.uuid
 }
 
-// First-party binaries are public assets of the project release. The checked-in
-// digest pins them independently of S3. These entries are never writable through
-// the community publisher API, nor do they claim a Silicon account identity.
-const REPO = "teamofsilicons/silicon-omni"
-type Release = { date: string; plugins: Record<string, { name: string; description: string; targets: Record<string, { sha256: string; size: number }> }> }
-export function officialPlugins(): Record<string, Plugin> {
-  if ((devStoreDir() && process.env.OMNI_STORE_SKIP_RELEASES === "1") || process.env.OMNI_FIRST_PARTY_ORG) return {}
-  const official: Record<string, Plugin> = {}
-  const catalog: Record<string, Release> = releases
-  for (const version of Object.keys(catalog).sort(compareVersions)) {
-    const { date, plugins } = catalog[version]
-    for (const [id, listing] of Object.entries(plugins)) {
-      if (!FIRST_PARTY.includes(id)) throw new Error("Unexpected first-party plugin")
-      const targets = Object.fromEntries(Object.entries(listing.targets).map(([platform, build]) =>
-        [platform, { ...build, key: `omni-plugin-${id}-v${version}-${platform}.tar.gz` }]))
-      official[id] = {
-        id, name: listing.name, description: listing.description,
-        owner: { type: "organization", id: "teamofsilicons", name: "Team of Silicons" },
-        repository: REPO,
-        created_at: official[id]?.created_at ?? date, updated_at: date,
-        versions: {
-          ...official[id]?.versions,
-          [version]: { published_at: date, published_by: { id: "teamofsilicons" }, targets },
-        },
-      }
-    }
-  }
-  return official
+// A frozen migration snapshot of the public 2.2 releases. It is never
+// regenerated by the release pipeline. New builds must pass the ordinary
+// owner checks and signed upload flow. A stored record always takes precedence.
+export function archivedPlugins(): Record<string, Plugin> {
+  if (devStoreDir() && process.env.OMNI_STORE_SKIP_RELEASES === "1") return {}
+  return structuredClone(archived as Record<string, Plugin>)
 }
 
-/** Filter before scoring, even for queries that don't match any literal fields. */
-export async function listPlugins(query = "", viewer?: Viewer) {
+function existingPlugin(index: StoreIndex, id: string): Plugin | undefined {
+  if (!ID.test(id) || id === "constructor") return
+  if (Object.hasOwn(index.plugins, id)) return index.plugins[id]
+  const snapshot = archivedPlugins()
+  return Object.hasOwn(snapshot, id) ? snapshot[id] : undefined
+}
+
+/** Filter before scoring. Never fall back to older visibility on a storage error. */
+export async function listPlugins(query = "", viewer?: Viewer, organizationId?: string) {
   const teams = teamsOf(viewer)
   const found: Plugin[] = []
-  const official = officialPlugins()
-  let community: Record<string, Plugin> = {}
-  let degraded = false
-  try {
-    community = (await readIndex()).index.plugins
-  } catch (error) {
-    if (!(error instanceof StoreError) || error.status !== 503 || !Object.keys(official).length) throw error
-    degraded = true
-  }
-  const all = { ...community, ...official }
+  const all = { ...archivedPlugins(), ...(await readIndex()).index.plugins }
   for (const plugin of Object.values(all)) {
+    if (organizationId && organizationOf(plugin)?.id !== organizationId) continue
     if (await canRead(plugin, viewer, teams)) found.push(plugin)
   }
-  return { ...await rankPlugins(found, query), degraded }
+  return { ...await rankPlugins(found, query), degraded: false }
+}
+
+export async function publisherCatalog(id: string, viewer?: Viewer) {
+  if (!/^[a-z0-9_-]{3,30}$/.test(id)) throw new StoreError(404, "not_found", "No visible plugins.")
+  const { plugins } = await listPlugins("", viewer, id)
+  const current = plugins.filter((p) => p.owner.type === "organization")
+  const previous = plugins.filter((p) => p.owner.type === "repository")
+  const latest = current[0] ?? previous[0]
+  if (!latest) throw new StoreError(404, "not_found", "No visible plugins.")
+  return { organization: organizationOf(latest)!, current, previous }
 }
 
 /** A private plugin the viewer may not read answers exactly like one that does not exist. */
 export async function getPlugin(id: string, viewer?: Viewer): Promise<Plugin> {
-  const official = officialPlugins()
-  if (Object.hasOwn(official, id)) return official[id]
-  const plugins = (await readIndex()).index.plugins
-  const plugin = ID.test(id) && Object.hasOwn(plugins, id) ? plugins[id] : undefined
+  const plugin = existingPlugin((await readIndex()).index, id)
   if (!plugin || !(await canRead(plugin, viewer, teamsOf(viewer)))) {
     throw new StoreError(404, "not_found", `No plugin named \`${id}\` is published, or it is private and you are not signed in with access.`)
   }
@@ -293,11 +292,13 @@ export async function resolveDownload(id: string, target: string, version: strin
   const chosen = version ?? latestVersion(plugin, target)
   const build = chosen && VERSION.test(chosen) ? plugin.versions[chosen]?.targets[target] : undefined
   if (!chosen || !build) {
-    throw new StoreError(404, "no_build", `\`${id}\`${version ? ` ${version}` : ""} has no build for ${target}.`)
+    throw new StoreError(404, "no_build", `No build of ${id}${version ? " " + version : ""} for ${target}.`)
   }
-  const url = plugin.repository === REPO
-    ? `https://github.com/${REPO}/releases/download/v${chosen}/${build.key}`
-    : await blobUrl(build.key, origin)
+  // Only immutable historical entries already present in the migration data
+  // can point off-site. New uploads have random bucket keys.
+  const prior = archivedPlugins()[id]?.versions[chosen]?.targets[target]
+  const url = prior && prior.key === build.key && prior.sha256 === build.sha256
+    ? prior.key : await blobUrl(build.key, origin)
   return { id, version: chosen, target, sha256: build.sha256, size: build.size, url }
 }
 
@@ -329,7 +330,7 @@ function parsePublish(id: string, body: Record<string, unknown>): PublishRequest
   if (typeof target !== "string" || !TARGETS.includes(target)) throw bad(`\`target\` must be one of: ${TARGETS.join(", ")}.`)
   if (typeof sha256 !== "string" || !/^[a-f0-9]{64}$/.test(sha256)) throw bad("`sha256` must be 64 lowercase hex characters.")
   if (!Number.isInteger(size) || (size as number) < 1 || (size as number) > MAX_BYTES) throw bad("The archive must be between 1 byte and 256 MiB.")
-  if (organization !== undefined && typeof organization !== "string") throw bad("`organization` must be an organization id.")
+  if (organization !== undefined && (typeof organization !== "string" || !/^[a-z0-9_-]{3,30}$/i.test(organization))) throw bad("`organization` must be an organization id.")
   if (visibility !== undefined && visibility !== "public" && visibility !== "private") throw bad("`visibility` must be `public` or `private`.")
   return {
     version,
@@ -347,7 +348,7 @@ function parsePublish(id: string, body: Record<string, unknown>): PublishRequest
 async function requireOrgAdmin(viewer: Viewer, org: string): Promise<Owner> {
   const team = (await myOrganizations(viewer)).get(org)
   if (!team?.admin) throw new StoreError(403, "organization_forbidden", `Only owners and admins of \`${org}\` can publish for it.`)
-  return { type: "organization", id: org, name: team.name }
+  return { type: "organization", id: org, name: team.name, logo_url: team.logo_url }
 }
 
 /** The caller as this plugin's owner, or a 403. Organization plugins belong to whoever administers the organization today. */
@@ -365,6 +366,15 @@ async function authorize(existing: Plugin | undefined, id: string, request: Publ
       throw new StoreError(409, "id_unavailable", "This plugin id is unavailable.")
     }
     const { owner } = existing
+    if (owner.type === "repository") {
+      if (request.organization !== owner.organization.id) {
+        throw new StoreError(403, "not_owner", `This existing plugin requires --org ${owner.organization.id}.`)
+      }
+      // Require a newer version. The original publisher and bytes are immutable.
+      const previous = latestVersion(existing)!
+      if (compareVersions(request.version, previous) < 0) throw alreadyPublished(id, request)
+      return requireOrgAdmin(viewer, owner.organization.id)
+    }
     if (request.organization && (owner.type !== "organization" || owner.id !== request.organization)) {
       throw new StoreError(409, "owner_mismatch", `\`${id}\` already belongs to ${owner.id}. Plugins cannot change owner.`)
     }
@@ -374,9 +384,6 @@ async function authorize(existing: Plugin | undefined, id: string, request: Publ
   const owner: Owner = request.organization
     ? await requireOrgAdmin(viewer, request.organization)
     : { type: account.kind, uuid: account.uuid, id: account.id, name: account.display_name }
-  if (FIRST_PARTY.includes(id) && (owner.type !== "organization" || owner.id !== process.env.OMNI_FIRST_PARTY_ORG)) {
-    throw new StoreError(403, "reserved_id", `\`${id}\` is reserved for Omni's own plugins.`)
-  }
   return owner
 }
 
@@ -386,7 +393,7 @@ const alreadyPublished = (id: string, r: PublishRequest) =>
 /** Step 1: check the publisher and hand back a short-lived upload address. Nothing is listed yet. */
 export async function beginPublish(id: string, body: Record<string, unknown>, viewer: Viewer, origin: string) {
   const request = parsePublish(id, body)
-  const existing = (await readIndex()).index.plugins[id]
+  const existing = existingPlugin((await readIndex()).index, id)
   await authorize(existing, id, request, viewer)
   if (existing?.versions[request.version]?.targets[request.target]) throw alreadyPublished(id, request)
   const upload_id = randomBytes(16).toString("hex")
@@ -415,7 +422,7 @@ export async function completePublish(id: string, body: Record<string, unknown>,
   }
   const key = blobKey(id, request.version, request.target, body.upload_id)
   const published = await updateIndex(async (index) => {
-    const existing = index.plugins[id]
+    const existing = existingPlugin(index, id)
     const owner = await authorize(existing, id, request, viewer)
     if (existing?.versions[request.version]?.targets[request.target]) throw alreadyPublished(id, request)
     const stored = await hashBlob(key)
@@ -425,8 +432,8 @@ export async function completePublish(id: string, body: Record<string, unknown>,
     }
     const now = new Date().toISOString()
     const plugin: Plugin = existing ?? { id, name: request.name, description: request.description, owner, created_at: now, updated_at: now, versions: {} }
-    plugin.versions[request.version] ??= { published_at: now, published_by: { uuid: viewer.account.uuid, id: viewer.account.id }, targets: {} }
-    plugin.versions[request.version].targets[request.target] = { ...stored, key }
+    plugin.versions[request.version] ??= { published_at: now, published_by: { uuid: viewer.account.uuid, id: viewer.account.id, type: viewer.account.kind }, targets: {} }
+    plugin.versions[request.version].targets[request.target] = { ...stored, key, published_by: { id: viewer.account.id, type: viewer.account.kind } }
     plugin.owner = owner
     plugin.updated_at = now
     if (request.visibility === "private") plugin.visibility = "private"

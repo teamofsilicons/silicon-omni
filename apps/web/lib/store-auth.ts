@@ -20,7 +20,7 @@ export interface Viewer {
   accessToken: string
 }
 
-export type Organizations = Map<string, { name: string; admin: boolean }>
+export type Organizations = Map<string, { name: string; logo_url?: string; admin: boolean }>
 
 export class StoreError extends Error {
   constructor(public status: number, public code: string, message: string) {
@@ -212,7 +212,7 @@ export async function requireAccount(request: Request): Promise<Viewer> {
 }
 
 /** The signed-in caller if the request carries a session; an expired or forged one is a 401, never "anonymous". */
-export async function optionalAccount(request: Request): Promise<Viewer | undefined> {
+export async function optionalAccount(request: Pick<Request, "headers">): Promise<Viewer | undefined> {
   const header = request.headers.get("authorization")
   if (!header) return undefined
   const token = header.match(/^Bearer (\S+)$/)?.[1]
@@ -257,6 +257,8 @@ export async function myOrganizations(viewer: Viewer): Promise<Organizations> {
     const caps = org.capabilities as Json | undefined
     found.set(org.org_id.toLowerCase(), {
       name: typeof org.name === "string" ? org.name : org.org_id,
+      logo_url: typeof org.logo_url === "string" &&
+        /^https:\/\/organizations\.teamofsilicons\.com\/v1\/logos\/[a-zA-Z0-9_-]+$/.test(org.logo_url) ? org.logo_url : undefined,
       admin: caps?.owner === true || caps?.admin === true,
     })
   }

@@ -24,7 +24,7 @@ cd "$ROOT"
 cargo build -q --locked -p silicon-omni-cli -p omni-plugin-mock
 OMNI="$ROOT/target/debug/omni"
 export OMNI_BASE_URL="http://127.0.0.1:$PORT"
-unset SILICON_HOME OMNI_EMBED_FUNCTION OMNI_FIRST_PARTY_ORG VERCEL VERCEL_ENV
+unset SILICON_HOME OMNI_EMBED_FUNCTION VERCEL VERCEL_ENV
 
 (cd apps/web && OMNI_STORE_SKIP_RELEASES=1 OMNI_STORE_DIR="$WORK/store" OMNI_STORE_DEV_ORGS="acme:$ALICE*,acme:$CAROL" \
   exec ./node_modules/.bin/next dev --hostname 127.0.0.1 -p "$PORT" >"$WORK/web.log" 2>&1) &
@@ -66,6 +66,8 @@ listed hello
 as nobody search >"$WORK/results.txt"
 grep -q "omni add hello" "$WORK/results.txt"
 grep -q "Create your own plugin" "$WORK/results.txt"
+grep -q "omni init my-plugin" "$WORK/results.txt"
+grep -q "Carbon c:alice" "$WORK/results.txt"
 grep -q "$OMNI_BASE_URL/docs/plugins#publish" "$WORK/results.txt"
 as nobody search "not-a-harness-zz" >"$WORK/empty.txt"
 grep -q "No matching plugins" "$WORK/empty.txt"
@@ -102,7 +104,10 @@ ok as nobody add hello
 as nobody plugin list | grep "^hello  *v1.1.0" >/dev/null
 ok as nobody add hello@1.0.0
 as nobody plugin list | grep "^hello  *v1.0.0" >/dev/null
-fails "reserved" as alice publish "$(stage claude-code)"
+# A fresh store has no publisher-specific ID exceptions.
+ok as alice publish "$(stage claude-code)"
+fails "Only c:alice" as bob publish "$(stage claude-code 1.1.0)"
+fails "reserved" as alice publish "$(stage mock)"
 
 echo "3. a tampered or mislabelled archive is never installed or listed"
 blob="$(find "$WORK/store/plugins/hello/1.1.0" -name '*.tar.gz')"
@@ -147,12 +152,21 @@ fails "owners and admins" as carol publish "$(stage teamtool)" --org acme
 fails "owners and admins" as bob publish "$(stage teamtool)" --org acme
 ok as alice publish "$(stage teamtool)" --org acme --private
 curl -fs "$OMNI_BASE_URL/api/plugins/teamtool" -H "Authorization: Bearer dev:$CAROL:si:carol" | grep '"type":"organization"' >/dev/null
+[ "$(curl -s -o /dev/null -w '%{http_code}' "$OMNI_BASE_URL/plugins/org/acme")" = 404 ]
+[ "$(curl -s -o /dev/null -w '%{http_code}' "$OMNI_BASE_URL/api/plugins/org/acme")" = 404 ]
+curl -fs -H "Authorization: Bearer dev:$CAROL:si:carol" "$OMNI_BASE_URL/api/plugins/org/acme" | grep '"id":"teamtool"' >/dev/null
+curl -fs -H "Authorization: Bearer dev:$CAROL:si:carol" "$OMNI_BASE_URL/plugins/org/acme" | grep 'omni add teamtool' >/dev/null
 ok as carol add teamtool
 fails "No plugin named" as bob add teamtool
 fails "owners and admins" as carol publish "$(stage teamtool 1.0.1)"
 fails "already belongs" as alice publish "$(stage hello 2.0.0)" --org acme
 ok as alice publish "$(stage teamtool 1.0.1)" --public
 ok as nobody add teamtool
+curl -fs "$OMNI_BASE_URL/plugins/org/acme" >"$WORK/acme.html"
+grep -q 'href="/plugins/teamtool"' "$WORK/acme.html"
+no grep -q 'href="/plugins/hello"' "$WORK/acme.html"
+as nobody search teamtool | grep "$OMNI_BASE_URL/plugins/org/acme" >/dev/null
+as nobody search scout | grep "Silicon si:carol" >/dev/null
 
 python3 scripts/test-init.py "$OMNI" --store
 echo "plugin store e2e: all checks passed"

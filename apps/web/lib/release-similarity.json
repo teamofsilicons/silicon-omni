@@ -1,95 +1,95 @@
 {
   "documents": {
-    "claude-code": "649fea0380acdbe4890b6281f3db65adfc3347dda26f502f91d480609dca0ea5",
-    "codex": "887f7be6c96f31c7d575f29c22206ce74ce8f4423edd61246bbf1ab2ee8ea72d",
-    "antigravity": "148e29e4b6314ca638d86ffe738c95c26e1b83c7663b0881f53d0ea0c40068c0",
-    "opencode": "faac9256f69acbb3371eb23feb261899d4fa81b7905993e862f5f9c7f0aeee9e",
-    "pi": "076ec90176c16cc4d44f125fe3c76f84c60389bf367f710e28e231e2f9958c36"
+    "antigravity": "829fd3d4197db1f0ff14ed2f53ff1b44c3de73524391cfbca56eac5f5275c155",
+    "claude-code": "8b81cd3d5f4414fc72e0580c54bac8e4cc5acfdb4562861505bf98974ca4aed1",
+    "codex": "81b8489f4021a52e07fa8ef205490b14aaba0be47ced8e89d89c7ce1a8a5d8c6",
+    "opencode": "00a20a242fac59234afaf0e043c6086af778819dcd232bedbc7c8893817c2a0e",
+    "pi": "d197246131f874eaf04b6ac1740d8f84521f2832c59b0484a24f600a40f6181a"
   },
   "scores": {
     "OpenAI Codex coding with a ChatGPT subscription, GPT Astra, shell tools and file patches": {
-      "claude-code": 0.66516,
-      "codex": 0.748582,
-      "antigravity": 0.649048,
-      "opencode": 0.691612,
-      "pi": 0.672805
+      "antigravity": 0.598478,
+      "claude-code": 0.642032,
+      "codex": 0.701739,
+      "opencode": 0.681733,
+      "pi": 0.653205
     },
     "Anthropic Claude Code agent with Claude Max, Sonnet, Opus or Haiku": {
-      "claude-code": 0.820168,
-      "codex": 0.701855,
-      "antigravity": 0.694845,
-      "opencode": 0.752521,
-      "pi": 0.732511
+      "antigravity": 0.643219,
+      "claude-code": 0.786658,
+      "codex": 0.693464,
+      "opencode": 0.736955,
+      "pi": 0.720683
     },
     "Google Gemini in Antigravity with Google Workspace sign-in": {
-      "claude-code": 0.605123,
-      "codex": 0.642016,
-      "antigravity": 0.853789,
-      "opencode": 0.634142,
-      "pi": 0.587614
+      "antigravity": 0.817554,
+      "claude-code": 0.59273,
+      "codex": 0.619572,
+      "opencode": 0.62802,
+      "pi": 0.585253
     },
     "Run local open-weight models on my computer with Ollama or MLX": {
-      "claude-code": 0.621011,
-      "codex": 0.630418,
-      "antigravity": 0.654855,
-      "opencode": 0.730405,
-      "pi": 0.657892
+      "antigravity": 0.613686,
+      "claude-code": 0.588097,
+      "codex": 0.612072,
+      "opencode": 0.68211,
+      "pi": 0.637495
     },
     "Lightweight headless coding agent with a minimal core and configurable system prompt": {
-      "claude-code": 0.674332,
-      "codex": 0.640233,
-      "antigravity": 0.65004,
-      "opencode": 0.697765,
-      "pi": 0.777423
+      "antigravity": 0.642073,
+      "claude-code": 0.678493,
+      "codex": 0.660913,
+      "opencode": 0.678357,
+      "pi": 0.784368
     },
     "Connect to many model providers and open models through OpenRouter with isolated credentials": {
-      "claude-code": 0.685918,
-      "codex": 0.683348,
-      "antigravity": 0.665933,
-      "opencode": 0.794495,
-      "pi": 0.693895
+      "antigravity": 0.614947,
+      "claude-code": 0.669579,
+      "codex": 0.680394,
+      "opencode": 0.779047,
+      "pi": 0.673511
     },
     "Use a subscription or browser sign-in without supplying an API key": {
-      "claude-code": 0.650731,
-      "codex": 0.641973,
-      "antigravity": 0.660755,
-      "opencode": 0.64296,
-      "pi": 0.640603
+      "antigravity": 0.644426,
+      "claude-code": 0.641223,
+      "codex": 0.633887,
+      "opencode": 0.642347,
+      "pi": 0.614507
     },
     "Configure direct API keys and custom providers": {
-      "claude-code": 0.630194,
-      "codex": 0.657598,
-      "antigravity": 0.647617,
-      "opencode": 0.687755,
-      "pi": 0.656138
+      "antigravity": 0.618103,
+      "claude-code": 0.620435,
+      "codex": 0.631436,
+      "opencode": 0.680679,
+      "pi": 0.634415
     },
     "Keep several provider accounts and credentials isolated": {
-      "claude-code": 0.697555,
-      "codex": 0.644126,
-      "antigravity": 0.656533,
-      "opencode": 0.654385,
-      "pi": 0.649009
+      "antigravity": 0.650311,
+      "claude-code": 0.670803,
+      "codex": 0.660646,
+      "opencode": 0.658187,
+      "pi": 0.628902
     },
     "Track subscription usage and remaining quota": {
-      "claude-code": 0.613724,
-      "codex": 0.613408,
-      "antigravity": 0.607008,
-      "opencode": 0.568838,
-      "pi": 0.583057
+      "antigravity": 0.604442,
+      "claude-code": 0.601328,
+      "codex": 0.613897,
+      "opencode": 0.573713,
+      "pi": 0.57012
     },
     "Import previous conversation history and resume a coding session": {
-      "claude-code": 0.599701,
-      "codex": 0.611654,
-      "antigravity": 0.579679,
-      "opencode": 0.617658,
-      "pi": 0.61762
+      "antigravity": 0.548997,
+      "claude-code": 0.591474,
+      "codex": 0.612557,
+      "opencode": 0.59642,
+      "pi": 0.605629
     },
     "Command-line coding assistant for software development": {
-      "claude-code": 0.687798,
-      "codex": 0.652925,
-      "antigravity": 0.654697,
-      "opencode": 0.683011,
-      "pi": 0.69493
+      "antigravity": 0.633916,
+      "claude-code": 0.691444,
+      "codex": 0.663308,
+      "opencode": 0.676583,
+      "pi": 0.697507
     }
   }
 }

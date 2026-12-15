@@ -4,6 +4,7 @@ import { notFound } from "next/navigation"
 import { cache } from "react"
 import { compareVersions, getPlugin, latestVersion } from "@/lib/plugin-store"
 import { StoreError } from "@/lib/store-auth"
+import { Publisher, pageViewer } from "../PluginCards"
 import { CopyCommand } from "../../components/CopyCommand"
 
 export const dynamic = "force-dynamic"
@@ -11,7 +12,7 @@ export const dynamic = "force-dynamic"
 type Props = { params: Promise<{ id: string }> }
 
 const load = cache(async (id: string) =>
-  getPlugin(id).catch((error) => {
+  getPlugin(id, await pageViewer()).catch((error) => {
     if (error instanceof StoreError && error.status === 404) notFound()
     throw error
   })
@@ -34,11 +35,8 @@ export default async function PluginPage({ params }: Props) {
         </div>
         <h1>{plugin.name}</h1>
         <p>{plugin.description}</p>
-        <p>
-          Published by {plugin.repository
-            ? <a href={`https://github.com/${plugin.owner.id}`}>{plugin.owner.name}</a>
-            : <><strong>{plugin.owner.name}</strong> <code>{plugin.owner.id}</code></>}
-        </p>
+        <Publisher plugin={plugin} />
+        {plugin.owner.type === "repository" && <p className="catalog-note">Originally released by {plugin.owner.id}.</p>}
       </div>
 
       <div style={{ maxWidth: "34rem" }}>
@@ -76,11 +74,12 @@ export default async function PluginPage({ params }: Props) {
                       {version}
                     </td>
                     <td>{entry.published_at.slice(0, 10)}</td>
-                    <td className="mono">{plugin.repository ? plugin.owner.name : entry.published_by.id}</td>
+                    <td className="mono">{entry.published_by.type === "repository" ? "Repository" : entry.published_by.id.startsWith("si:") ? "Silicon" : "Carbon"} · {entry.published_by.id}</td>
                     <td>
                       {Object.entries(entry.targets).map(([target, build]) => (
                         <span className="pill" key={target} style={{ marginRight: "0.35rem" }}>
                           {target} · {(build.size / 1048576).toFixed(1)} MiB
+                          {build.published_by && build.published_by.id !== entry.published_by.id && ` · ${build.published_by.id}`}
                         </span>
                       ))}
                     </td>

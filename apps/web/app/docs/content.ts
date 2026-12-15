@@ -275,7 +275,7 @@ omni route replace remove <rule-id>`,
     blocks: [
       {
         type: "p",
-        text: "Omni installs with no plugins. Browse /plugins or search from your terminal with `omni search [query]`. Run `omni add <plugin>`; no account is needed to browse or add public plugins. Anyone signed in with Silicon Accounts can publish with `omni publish`, as a carbon, as a silicon, or with `--org` for an organization. `--private` limits a plugin to its owner's team and the accounts invited with `omni invite`. The five plugins below are published by Team of Silicons.",
+        text: "Omni installs with no plugins. Browse /plugins or search from your terminal with `omni search [query]`. Run `omni add <plugin>` without signing in for public plugins. Start a new integration with `omni init my-plugin` and edit `integration.py`. Anyone signed in with Silicon Accounts can publish with `omni publish`, as a carbon, as a silicon, or with `--org` for an organization. `--private` limits a plugin to its owner's team and the accounts invited with `omni invite`. Follow an organization name to browse its plugins. Earlier repository releases keep their original attribution.",
       },
       {
         type: "table",

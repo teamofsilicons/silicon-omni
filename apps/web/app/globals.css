@@ -1198,3 +1198,21 @@ pre code {
 .plugin-guide :is(p, .code-block, ul) { margin-top: 1rem; line-height: 1.65; }
 .plugin-guide ul { padding-left: 1.25rem; }
 .plugin-guide li + li { margin-top: 0.45rem; }
+.publisher { display: inline-flex; align-items: center; gap: .7rem; width: fit-content; font-size: .91rem; line-height: 1.35; }
+.publisher strong { color: var(--ink); font-weight: 540; }
+.publisher small { display: block; color: var(--ink-62); font-size: .81rem; margin-top: .12rem; }
+a.publisher:hover strong { text-decoration: underline; }
+.org-logo { background: #ede9e1; color: #181818; width: 2.5rem; height: 2.5rem; flex: none; display: grid; place-items: center; overflow: hidden; font-weight: 600; }
+.org-logo img { width: 100%; height: 100%; object-fit: cover; }
+.org-logo img[src^="/publishers/"] { width: 60%; height: 60%; object-position: left; }
+.publisher-header { margin: 2.25rem 0; gap: 1.1rem; display: flex; }
+.publisher-header h1 { font-size: clamp(1.7rem, 4vw, 2.5rem); margin: 0; }
+.publisher-header small { font-size: 1rem; }
+.publisher-header .org-logo { height: 4.7rem; width: 4.7rem; font-size: 2rem; }
+.previous-releases { margin-top: 2rem; }
+.previous-releases p { color: var(--ink-62); max-width: 44rem; line-height: 1.55; }
+.marketplace section > .grid-3 { margin-block: 1.1rem 1.5rem; }
+.marketplace .cat-card { min-width: 0; }
+.marketplace .catalog-title h3 { overflow-wrap: anywhere; }
+.marketplace .catalog-title .pill { flex-shrink: 0; }
+.marketplace .catalog-description { overflow-wrap: anywhere; }

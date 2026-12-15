@@ -1,7 +1,7 @@
 import type { Metadata } from "next"
 import Link from "next/link"
-import { latestVersion, listPlugins } from "@/lib/plugin-store"
-import { PLUGINS_REGISTRY } from "@/lib/omni-data"
+import { listPlugins } from "@/lib/plugin-store"
+import { pageViewer, PluginCards } from "./PluginCards"
 import { CopyCommand } from "../components/CopyCommand"
 
 export const dynamic = "force-dynamic"
@@ -14,7 +14,7 @@ export const metadata: Metadata = {
 export default async function PluginsPage({ searchParams }: { searchParams: Promise<{ q?: string | string[] }> }) {
   const raw = (await searchParams).q
   const query = ((Array.isArray(raw) ? raw[0] : raw) || "").trim()
-  const { plugins, ranking, weak, degraded } = await listPlugins(query)
+  const { plugins, ranking, weak, degraded } = await listPlugins(query, await pageViewer())
   const publishing = Boolean(process.env.SILICON_APP_SECRET || (!process.env.VERCEL && process.env.OMNI_STORE_DIR))
 
   return (
@@ -45,31 +45,13 @@ export default async function PluginsPage({ searchParams }: { searchParams: Prom
         {plugins.length === 0 ? (
           <p>{query ? `No plugin matches “${query}”. Try a different name or provider.` : "No plugins have been published yet."}</p>
         ) : (
-          <div className="grid-3">
-            {plugins.map((plugin) => {
-              const info = plugin.repository && PLUGINS_REGISTRY.find((p) => p.id === plugin.id)
-              return (
-                <article className="cat-card" key={plugin.id}>
-                  <div className="catalog-title">
-                    <h3><Link href={`/plugins/${plugin.id}`}>{info ? info.name : plugin.name}</Link></h3>
-                    <span className="pill">v{latestVersion(plugin)}</span>
-                  </div>
-                  <p className="catalog-by">
-                    {plugin.repository
-                      ? <a href={`https://github.com/${plugin.owner.id}`}>{plugin.owner.name}</a>
-                      : <>{plugin.owner.name} <code>{plugin.owner.id}</code></>}
-                  </p>
-                  <p className="catalog-description">{info ? info.summary : plugin.description}</p>
-                  <CopyCommand text={`omni add ${plugin.id}`} />
-                </article>
-              )
-            })}
-          </div>
+          <PluginCards plugins={plugins} />
         )}
         <aside className={`create-plugin${weak || plugins.length === 0 ? " prominent" : ""}`}>
           <div>
             <p>Didn’t find what you were looking for?</p>
             <h3>Create your own plugin.</h3>
+            <code>omni init my-plugin</code>
           </div>
           <Link className="btn btn-primary" href="/docs/plugins">Authoring guide</Link>
           <Link className="btn" href="/docs/plugins#publish">How to publish</Link>
@@ -82,15 +64,16 @@ export default async function PluginsPage({ searchParams }: { searchParams: Prom
           <div className="eyebrow">For developers</div>
           <h2>Publish a plugin</h2>
           <p>
-            People and Silicons can sign in with Silicon Accounts. Put <code>plugin.toml</code>, the executable and
-            any declared assets in a folder. Publish once for each platform you support.
+            Run <code>omni init my-plugin</code> to start with a working offline reply. Replace <code>respond</code> in
+            <code> integration.py</code> and update your description. The starter needs Python 3.9+ and no build step.
           </p>
           <p>Use <code>--private</code> to restrict access. Organization admins can publish with <code>--org</code>.</p>
           <Link href="https://github.com/teamofsilicons/silicon-omni/blob/main/docs/plugin-store.md">Publishing guide ↗</Link>
         </div>
         <div>
           {!publishing && <p className="catalog-note">Publisher sign-in is awaiting configuration on this server.</p>}
-          <CopyCommand label="Publish from your terminal"
+          <CopyCommand label="Try it locally" text={`omni init my-plugin\n./my-plugin/omni-plugin --test "Hello"`} />
+          <CopyCommand label="Publish your integration"
             text={`silicon-accounts login --app omni -q | omni login --slt-stdin\nomni publish ./my-plugin`} />
         </div>
       </section>
