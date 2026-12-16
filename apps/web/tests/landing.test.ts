@@ -83,3 +83,17 @@ test("compact marketplace and labeled guide commands share selectable fallback t
     assert.match(html, /<code[^>]*tabindex="-1"[^>]*>omni add pi<\/code>/i)
   }
 })
+
+test("the sixth reel opens an example and a local starter, never a fictitious listing", () => {
+  const html = render(HomePage)
+  const hero = html.split("</section>")[0]
+  assert.equal(hero.match(/class="reel /g)?.length, 6)
+  assert.match(hero, /for="turn-custom"[^>]*><span>Your plugin<\/span>/)
+  assert.equal(html.match(/for="turn-custom"/g)?.length, 2)
+  assert.match(html, /for="setup-custom">Your plugin/)
+  assert.match(html, /omni init my-plugin &amp;&amp;\s+\.\/my-plugin\/omni-plugin --test &quot;Hello&quot;/)
+  assert.match(html, /omni plugin install \.\/my-plugin &amp;&amp;\s+omni account create work --plugin my-plugin/)
+  assert.match(html, /href="\/docs\/plugins">Plugin authoring guide/)
+  assert.match(html, /href="\/plugins">Explore the marketplace/)
+  assert.doesNotMatch(html, /omni add (?:custom|my-plugin)|href="\/plugins\/(?:custom|my-plugin)"/)
+})

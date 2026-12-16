@@ -18,7 +18,10 @@ export default function HomePage() {
           <div className="cover-copy">
             <a className="edition" href={repo + "/releases/latest"}><i aria-hidden /> Open source &nbsp; / &nbsp; v2.3.0</a>
             <h1>Many agents.<br /><em>One thread.</em></h1>
-            <p>Switch between Claude Code, Codex, Antigravity, OpenCode and Pi in one chat. Or <Link href="/docs/plugins">build your own plugin</Link>.</p>
+            <p>Switch between Claude Code, Codex, Antigravity, OpenCode and Pi in one chat.{" "}
+              <span className="existing-choice">Or <Link href="/docs/plugins">build your own plugin</Link>.</span>
+              <span className="custom-choice"><Link href="/docs/plugins">Build yours with omni init <ArrowUpRight aria-hidden size={16} /></Link></span>
+            </p>
             <div className="cover-actions">
               <Copy text={request} label="Copy for your agent" target="agent-prompt" />
               <a href="#get-started">Set up manually <ArrowDown size={17} /></a>
@@ -63,9 +66,17 @@ export default function HomePage() {
               </div>
             </li>
             <li id="connect">
-              <div><h3>Connect your account</h3><p>Sign in yourself using a method your plugin offers. Use the same account name as in step two. Keep keys, codes and sign-in links out of chat.</p>
-                <Link className="text-link" href="/power-users#remote-login">Signing in on a remote machine? <ArrowRight /></Link></div>
-              <Commands id="connect-account" title="Complete the prompts in your terminal" text="omni auth login work" />
+              <div><h3>Connect your account</h3></div>
+              <div className="custom-setup">
+                <p>To try the starter in Omni, install your folder locally. Keep secrets and unrelated files out of it. Use an unused local account name such as <code>work</code>. The offline example needs no sign-in.</p>
+                <Commands id="local-plugin" title="From the same parent folder" text={"omni plugin install ./my-plugin &&\n  omni account create work --plugin my-plugin"} />
+                <p>If you enabled <code>REQUIRES_API_KEY</code>, run <code>omni auth login work</code> yourself before starting the daemon.</p>
+              </div>
+              <div className="provider-setup">
+                <p>Sign in yourself using a method your plugin offers. Use the same account name as in step two. Keep keys, codes and sign-in links out of chat.</p>
+                <Link className="text-link" href="/power-users#remote-login">Signing in on a remote machine? <ArrowRight /></Link>
+                <Commands id="connect-account" title="Complete the prompts in your terminal" text="omni auth login work" />
+              </div>
               <Commands id="run-daemon" title="Check models and leave the daemon running" text={"omni models work\nomni daemon"} />
             </li>
             <li id="session">
