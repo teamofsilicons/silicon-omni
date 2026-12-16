@@ -7,7 +7,7 @@ import { CopyCommand } from "../components/CopyCommand"
 export const dynamic = "force-dynamic"
 
 export const metadata: Metadata = {
-  title: "Plugin marketplace — silicon omni",
+  title: "Plugin marketplace — Silicon Omni",
   description: "Search public Omni plugins by name, publisher or capability. Install the harnesses you need on macOS and Linux.",
 }
 
@@ -20,7 +20,7 @@ export default async function PluginsPage({ searchParams }: { searchParams: Prom
   return (
     <div className="wrap marketplace">
       <div className="section-header">
-        <div className="eyebrow">Silicon Omni · Marketplace</div>
+        <div className="eyebrow">Plugin marketplace</div>
         <h1>Plugins</h1>
         <p>
           Omni starts with no plugins. Choose one below or run <code>omni search</code> in your terminal.

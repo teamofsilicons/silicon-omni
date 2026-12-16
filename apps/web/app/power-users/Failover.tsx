@@ -54,7 +54,7 @@ export function Failover() {
       <div className="rack-title">
         <span className="index-tag">Power users <ArrowDownRight /></span>
         <h1>What if <br />your agent <br />hits a limit?</h1>
-        <p>Turn the dial to see Omni try two Claude accounts, then Codex, for the same task.</p>
+        <p>You choose the fallback order. Turn the dial to try one example with two Claude accounts followed by Codex.</p>
       </div>
       <Selector step={step} advance={advance} />
       <div className="rack-controls">

@@ -6,7 +6,7 @@ import { OrganizationLogo } from "../../OrganizationLogo"
 import { pageViewer, PluginCards } from "../../PluginCards"
 
 export const dynamic = "force-dynamic"
-export const metadata = { title: "Organization plugins — silicon omni" }
+export const metadata = { title: "Organization plugins — Silicon Omni" }
 
 export default async function OrganizationPage({ params }: { params: Promise<{ id: string }> }) {
   const { organization, current, previous } = await publisherCatalog((await params).id, await pageViewer()).catch((error) => {

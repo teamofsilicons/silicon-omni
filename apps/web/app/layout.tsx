@@ -4,7 +4,7 @@ import "./globals.css"
 import "./landing/landing.css"
 
 const title = "Silicon Omni — Switch coding agents in one conversation"
-const description = "Use Claude Code, Codex and other coding agents in the same session. Choose your plugins, connect your accounts and switch models without starting over."
+const description = "Switch between Claude Code, Codex, Antigravity, OpenCode and Pi in one chat. Sign in remotely, route tasks across accounts or build your own plugin."
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://omni.teamofsilicons.com"),

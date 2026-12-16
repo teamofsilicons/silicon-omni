@@ -1,47 +1,15 @@
 "use client"
 
-import { Check, Copy } from "@phosphor-icons/react"
-import { useState } from "react"
+import { useId } from "react"
+import { Commands } from "../landing/Commands"
+import { Copy } from "../landing/Copy"
 
 export function CopyCommand({ text, label }: { text: string; label?: string }) {
-  const [copied, setCopied] = useState(false)
+  const id = "command-" + useId()
+  if (label) return <Commands id={id} title={label} text={text} />
 
-  const onCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(text)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1600)
-    } catch {
-      // ignore clipboard errors in restricted environments
-    }
-  }
-
-  if (label) {
-    return (
-      <div className="code-block">
-        <div className="code-block-head">
-          <span>{label}</span>
-          <button type="button" className="cmd-copy" onClick={onCopy}>
-            {copied ? <Check size={13} weight="bold" /> : <Copy size={13} />}
-            <span>{copied ? "Copied" : "Copy"}</span>
-          </button>
-        </div>
-        <pre>
-          <code>{text}</code>
-        </pre>
-      </div>
-    )
-  }
-
-  return (
-    <div className="cmd-box">
-      <pre>
-        <code>{text}</code>
-      </pre>
-      <button type="button" className="cmd-copy" onClick={onCopy}>
-        {copied ? <Check size={13} weight="bold" /> : <Copy size={13} />}
-        <span>{copied ? "Copied" : "Copy"}</span>
-      </button>
-    </div>
-  )
+  return <div className="cmd-box">
+    <pre><code id={id} tabIndex={-1}>{text}</code></pre>
+    <Copy text={text} name={"Copy " + text} target={id} />
+  </div>
 }

@@ -20,7 +20,7 @@ const load = cache(async (id: string) =>
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const plugin = await load((await params).id)
-  return { title: `${plugin.name} — silicon omni plugin`, description: plugin.description }
+  return { title: `${plugin.name} — Silicon Omni plugin`, description: plugin.description }
 }
 
 export default async function PluginPage({ params }: Props) {

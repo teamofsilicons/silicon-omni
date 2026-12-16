@@ -1,8 +1,13 @@
 "use client"
 
+import Link from "next/link"
 import { useEffect, useState } from "react"
 import { CopyCommand } from "../components/CopyCommand"
 import type { DocSection } from "./content"
+
+function inlineCode(text = "") {
+  return text.split("`").map((part, i) => i % 2 ? <code key={i}>{part}</code> : part)
+}
 
 export function DocsView({ sections }: { sections: DocSection[] }) {
   const [activeId, setActiveId] = useState(sections[0]?.id ?? "")
@@ -30,14 +35,14 @@ export function DocsView({ sections }: { sections: DocSection[] }) {
   return (
     <div className="docs-shell">
       <aside className="docs-toc" aria-label="Documentation sections">
-        <div className="docs-toc-label">Documentation · v2</div>
+        <div className="docs-toc-label">Docs</div>
         {sections.map((sec) => (
           <a
             key={sec.id}
             href={`#${sec.id}`}
-            data-active={activeId === sec.id ? "true" : "false"}
+            aria-current={activeId === sec.id ? "location" : undefined}
           >
-            <span className="pixel" style={{ marginRight: "0.45rem", fontSize: "0.68rem", opacity: 0.6 }}>
+            <span>
               {sec.number}
             </span>
             {sec.title}
@@ -46,27 +51,24 @@ export function DocsView({ sections }: { sections: DocSection[] }) {
       </aside>
 
       <article className="docs-article">
-        <header style={{ display: "flex", flexDirection: "column", gap: "0.85rem", paddingBottom: "1.5rem", borderBottom: "var(--hair) solid var(--line-2)" }}>
-          <div className="eyebrow">Silicon Omni Documentation</div>
-          <h1>Predictable model routing, pure ACP orchestration, and full local control.</h1>
-          <p style={{ maxWidth: "44rem", color: "var(--ink-62)" }}>
-            Everything you need to connect applications to Silicon Omni using canonical 4-key + fast
-            addressing, automatic plan-tier ranking, work categories with 3-way upstream sync, and
-            capture-preserving replacement rules.
-          </p>
+        <header className="section-header">
+          <div className="eyebrow">Silicon Omni · v2.3.0</div>
+          <h1>Set up and use Omni.</h1>
+          <p>Choose a plugin, connect your accounts and route work between models. Start with the <Link href="/#get-started">setup guide</Link> or follow a <Link href="/power-users">power user example</Link>.</p>
         </header>
 
         {sections.map((sec) => (
           <section className="docs-sec" id={sec.id} key={sec.id}>
             <div className="eyebrow">
-              {sec.number} · {sec.id}
+              {sec.number} / {sec.id === "remote-auth" ? "Remote login" : sec.id.replaceAll("-", " ")}
             </div>
             <h2>{sec.title}</h2>
-            <p style={{ color: "var(--ink-62)" }}>{sec.summary}</p>
+            <p>{inlineCode(sec.summary)}</p>
+            {sec.id === "remote-auth" && <Link href="/power-users#remote-login">Walk through remote login →</Link>}
 
             {sec.blocks.map((block, idx) => {
               if (block.type === "p") {
-                return <p key={idx}>{block.text}</p>
+                return <p key={idx}>{inlineCode(block.text)}</p>
               }
               if (block.type === "code") {
                 return (
@@ -83,7 +85,7 @@ export function DocsView({ sections }: { sections: DocSection[] }) {
                     key={idx}
                     className={`callout${block.tone === "blue" ? " callout-blue" : ""}`}
                   >
-                    {block.text}
+                    {inlineCode(block.text)}
                   </div>
                 )
               }
@@ -91,15 +93,15 @@ export function DocsView({ sections }: { sections: DocSection[] }) {
                 return (
                   <ul key={idx}>
                     {(block.items ?? []).map((item, i) => (
-                      <li key={i}>{item}</li>
+                      <li key={i}>{inlineCode(item)}</li>
                     ))}
                   </ul>
                 )
               }
               if (block.type === "table") {
                 return (
-                  <div className="docs-table-wrap" key={idx}>
-                    <table className="docs-table">
+                  <div className="docs-table-wrap" role="region" aria-label={sec.title} tabIndex={0} key={idx}>
+                    <table className={sec.id === "remote-auth" ? "docs-table providers-table" : "docs-table"}>
                       <thead>
                         <tr>
                           {(block.headers ?? []).map((h) => (
@@ -116,7 +118,7 @@ export function DocsView({ sections }: { sections: DocSection[] }) {
                                 className={ci === 0 || ci === 1 ? "mono" : undefined}
                                 style={ci === 0 ? { color: "var(--ink)", fontWeight: 500 } : undefined}
                               >
-                                {cell}
+                                {inlineCode(cell)}
                               </td>
                             ))}
                           </tr>

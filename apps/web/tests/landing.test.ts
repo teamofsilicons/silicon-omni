@@ -11,6 +11,7 @@ Object.assign(globalThis, { React })
 function render(page: React.ComponentType) {
   const html = renderToStaticMarkup(React.createElement(page))
   const ids = new Set([...html.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]))
+  assert.equal(ids.size, [...html.matchAll(/ id="([^"]+)"/g)].length, "Duplicate IDs")
   for (const [, anchor] of html.matchAll(/ href="#([^"]+)"/g)) {
     assert.ok(ids.has(anchor), `Missing target for #${anchor} with scripts disabled`)
   }
@@ -29,13 +30,40 @@ test("the setup prompt and a fresh installation path are available in the origin
   assert.match(html, /omni search --json/)
 })
 
-test("both reels drive the transcript with native controls before hydration", () => {
+test("all five agents have a reel, reply and independent no-script setup instructions", () => {
   const html = render(HomePage)
-  for (const id of ["turn-claude", "turn-codex"]) {
-    assert.equal(html.split(`for="${id}"`).length - 1, 2)
-    assert.match(html, new RegExp(`<input[^>]*id="${id}"[^>]*type="radio"`))
+  const hero = html.split("</section>")[0]
+  for (const [id, name] of Object.entries({
+    "claude-code": "Claude Code", codex: "Codex", antigravity: "Antigravity", opencode: "OpenCode", pi: "Pi",
+  })) {
+    assert.ok(hero.includes(name))
+    assert.ok(hero.includes(`for="turn-${id}"`))
+    assert.equal(html.split(`for="turn-${id}"`).length - 1, 2)
+    assert.match(html, new RegExp(`<input[^>]*id="turn-${id}"[^>]*type="radio"`))
+    assert.ok(html.includes(`for="setup-${id}"`))
+    assert.ok(html.includes(`href="/plugins/${id}"`))
+    assert.ok(html.includes(`omni add ${id}\nomni plugin list\nomni account create work --plugin ${id}\nomni auth methods ${id}`))
   }
-  assert.match(html, /<fieldset><legend>Who takes the next turn/)
+  for (const group of ["turn", "setup"]) {
+    const checked = [...html.matchAll(new RegExp(`<input[^>]*id="${group}-([^"]+)"[^>]*checked`, "g"))]
+    assert.deepEqual(checked.map(match => match[1]), ["antigravity"])
+  }
+  assert.match(html, /<legend>Who takes the next turn/)
+  assert.ok(hero.includes('href="/docs/plugins"'))
+  assert.ok(hero.includes('href="#remote-login"'))
+})
+
+test("remote login and workflows link to practical instructions without scripts", () => {
+  const home = render(HomePage)
+  const power = render(PowerUsersPage)
+  for (const id of ["remote-login", "accounts", "categories", "fork", "integrations"]) {
+    assert.ok(home.includes(`href="/power-users#${id}"`))
+    assert.ok(power.includes(`id="${id}"`))
+  }
+  for (const html of [home, power]) assert.ok(html.includes("omni auth login devbox --slot openai --method device_code"))
+  for (const example of ["omni auth status devbox", "omni route resolve research", "omni limits studio", "omni.listModels()", "/docs#remote-auth"]) {
+    assert.ok(power.includes(example), example)
+  }
 })
 
 test("advanced examples and initial fallback order render without client execution", () => {
@@ -45,4 +73,13 @@ test("advanced examples and initial fallback order render without client executi
     assert.ok(html.includes(example), example)
   }
   for (const href of ["/", "/routing", "/docs/plugins#publish"]) assert.ok(html.includes(`href="${href}"`))
+})
+
+test("compact marketplace and labeled guide commands share selectable fallback text", async () => {
+  const { CopyCommand } = await import("../app/components/CopyCommand")
+  for (const label of ["Example", undefined]) {
+    const html = render(() => React.createElement(CopyCommand, { text: "omni add pi", label }))
+    assert.match(html, /href="#command-/)
+    assert.match(html, /<code[^>]*tabindex="-1"[^>]*>omni add pi<\/code>/i)
+  }
 })

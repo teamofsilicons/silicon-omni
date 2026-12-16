@@ -11,7 +11,7 @@ import { CopyCommand } from "../components/CopyCommand"
 import { RoutePlayground } from "../components/RoutePlayground"
 
 export const metadata: Metadata = {
-  title: "Routing & Categories Workbench — silicon omni",
+  title: "Routing & Categories Workbench — Silicon Omni",
   description:
     "Interactive 4-key canonical model route simulator, replacement rule tester, plan-tier ladder, and live Omni-maintained work categories.",
 }
@@ -20,14 +20,10 @@ export default function RoutingPage() {
   return (
     <div className="wrap" style={{ paddingTop: "2.75rem", paddingBottom: "2rem" }}>
       <div className="section-header" style={{ marginBottom: "2rem" }}>
-        <div className="eyebrow">Routing Workbench · Categories rev {CATEGORIES_REVISION}</div>
-        <h1>Test 4-key queries, replacement rules, tiers, and failover live.</h1>
-        <p>
-          Everything below runs the exact resolution semantics built into{" "}
-          <code>crates/omni-core/src/routing.rs</code>: slash or space 4-key + fast parsing,
-          capture-preserving replacement rules, plan-tier ranking, per-session round-robin across
-          equal tiers, local-only non-install safety, and restart-from-start failover.
-        </p>
+        <div className="eyebrow">Routing · Categories rev {CATEGORIES_REVISION}</div>
+        <h1>Preview a route.</h1>
+        <p>Try a model, a work category or a fallback list. Change account priorities, redirect a request or simulate a failure. This workbench uses sample accounts and leaves your settings untouched.</p>
+        <Link href="/power-users#categories">How to route by task →</Link>
       </div>
 
       <RoutePlayground mode="full" initialQuery="claude/opus/>4.5/high/fast" />

@@ -2,7 +2,9 @@ import { ArrowDown, ArrowDownRight, ArrowRight, ArrowUpRight, ArrowBendDownRight
 import Link from "next/link"
 import { Commands } from "./landing/Commands"
 import { Copy } from "./landing/Copy"
-import { Handoff, Switches } from "./landing/Illustrations"
+import { PluginSelection } from "./landing/PluginRadio"
+import { Features } from "./landing/Features"
+import { Handoff, PluginSetup, Switches } from "./landing/Illustrations"
 
 const repo = "https://github.com/teamofsilicons/silicon-omni"
 const request = "Help me set up Silicon Omni using https://omni.teamofsilicons.com/#get-started. Check what’s already installed. Ask which coding agent I use before adding a plugin. Leave sign-in to me, then help me start a session."
@@ -10,28 +12,34 @@ const install = "curl -fsSL https://raw.githubusercontent.com/teamofsilicons/sil
 
 export default function HomePage() {
   return (
-    <div className="omni-site overview">
+    <PluginSelection>
       <div className="omni-wrap console-intro">
         <section className="front">
           <div className="cover-copy">
             <a className="edition" href={repo + "/releases/latest"}><i aria-hidden /> Open source &nbsp; / &nbsp; v2.3.0</a>
             <h1>Many agents.<br /><em>One thread.</em></h1>
-            <p>Start a coding task with Claude Code. Hand it to Codex. Silicon Omni keeps both agents in the same conversation, right on your computer.</p>
+            <p>Switch between Claude Code, Codex, Antigravity, OpenCode and Pi in one chat. Or <Link href="/docs/plugins">build your own plugin</Link>.</p>
             <div className="cover-actions">
               <Copy text={request} label="Copy for your agent" target="agent-prompt" />
               <a href="#get-started">Set up manually <ArrowDown size={17} /></a>
             </div>
+            <nav className="cover-links" aria-label="Explore Omni">
+              <Link href="/plugins">All plugins</Link>
+              <a href="#remote-login">Remote login</a>
+              <a href="#features">More features</a>
+            </nav>
           </div>
           <Switches />
         </section>
         <Handoff />
       </div>
+      <Features />
       <section className="manual" id="get-started">
         <div className="omni-wrap manual-layout">
           <div className="manual-cover">
             <span className="index-tag">Quick start <ArrowDownRight /></span>
             <h2>From install<br />to first chat.</h2>
-            <p>For macOS and Linux on x86-64 or ARM64. We’ll use Codex for this walkthrough.</p>
+            <p>For macOS and Linux on x86-64 or ARM64. Choose your agent in step two.</p>
             <nav aria-label="Installation steps">
               <a href="#install">Install Omni</a>
               <a href="#choose">Choose a plugin</a>
@@ -51,12 +59,14 @@ export default function HomePage() {
                 <Link className="text-link" href="/plugins">Browse plugins <ArrowRight /></Link></div>
               <div className="command-stack">
                 <Commands id="find-plugins" title="Browse available plugins" text="omni search" />
-                <Commands id="add-plugin" title="Install Codex and check installed plugins" text={"omni add codex\nomni plugin list"} />
+                <PluginSetup />
               </div>
             </li>
             <li id="connect">
-              <div><h3>Connect your account</h3><p>Give your Codex account a local name such as <code>work</code>. Complete provider sign-in yourself. Check the available models, then leave the daemon running.</p></div>
-              <Commands id="connect-account" title="Set up a new account" text={"omni account create work --plugin codex\nomni auth login work\nomni models work\nomni daemon"} />
+              <div><h3>Connect your account</h3><p>Sign in yourself using a method your plugin offers. Use the same account name as in step two. Keep keys, codes and sign-in links out of chat.</p>
+                <Link className="text-link" href="/power-users#remote-login">Signing in on a remote machine? <ArrowRight /></Link></div>
+              <Commands id="connect-account" title="Complete the prompts in your terminal" text="omni auth login work" />
+              <Commands id="run-daemon" title="Check models and leave the daemon running" text={"omni models work\nomni daemon"} />
             </li>
             <li id="session">
               <div><h3>Start a session</h3><p>Visit <a href="http://127.0.0.1:4242">127.0.0.1:4242</a> on the same computer. In <strong>Sessions</strong>, choose <strong>New Session</strong>, pick a project folder and a model, then ask your first question.</p>
@@ -83,6 +93,6 @@ export default function HomePage() {
           </div>
         </div>
       </section>
-    </div>
+    </PluginSelection>
   )
 }

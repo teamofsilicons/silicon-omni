@@ -22,37 +22,45 @@ export const DOC_SECTIONS: DocSection[] = [
   {
     id: "quick-start",
     number: "01",
-    title: "Quick Start & Installation",
+    title: "Quick start",
     summary:
       "Run the local Omni daemon, connect your existing CLI/OAuth subscriptions, and open the embedded dashboard.",
     blocks: [
       {
         type: "p",
-        text: "Silicon Omni runs as a single local daemon speaking Agent Client Protocol (ACP) over Unix Socket (~/.omni/omni.sock), WebSocket (ws://127.0.0.1:4242/acp), and stdio (omni acp). Every provider runs inside an isolated plugin with its own credentials and config directory, while Omni owns the unified model catalog, routing table, quota tracking, and conversation transcripts.",
+        text: "Silicon Omni runs as a single local daemon speaking Agent Client Protocol (ACP) over Unix Socket (~/.omni/omni.sock), WebSocket (ws://127.0.0.1:4242/acp), and stdio (omni acp). Plugins use separate account settings. Omni manages the model catalog, routing, usage reports and conversation transcripts.",
       },
       {
         type: "code",
-        label: "Install Silicon Omni v2 and start the daemon",
-        text: `# Install from GitHub Releases (macOS / Linux)
-curl -fsSL https://raw.githubusercontent.com/teamofsilicons/silicon-omni/main/scripts/install.sh | bash
-
-# Choose your plugins
-omni search
-omni search "local models" --json
-omni add claude-code
-omni add codex
-
-# Start the persistent daemon + embedded local dashboard (http://127.0.0.1:4242)
-omni daemon
-
-# Or install as a background launchd / systemd user service
-omni service install
-
-# Open the embedded local dashboard (Accounts, Routing, Sessions)
-omni dashboard
-
-# Inspect every discovered model with its canonical 4-key ID and detected plan tier
-omni models`,
+        label: "Install Silicon Omni on macOS or Linux",
+        text: "curl -fsSL https://raw.githubusercontent.com/teamofsilicons/silicon-omni/main/scripts/install.sh | bash",
+      },
+      {
+        type: "p",
+        text: "A fresh install has no plugins. Browse with `omni search` or `omni search --json`. Check the publisher and prerequisites before installing. Pick one plugin such as `claude-code`, `codex`, `antigravity`, `opencode` or `pi`. The example uses Codex and an unused account name, `work`.",
+      },
+      {
+        type: "code",
+        label: "For example, set up Codex",
+        text: `omni add codex
+omni plugin list
+omni account create work --plugin codex
+omni auth methods codex`,
+      },
+      {
+        type: "code",
+        label: "Sign in to the provider yourself",
+        text: "omni auth login work",
+      },
+      {
+        type: "code",
+        label: "Check available models and leave the daemon running",
+        text: `omni models work
+omni daemon`,
+      },
+      {
+        type: "p",
+        text: "Open http://127.0.0.1:4242 on this computer or run omni dashboard in another terminal. You can also use omni service install for a background user service instead of a foreground daemon.",
       },
       {
         type: "callout",
@@ -64,13 +72,13 @@ omni models`,
   {
     id: "canonical-addressing",
     number: "02",
-    title: "Canonical 4-Key + Fast Addressing",
+    title: "Model addresses",
     summary:
       "Predictable model selectors across every plugin: family, name, version, effort, and an optional fast toggle.",
     blocks: [
       {
         type: "p",
-        text: "Every model reported by every plugin (Claude Code, Codex, Antigravity, OpenCode, Pi, OpenRouter, Ollama) is classified into four canonical keys plus a fast toggle. Applications may pass queries in slash-delimited or space-delimited form.",
+        text: "Omni classifies models reported by your installed plugins into four canonical keys plus a fast toggle. Applications may pass queries in slash-delimited or space-delimited form.",
       },
       {
         type: "table",
@@ -130,13 +138,13 @@ my-claude-max/claude-opus-5-5`,
   {
     id: "family-tiers",
     number: "03",
-    title: "Family Routing, Tiers & Round-Robin",
+    title: "Families and account tiers",
     summary:
       "Span every plugin offering a family, rank subscriptions 20x > 10x > team > 1x > local > api, and round-robin equals per new session.",
     blocks: [
       {
         type: "p",
-        text: "Requesting a family such as claude or claude/opus searches across every connected plugin that can run Claude models right now—Claude Code, Antigravity, OpenCode, Pi, or OpenRouter. By default, a family query never silently falls back to a different model family.",
+        text: "Requesting a family such as claude or claude/opus searches your connected plugins for accounts that currently offer Claude models. By default, a family query never silently falls back to a different model family.",
       },
       {
         type: "table",
@@ -163,7 +171,7 @@ my-claude-max/claude-opus-5-5`,
   {
     id: "fallback-lists",
     number: "04",
-    title: "Ordered Fallback Lists & Restart-from-Start",
+    title: "Ordered fallbacks",
     summary:
       "Supply a priority-ordered list of canonical queries; on failure, Omni re-evaluates from index 0.",
     blocks: [
@@ -194,7 +202,7 @@ my-claude-max/claude-opus-5-5`,
   {
     id: "work-categories",
     number: "05",
-    title: "Work Categories & 3-Way Upstream Merge",
+    title: "Work categories",
     summary:
       "Omni-maintained ladders for code, design, research, writing, general, fast, economy, and open-weight—freely editable with safe upstream syncing.",
     blocks: [
@@ -221,7 +229,7 @@ my-claude-max/claude-opus-5-5`,
   {
     id: "replacement-rules",
     number: "06",
-    title: "Replacement Rules Power Tool",
+    title: "Replacement rules",
     summary:
       "Rewrite incoming canonical queries inside Omni's dashboard or CLI using capture variables like x and y.",
     blocks: [
@@ -248,7 +256,7 @@ omni route replace remove <rule-id>`,
   {
     id: "openrouter-local",
     number: "07",
-    title: "OpenRouter & Local Models",
+    title: "OpenRouter and local models",
     summary:
       "Large catalogs stay predictable, and local runtimes only execute models that are already installed.",
     blocks: [
@@ -259,7 +267,7 @@ omni route replace remove <rule-id>`,
       {
         type: "list",
         items: [
-          "OpenRouter models default to the `api` tier so your flat-rate 20x/10x/team/1x subscriptions are always consumed first before any metered OpenRouter request is sent.",
+          "OpenRouter models default to the `api` tier. For a family query, Omni ranks matching subscription accounts ahead of API accounts by default. Check your routing rules and any pinned targets before sending a request.",
           "Local models (Ollama, MLX, llama.cpp) default to the `local` tier (above `api` by default, below cloud subscriptions—rearrangeable in the dashboard).",
           "Strict no auto-install policy: Omni only considers local models already present in your local runtime's installed model list. Querying `llama/maverick` will NEVER trigger `ollama pull` or download weights behind your back.",
         ],
@@ -269,13 +277,13 @@ omni route replace remove <rule-id>`,
   {
     id: "plugins",
     number: "08",
-    title: "Plugins & Multi-Account Isolation",
+    title: "Plugins and accounts",
     summary:
-      "Plugins are added from the public plugin store with `omni add`. Each runs per-account credentials in complete filesystem isolation.",
+      "Install plugins with `omni add`. Omni keeps separate settings for each account. Plugins run with your permissions, so check who published them before installing.",
     blocks: [
       {
         type: "p",
-        text: "Omni installs with no plugins. Browse /plugins or search from your terminal with `omni search [query]`. Run `omni add <plugin>` without signing in for public plugins. Start a new integration with `omni init my-plugin` and edit `integration.py`. Anyone signed in with Silicon Accounts can publish with `omni publish`, as a carbon, as a silicon, or with `--org` for an organization. `--private` limits a plugin to its owner's team and the accounts invited with `omni invite`. Follow an organization name to browse its plugins. Earlier repository releases keep their original attribution.",
+        text: "Omni installs with no plugins. Browse /plugins or search from your terminal with `omni search [query]`. Run `omni add <plugin>` without signing in for public plugins. Start a new integration with `omni init my-plugin` and edit `integration.py`. Anyone signed in with Silicon Accounts can publish with `omni publish`, as a Carbon or Silicon. Organization admins can publish with `--org`. `--private` limits a plugin to its owner's team and the accounts invited with `omni invite`. Follow an organization name to browse its plugins. Earlier repository releases keep their original attribution.",
       },
       {
         type: "table",
@@ -284,8 +292,8 @@ omni route replace remove <rule-id>`,
           ["claude-code", "claude", "Isolated CLAUDE_CONFIG_DIR per account; supports multiple Max 20x / Team / Pro logins simultaneously."],
           ["codex", "gpt", "Each ChatGPT Pro, Plus, or API account has an isolated CODEX_HOME. Omni lists models from its Codex app server, including entries hidden from the Codex picker."],
           ["antigravity", "gemini, claude", "Isolated HOME per account; runs Gemini 4 (Neon, Hydrogen) and Claude via Antigravity workspaces."],
-          ["opencode", "all + local", "Isolated XDG config/data/cache per account; bridges OpenRouter, local Ollama/MLX, and direct API keys."],
-          ["pi", "all", "Isolated PI_CODING_AGENT_DIR per account; lightweight headless RPC runtime."],
+          ["opencode", "Depends on configured providers", "Isolated XDG config/data/cache per account; bridges OpenRouter, local Ollama/MLX, and direct API keys."],
+          ["pi", "Depends on configured providers", "Isolated PI_CODING_AGENT_DIR per account; lightweight headless RPC runtime."],
         ],
       },
     ],
@@ -293,90 +301,58 @@ omni route replace remove <rule-id>`,
   {
     id: "remote-auth",
     number: "09",
-    title: "Local & Remote OAuth Integration",
+    title: "Remote login",
     summary:
-      "Authenticate any plugin locally or on a remote server—via CLI paste-back, two-step daemon commands, or an application-hosted localhost callback proxy.",
+      "Connect a provider on a machine without a browser. Run the CLI on that machine over SSH or SSM and use a browser on your trusted device. You can leave the dashboard on loopback.",
     blocks: [
       {
         type: "p",
-        text: 'All OAuth plugins (claude-code, codex, antigravity, opencode) expose a uniform schema-driven auth flow over `_omni/auth/start` and `_omni/auth/submit`. When a plugin starts browser OAuth, it binds a loopback callback server on the host where Omni runs and returns `AuthStep` with `kind: "oauth"`, `authorize_url`, and `callback: { mode: "local_redirect", redirect_uri, poll_interval_ms, paste_prompt }` (or `paste_code`).',
-      },
-      {
-        type: "table",
-        headers: ["Plugin", "OAuth / Login Method", "Callback Mode", "Local vs. Remote Behavior"],
-        rows: [
-          [
-            "claude-code",
-            "anthropic/oauth, anthropic/api_key",
-            "local_redirect (ephemeral localhost port) or paste_code",
-            "Auto-detects localhost redirect when local; replays forwarded redirectUrl or code when remote.",
-          ],
-          [
-            "codex",
-            "openai/oauth, openai/device_code, openai/api_key",
-            "local_redirect (localhost:1455) or device_code",
-            "Auto-detects localhost:1455 when local; replays forwarded redirectUrl when remote (or use device_code).",
-          ],
-          [
-            "antigravity",
-            "google/oauth, google/api_key",
-            "local_redirect (if loopback) or paste_code",
-            "Auto-detects or replays loopback redirectUrl, or submits extracted authorization code.",
-          ],
-          [
-            "opencode",
-            "openai/oauth, openai/device_code, API keys, Ollama",
-            "local_redirect (localhost:1455), device_code, or form",
-            "Auto-detects localhost:1455 when local; replays forwarded redirectUrl when remote (or use device_code).",
-          ],
-          [
-            "pi",
-            "API keys & local Ollama",
-            "form",
-            "Schema-driven form submission works identically locally and remotely.",
-          ],
-        ],
-      },
-      {
-        type: "list",
-        items: [
-          "Application localhost proxy for remote servers: Parse `callback.redirect_uri` (e.g. `http://localhost:52952/callback`) and try binding `127.0.0.1:<port>` on the user's local machine. If binding returns `EADDRINUSE`, Omni is running locally and already owns that port—simply poll `_omni/auth/submit` with `{ poll: true }`. If binding succeeds, Omni is remote: catch the browser's `GET /callback?code=...&state=...`, serve a confirmation page, close the temporary listener, and call `_omni/auth/submit` with `{ redirectUrl }`.",
-          "Remote CLI without dashboard port forwarding: `omni auth login <account>` concurrently polls for automatic local redirects AND reads stdin so remote SSH/SSM users can paste the browser's `http://localhost:<port>/callback?...` URL or authorization code directly.",
-          "Two-step scripted CLI against a remote daemon: Run `omni auth start <account> --json` and `omni auth submit <account> --step <step_id> --url <redirect_url> --json` over SSH or SSM.",
-          "Always send `{ cancel: true }` to `_omni/auth/submit` if the user cancels or times out so the remote plugin terminates its child CLI and frees its loopback port.",
-        ],
+        text: "Check the plugin ID with `omni plugin list` and your account name with `omni account list`. This example uses a Codex account named `devbox`. For a new setup, run `omni add codex` and `omni account create devbox --plugin codex` with an unused name.",
       },
       {
         type: "code",
-        label: "Seamless local + remote OAuth in @teamofsilicons/omni-acp",
-        text: `import { OmniClient } from "@teamofsilicons/omni-acp"
-
-// Connect to a remote Omni daemon (over SSM/SSH port-forward WebSocket or ssh stdio)
-const omni = await OmniClient.connectWebSocket("ws://127.0.0.1:4242/acp")
-
-// Start OAuth for any plugin ("claude-code", "codex", "antigravity", "opencode")
-const step = await omni.authStart("claude-work", "anthropic", "oauth")
-if (step.kind === "oauth") {
-  // Automatically binds a temporary local listener on callback.redirect_uri's port
-  // when Omni is remote, forwards redirectUrl via _omni/auth/submit, or falls back
-  // to direct polling when Omni is local (EADDRINUSE).
-  const done = await omni.completeOAuthStep("claude-work", step, {
-    openUrl: (authorizeUrl) => openInSystemBrowser(authorizeUrl),
-  })
-  console.log("Authenticated:", done.status, done.identity)
-}`,
+        label: "On the server, inspect sign-in methods and start device login",
+        text: `omni auth methods codex
+omni auth login devbox --slot openai --method device_code`,
+      },
+      {
+        type: "p",
+        text: "Keep the terminal open. On your other device, verify the provider’s address, enter the one-time code on that page and approve your own request. Omni checks automatically. Ctrl+C cancels the wait. After approval, run `omni auth status devbox` and `omni models devbox` on the server.",
+      },
+      {
+        type: "table",
+        headers: ["Plugin ID", "Example methods", "From another device"],
+        rows: [
+          ["claude-code", "anthropic/oauth, anthropic/api_key", "On the same computer the browser can redirect automatically. Otherwise paste the final redirect URL or authorization code into the waiting Omni prompt, even if the browser can’t load localhost."],
+          ["codex", "openai/device_code, openai/oauth, openai/api_key", "Use device login above or follow the browser callback instructions for OAuth."],
+          ["antigravity", "google/oauth, google/api_key", "For Google sign-in, open the link and paste the resulting authorization code into the Omni prompt for agy."],
+          ["opencode", "openai/device_code, openai/oauth, provider API keys", "For an OpenAI subscription use the same device flow with your OpenCode account name. Other providers have their own methods."],
+          ["pi", "openrouter/api_key and other provider keys", "Enter your key at the secret prompt. This plugin has no browser or device-code flow."],
+        ],
       },
       {
         type: "callout",
         tone: "blue",
-        text: "Security: Omni's plugin SDK (`replay_local_redirect`) strictly refuses non-loopback hosts to prevent SSRF, keeps PKCE code_verifier & state inside the remote CLI, and requires an encrypted tunnel (SSM, SSH, Tailscale, or wss://) for remote `_omni/auth/*` RPCs.",
+        text: "Use `omni auth login` with an account name to pick a method interactively. Only return a code or redirect URL to the provider page or waiting login prompt that requested it. Keep secrets out of command arguments, chat, logs and screenshots. The separate `omni login` command signs in to the marketplace.",
+      },
+      {
+        type: "p",
+        text: "For applications, use OmniClient.authMethods(pluginId), then authStart(accountId, slot, methodId) over a trusted connection. Branch on the step kind. A form, browser redirect, paste prompt and device code require different handling. Use authSubmit to poll or respond, and send { cancel: true } if the user cancels.",
+      },
+      {
+        type: "code",
+        label: "Inspect methods in a connected TypeScript client",
+        text: `const methods = await omni.authMethods("codex")
+const supportsDeviceLogin = methods.some(
+  m => m.slot === "openai" && m.methodId === "device_code"
+)`,
       },
     ],
   },
   {
     id: "typescript-sdk",
     number: "10",
-    title: "TypeScript SDK (@teamofsilicons/omni-acp)",
+    title: "TypeScript SDK",
     summary:
       "Drop canonical routing, fallback chains, work categories, and live route resolution into any Node.js or TypeScript app.",
     blocks: [
@@ -420,7 +396,7 @@ console.log(syncReport.revision, syncReport.results)`,
   {
     id: "wire-protocol",
     number: "11",
-    title: "ACP v1 & _omni/* Wire Protocol",
+    title: "ACP reference",
     summary:
       "Standard JSON-RPC 2.0 ACP methods plus _omni/routing/* extensions for dashboards, CLIs, and SDKs.",
     blocks: [
@@ -490,7 +466,7 @@ console.log(syncReport.revision, syncReport.results)`,
   {
     id: "cli-reference",
     number: "12",
-    title: "CLI & Local Dashboard Reference",
+    title: "CLI and dashboard",
     summary:
       "Inspect canonical catalogs, test routes, manage replacements, and sync categories from your terminal or browser.",
     blocks: [
@@ -519,12 +495,10 @@ omni route replace remove <rule-id>
 # Override a specific account's plan tier (20x | 10x | team | 1x | local | api)
 omni route tier <account-id> 20x
 
-# Interactive local or remote OAuth login (auto-polls localhost AND accepts pasted redirect URL/code)
+# Inspect an installed plugin, then authenticate one of its accounts
+omni auth methods claude-code
 omni auth login claude-work
-
-# Non-interactive two-step auth against a running remote daemon (SSH / SSM wrappers)
-omni auth start claude-work --slot anthropic --method oauth --json
-omni auth submit claude-work --step <step-id> --url "http://localhost:52952/callback?code=...&state=..." --json`,
+omni auth status claude-work`,
       },
     ],
   },

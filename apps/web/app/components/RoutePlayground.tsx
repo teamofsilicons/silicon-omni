@@ -108,7 +108,7 @@ export function RoutePlayground({
     <div className="pg">
       <div className="pg-head">
         <div>
-          <div className="eyebrow">Live Route Simulator</div>
+          <div className="eyebrow">Route simulator</div>
           <div style={{ fontSize: "0.84rem", color: "var(--ink-62)", marginTop: "0.15rem" }}>
             Try slash, space, version range, work category, or comma-separated fallback lists.
           </div>
@@ -170,7 +170,7 @@ export function RoutePlayground({
               key={p.value}
               type="button"
               className="pg-preset"
-              data-active={queryText.trim() === p.value ? "true" : "false"}
+              aria-pressed={queryText.trim() === p.value}
               onClick={() => {
                 setQueryText(p.value)
                 setFailedTargets([])
@@ -185,7 +185,7 @@ export function RoutePlayground({
           <div className="grid-2">
             {/* Replacement rules power tool */}
             <div className="card-paper" style={{ display: "flex", flexDirection: "column", gap: "0.7rem" }}>
-              <div className="eyebrow">Replacement rules (power tool)</div>
+              <div className="eyebrow">Replacement rules</div>
               <div style={{ fontSize: "0.82rem", color: "var(--ink-62)" }}>
                 Capture variables like <code>x</code> (effort) and <code>y</code> (fast) pass through untouched.
               </div>
@@ -406,7 +406,7 @@ export function RoutePlayground({
               </thead>
               <tbody>
                 {result.candidates.slice(0, mode === "full" ? 10 : 5).map((c, idx) => (
-                  <tr key={c.target} style={idx === 0 ? { background: "rgba(31, 95, 184, 0.04)" } : undefined}>
+                  <tr key={c.target} style={idx === 0 ? { background: "var(--blue-soft)" } : undefined}>
                     <td className="pixel" style={{ color: idx === 0 ? "var(--blue)" : "var(--ink-48)" }}>
                       {idx === 0 ? "ACTIVE" : idx + 1}
                     </td>
