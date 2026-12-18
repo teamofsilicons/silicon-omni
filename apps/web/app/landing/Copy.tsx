@@ -1,5 +1,6 @@
 "use client"
 
+import { ButtonLink } from "@teamofsilicons/silicon-ui/button-link"
 import { Check, CopySimple } from "@phosphor-icons/react"
 import { useEffect, useRef, useState } from "react"
 
@@ -36,8 +37,15 @@ export function Copy({ text, label = "Copy", name, target }: {
     timer.current = setTimeout(() => setResult(""), 2400)
   }
   // With scripts disabled the link goes directly to the selectable text.
-  return <a className="omni-btn omni-copy" href={"#" + target} onClick={copy} aria-label={name || undefined}>
-    {result === "Copied" ? <Check weight="bold" aria-hidden /> : <CopySimple aria-hidden />}
-    <span aria-live="polite">{result || label}</span>
-  </a>
+  return <ButtonLink
+    className="omni-copy"
+    variant={name ? "ghost" : "primary"}
+    size={name ? "sm" : "lg"}
+    href={"#" + target}
+    onClick={copy}
+    aria-label={name}
+  >
+    {result === "Copied" ? <Check size={16} weight="bold" aria-hidden /> : <CopySimple size={16} aria-hidden />}
+    <span className="copy-label" data-label={label}><span aria-live="polite">{result || label}</span></span>
+  </ButtonLink>
 }

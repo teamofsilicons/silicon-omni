@@ -1,4 +1,6 @@
-import { ArrowDownRight, ArrowUpRight } from "@phosphor-icons/react/dist/ssr"
+import { Avatar } from "@teamofsilicons/silicon-ui/avatar"
+import { Chip } from "@teamofsilicons/silicon-ui/chip"
+import { ArrowUpRight } from "@phosphor-icons/react/dist/ssr"
 import Link from "next/link"
 import { Fragment } from "react"
 import { Commands } from "./Commands"
@@ -20,39 +22,61 @@ const choices = [
   },
 ] as const
 
-// Reels and transcript labels share a single native radio group.
+// The illustration and the example share a single group of native radios.
+// Every wire ends at the centre of its corresponding avatar.
 export function Switches() {
   return <div className="switches">
-    <img src="/landing/six-reels.webp" width="1664" height="1552" alt="A blue cord connects Omni to five coding agents and a plus sign for your own plugin." fetchPriority="high" />
-    {choices.map(({ id, name }) => <Reel key={id} agent={id}>{name}</Reel>)}
+    <svg className="traces" aria-hidden viewBox="0 0 600 432" fill="none">
+      <defs>
+        <g id="elbow">
+          <path d="M145 66h54q16 0 16 16v37q0 7 5 12l42 42" />
+          <circle cx="215" cy="100" r="3.5" fill="var(--surface)" />
+        </g>
+        <g id="straight">
+          <path d="M64 207h190" />
+          <circle cx="160" cy="207" r="3.5" fill="var(--surface)" />
+        </g>
+      </defs>
+      <use className="claude-code" href="#elbow" />
+      <use className="codex" href="#straight" />
+      <use className="antigravity" href="#elbow" transform="translate(0 414) scale(1 -1)" />
+      <use className="opencode" href="#elbow" transform="translate(600 0) scale(-1 1)" />
+      <use className="pi" href="#straight" transform="translate(600 0) scale(-1 1)" />
+      <use className="custom" href="#elbow" transform="translate(600 414) scale(-1 -1)" />
+      <path d="M33 25v12m-6-6h12m528-6v12m-6-6h12M33 395v12m-6-6h12m528-6v12m-6-6h12" />
+    </svg>
+    <img className="silicon" src="/landing/silicon.svg" width="240" height="240" alt="A Silicon connected to five coding agents and a slot for your own plugin." fetchPriority="high" />
+    {choices.map(({ id, name }) => <Reel key={id} agent={id} name={name} />)}
   </div>
 }
 
+// Static portraits from Silicon Accounts’ Carbon and Silicon avatar generators.
+function Speaker({ id, name }: { id: string; name: string }) {
+  return <strong><Avatar size="sm" name={name} src={"/landing/avatars/" + id + ".svg"} aria-hidden />{name}</strong>
+}
+
 export function Handoff() {
-  return <section className="handoff" aria-labelledby="demo">
-    <div className="handoff-title">
-      <span className="index-tag">Try it <ArrowDownRight /></span>
-      <h2 id="demo">Pass the task.</h2>
-      <p>Pick a reel or a name to see who takes the next turn. This example runs without calling a model.</p>
+  return <section className="handoff feature-row" aria-labelledby="demo">
+    <div>
+      <span className="index-tag">01 / Agent handoff</span>
+      <h2 id="demo">Pick up where we left off.</h2>
+      <p>OpenCode found the rounding error. Choose an agent to fix it and see how the conversation continues.</p>
+      <p className="fine-print">Omni saves the conversation locally and shares relevant history with the provider you choose. This demo makes no model calls.</p>
     </div>
     <div className="transcript">
-      <p><strong>You</strong><span>Why is checkout off by a cent?</span></p>
-      <p><strong>OpenCode</strong><span>In cart.ts, you’re rounding each item before adding it up.</span></p>
-      <p><strong>You</strong><span>Fix it and add a test.</span></p>
+      <p><Speaker id="you" name="You" /><span>Why is checkout off by a cent?</span></p>
+      <p><Speaker id="opencode" name="OpenCode" /><span><code>cart.ts</code> rounds each price before it adds them up.</span></p>
+      <p><Speaker id="you" name="You" /><span>Fix it and add a test.</span></p>
       <fieldset className="choices">
         <legend>Who takes the next turn?</legend>
         <div className="options" aria-live="polite">
           {choices.map(({ id, name, reply }) => <Fragment key={id}>
             <PluginRadio group="turn" id={id} name={name} />
-            <label htmlFor={"turn-" + id}>{name}</label>
-            <p><strong>{name}</strong><span>{reply}{id === "custom" && <> <Link href="/docs/plugins">Build a reply like this with your own integration <ArrowUpRight aria-hidden size={15} /></Link></>}</span></p>
+            <label htmlFor={"turn-" + id}><Chip variant="ring" size={32}>{name}</Chip></label>
+            <p><Speaker id={id} name={name} /><span>{reply}{id === "custom" && <> <Link href="/docs/plugins">Create your plugin <ArrowUpRight aria-hidden size={15} /></Link></>}</span></p>
           </Fragment>)}
         </div>
       </fieldset>
-    </div>
-    <div className="handoff-aside">
-      <p>Omni stores the transcript locally and sends relevant history to the provider you choose. Each account signs in separately.</p>
-      <Link className="text-link" href="/power-users">Power users <ArrowUpRight /></Link>
     </div>
   </section>
 }
@@ -73,7 +97,7 @@ export function PluginSetup() {
     <div className="options">
       {choices.map(({ id, name, cli }) => <Fragment key={id}>
         <PluginRadio group="setup" id={id} name={name} />
-        <label htmlFor={"setup-" + id}>{name}</label>
+        <label htmlFor={"setup-" + id}><Chip variant="ring" size={32}>{name}</Chip></label>
         {id === "custom" ? <Starter /> : <div>
           <p><Link href={"/plugins/" + id}>{name}</Link> {cli
             ? <>needs its own CLI. Install <code>{cli}</code> and make sure it’s on your PATH.</>

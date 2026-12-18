@@ -1,5 +1,6 @@
 import type { Metadata } from "next"
 import { Chrome } from "./chrome"
+import "@teamofsilicons/silicon-ui/styles.css"
 import "./globals.css"
 import "./landing/landing.css"
 

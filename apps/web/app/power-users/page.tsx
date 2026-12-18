@@ -1,3 +1,4 @@
+import { ButtonLink } from "@teamofsilicons/silicon-ui/button-link"
 import type { Metadata } from "next"
 import Link from "next/link"
 import { ArrowLeft, ArrowRight, ArrowUpRight } from "@phosphor-icons/react/dist/ssr"
@@ -185,7 +186,7 @@ try {
       </div>
       <div className="back-row">
         <Link className="text-link" href="/"><ArrowLeft /> Back to overview</Link>
-        <Link className="omni-btn primary" href="/#get-started">Get started <ArrowRight /></Link>
+        <ButtonLink href="/#get-started">Get started <ArrowRight /></ButtonLink>
       </div>
     </div>
   </div>

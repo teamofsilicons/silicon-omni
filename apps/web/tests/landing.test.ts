@@ -1,5 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
+import { existsSync } from "node:fs"
 import React from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import HomePage from "../app/page"
@@ -88,12 +89,27 @@ test("the sixth reel opens an example and a local starter, never a fictitious li
   const html = render(HomePage)
   const hero = html.split("</section>")[0]
   assert.equal(hero.match(/class="reel /g)?.length, 6)
-  assert.match(hero, /for="turn-custom"[^>]*><span>Your plugin<\/span>/)
+  for (const id of ["claude-code", "codex", "antigravity", "opencode", "pi", "custom"]) {
+    assert.ok(hero.includes(`src="/landing/${id}.svg"`))
+  }
+  assert.ok(hero.includes('for="turn-custom"'))
+  assert.ok(hero.includes('>Your plugin</span>'))
   assert.equal(html.match(/for="turn-custom"/g)?.length, 2)
-  assert.match(html, /for="setup-custom">Your plugin/)
+  const customLabel = html.split('for="setup-custom">')[1].split("</label>")[0]
+  assert.equal(customLabel.replace(/<[^>]*>/g, ""), "Your plugin")
   assert.match(html, /omni init my-plugin &amp;&amp;\s+\.\/my-plugin\/omni-plugin --test &quot;Hello&quot;/)
   assert.match(html, /omni plugin install \.\/my-plugin &amp;&amp;\s+omni account create work --plugin my-plugin/)
   assert.match(html, /href="\/docs\/plugins">Plugin authoring guide/)
   assert.match(html, /href="\/plugins">Explore the marketplace/)
   assert.doesNotMatch(html, /omni add (?:custom|my-plugin)|href="\/plugins\/(?:custom|my-plugin)"/)
+})
+
+test("the circuit and failover demo use local artwork available before hydration", () => {
+  for (const page of [HomePage, PowerUsersPage]) {
+    const html = render(page)
+    assert.ok(html.includes('src="/landing/silicon.svg"'))
+    for (const [, src] of html.matchAll(/<img[^>]* src="(\/landing\/[^"]+)"/g)) {
+      assert.ok(existsSync("public" + src), src)
+    }
+  }
 })

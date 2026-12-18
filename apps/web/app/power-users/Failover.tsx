@@ -1,9 +1,10 @@
 "use client"
 
+import { Badge } from "@teamofsilicons/silicon-ui/badge"
+import { Button } from "@teamofsilicons/silicon-ui/button"
 import { ArrowRight, ArrowCounterClockwise, ArrowDownRight } from "@phosphor-icons/react"
-import { useState } from "react"
+import { useState, type CSSProperties } from "react"
 import { DEFAULT_TIER_ORDER, SAMPLE_FLEET, simulateRoute } from "@/lib/omni-data"
-import { Mark } from "../mark"
 
 const fleet = SAMPLE_FLEET.filter((entry) =>
   (entry.modelId === "claude-opus-5-5" && ["claude-max-a", "claude-max-b"].includes(entry.accountId))
@@ -30,16 +31,16 @@ function Selector({ step, advance }: { step: number; advance: () => void }) {
         const angle = -117 + 3.25 * i
         const on = i <= step * 24
         return <g key={i} transform={`rotate(${angle} 180 180)`}>
-          <path d={i % 6 ? "M180 45v5" : "M180 38v12"} stroke={on ? "#fdfdff" : "#828282"} strokeWidth={i % 6 ? 1 : 1.5} />
-          {i % 24 === 0 && <text x="180" y="24" textAnchor="middle" transform={`rotate(${-angle} 180 20)`} fill={i === step * 24 ? "white" : "#aaa"}>{stops[i / 24]}</text>}
+          <circle cx={180} cy={44} r={i % 24 ? 2 : 5} fill={on ? "var(--accent)" : "var(--border-strong)"} />
+          {i % 24 === 0 && <text x="180" y="24" textAnchor="middle" transform={`rotate(${-angle} 180 20)`} fill={i === step * 24 ? "var(--accent-strong)" : "var(--text-muted)"}>{stops[i / 24]}</text>}
         </g>
       })}
     </svg>
-    <div className="dial-housing">
-      <img src="/landing/selector.webp" width="696" height="696" alt="" fetchPriority="high" style={{ transform: `rotate(${step * 78 - 117}deg)` }} />
-      <Mark h={8} />
+    <div className={step === 3 ? "dial-housing stopped" : "dial-housing"}
+      style={{ "--angle": (step * 78 - 117) + "deg" } as CSSProperties}>
+      <img src="/landing/silicon.svg" width="240" height="240" alt="" fetchPriority="high" />
     </div>
-    <button type="button" className="dial-hit" aria-label={step === 3 ? "Reset dial" : "Turn dial to simulate a rate limit"} onClick={advance} />
+    <Button variant="ghost" type="button" className="dial-hit" aria-label={step === 3 ? "Reset dial" : "Turn dial to simulate a rate limit"} onClick={advance} />
     <span aria-hidden>{step === 3 ? "Stopped" : "Target " + stops[step]}</span>
   </div>
 }
@@ -53,16 +54,16 @@ export function Failover() {
     <div className="omni-wrap">
       <div className="rack-title">
         <span className="index-tag">Power users <ArrowDownRight /></span>
-        <h1>What if <br />your agent <br />hits a limit?</h1>
-        <p>You choose the fallback order. Turn the dial to try one example with two Claude accounts followed by Codex.</p>
+        <h1>What if your agent hits a limit?</h1>
+        <p>You decide who takes the next turn. Try a fallback order with two Claude accounts followed by Codex.</p>
       </div>
       <Selector step={step} advance={advance} />
       <div className="rack-controls">
         <div className="meter-title">
           <span>Simulate a rate limit</span>
-          <button type="button" onClick={() => setFailed([])} disabled={!step}>
+          <Button variant="ghost" size="sm" type="button" onClick={() => setFailed([])} disabled={!step}>
             <ArrowCounterClockwise aria-hidden /> Reset
-          </button>
+          </Button>
         </div>
         <ol className="route-sequence">
           {options.map((entry, index) => {
@@ -71,15 +72,17 @@ export function Failover() {
             return <li key={entry.target} className={active ? "selected" : down ? "failed" : ""}>
               <span>{stops[index]}</span>
               <div>{["Account A", "Account B", "Codex Pro"][index]} <small>{entry.pluginId === "codex" ? "Astra" : "Opus"}</small></div>
-              <span><i />{active ? "Active" : down ? "Limited" : "Standby"}</span>
+              <Badge size="sm" tone={active ? "blue" : down ? "orange" : "neutral"}>
+                {active ? "Active" : down ? "Limited" : "Standby"}
+              </Badge>
             </li>
           })}
         </ol>
         <p role="status">{messages[step]}</p>
         <div className="rack-actions">
-          <button type="button" className="omni-btn primary" onClick={advance}>
+          <Button type="button" onClick={advance}>
             {current ? "Simulate a limit" : "Start over"} <ArrowRight aria-hidden />
-          </button>
+          </Button>
           <span>Example only<br />No model calls</span>
         </div>
         <noscript>

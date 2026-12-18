@@ -1,10 +1,10 @@
 "use client"
 
-import type { ReactNode } from "react"
+import { Avatar } from "@teamofsilicons/silicon-ui/avatar"
 
-// The matching form control lives in the transcript below the illustration.
-// Activate it without scrolling away from the reel the visitor just tapped.
-export function Reel({ agent, children }: { agent: string; children: ReactNode }) {
+// The accessible native controls are in the conversation. Activate one without
+// scrolling the illustration off screen when its matching portrait is tapped.
+export function Reel({ agent, name }: { agent: string; name: string }) {
   return <label className={"reel " + agent} htmlFor={"turn-" + agent} aria-hidden="true"
     onClick={(event) => {
       const radio = event.currentTarget.control
@@ -13,6 +13,7 @@ export function Reel({ agent, children }: { agent: string; children: ReactNode }
         radio.click()
       }
     }}>
-    <span>{children}</span>
+    <Avatar name={name} src={"/landing/" + agent + ".svg"} size="lg" className="portrait" />
+    <span className="agent-name">{name}</span>
   </label>
 }

@@ -1,4 +1,6 @@
-import { ArrowDown, ArrowDownRight, ArrowRight, ArrowUpRight, ArrowBendDownRight } from "@phosphor-icons/react/dist/ssr"
+import { ButtonLink } from "@teamofsilicons/silicon-ui/button-link"
+import { Badge } from "@teamofsilicons/silicon-ui/badge"
+import { ArrowDown, ArrowRight, ArrowUpRight } from "@phosphor-icons/react/dist/ssr"
 import Link from "next/link"
 import { Commands } from "./landing/Commands"
 import { Copy } from "./landing/Copy"
@@ -16,20 +18,20 @@ export default function HomePage() {
       <div className="omni-wrap console-intro">
         <section className="front">
           <div className="cover-copy">
-            <a className="edition" href={repo + "/releases/latest"}><i aria-hidden /> Open source &nbsp; / &nbsp; v2.3.0</a>
-            <h1>Many agents.<br /><em>One thread.</em></h1>
-            <p>Switch between Claude Code, Codex, Antigravity, OpenCode and Pi in one chat.{" "}
-              <span className="existing-choice">Or <Link href="/docs/plugins">build your own plugin</Link>.</span>
-              <span className="custom-choice"><Link href="/docs/plugins">Build yours with omni init <ArrowUpRight aria-hidden size={16} /></Link></span>
-            </p>
+            <a className="edition" href={repo + "/releases/latest"}>
+              <Badge size="sm" tone="blue">v2.3.0</Badge> Open source <ArrowUpRight size={14} aria-hidden />
+            </a>
+            <h1>Many agents.<br />One conversation.</h1>
+            <p>As we write software with AI, the conversation becomes part of the work. Silicon Omni lets you carry it from one coding agent to the next.</p>
             <div className="cover-actions">
               <Copy text={request} label="Copy for your agent" target="agent-prompt" />
-              <a href="#get-started">Set up manually <ArrowDown size={17} /></a>
+              <ButtonLink href="#get-started" variant="secondary" size="lg">Set up manually <ArrowDown size={16} aria-hidden /></ButtonLink>
             </div>
             <nav className="cover-links" aria-label="Explore Omni">
               <Link href="/plugins">All plugins</Link>
               <a href="#remote-login">Remote login</a>
-              <a href="#features">More features</a>
+              <Link href="/docs/plugins" className="build-link">Build your own plugin</Link>
+              <a href="#add-plugin" className="starter-link">Try omni init ↓</a>
             </nav>
           </div>
           <Switches />
@@ -40,16 +42,16 @@ export default function HomePage() {
       <section className="manual" id="get-started">
         <div className="omni-wrap manual-layout">
           <div className="manual-cover">
-            <span className="index-tag">Quick start <ArrowDownRight /></span>
-            <h2>From install<br />to first chat.</h2>
-            <p>For macOS and Linux on x86-64 or ARM64. Choose your agent in step two.</p>
+            <span className="index-tag">04 / Quick start</span>
+            <h2>Start a conversation.</h2>
+            <p>Omni runs on macOS and Linux, on x86-64 and ARM64. You choose which plugins to install.</p>
             <nav aria-label="Installation steps">
               <a href="#install">Install Omni</a>
               <a href="#choose">Choose a plugin</a>
               <a href="#connect">Connect your account</a>
               <a href="#session">Start a session</a>
             </nav>
-            <a className="text-link" href="#for-agents">Prefer to ask your agent? <ArrowDown /></a>
+            <a className="text-link" href="#for-agents">Ask your agent to help <ArrowDown /></a>
           </div>
           <ol className="setup-list">
             <li id="install">
@@ -58,7 +60,7 @@ export default function HomePage() {
               <Commands id="install-omni" title="Terminal" text={install} />
             </li>
             <li id="choose">
-              <div><h3>Choose a plugin</h3><p>A fresh install of Omni 2.3.0 has no plugins. Search the public catalog without signing in. Check the publisher before installing a plugin, which runs with your permissions.</p>
+              <div><h3>Choose a plugin</h3><p>Omni starts with no plugins. You can browse the public catalog without signing in. Check the publisher before you install a plugin. It runs with your permissions.</p>
                 <Link className="text-link" href="/plugins">Browse plugins <ArrowRight /></Link></div>
               <div className="command-stack">
                 <Commands id="find-plugins" title="Browse available plugins" text="omni search" />
@@ -91,14 +93,17 @@ export default function HomePage() {
 
       <section className="agent-share" id="for-agents">
         <div className="omni-wrap">
-          <div className="share-title"><ArrowBendDownRight aria-hidden /><h2>Give your agent the setup link.</h2></div>
-          <blockquote id="agent-prompt" tabIndex={-1}>{request}</blockquote>
-          <div className="share-actions">
-            <Copy target="agent-prompt" text={request} label="Copy for your agent" />
-            <p>Paste this into your agent’s chat. Nothing is sent automatically.</p>
+          <div className="feature-row">
+            <div>
+              <span className="index-tag">05 / For agents</span>
+              <h2>Set up Omni together.</h2>
+              <p>Copy this request into your agent’s chat. You choose the plugin and complete sign-in yourself.</p>
+              <Copy target="agent-prompt" text={request} label="Copy for your agent" />
+            </div>
+            <blockquote id="agent-prompt" tabIndex={-1}>{request}</blockquote>
           </div>
           <div className="machine">
-            <strong>For agents</strong>
+            <strong>Agent instructions</strong>
             <p>If Omni is installed, run <code>omni --version</code> and <code>omni plugin list --json</code> first. Use <code>omni search --json</code> for discovery. Confirm the plugin and account with the user before making changes. Keep keys and sign-in codes out of chat.</p>
             <Link href="/docs">Read the docs <ArrowUpRight /></Link>
           </div>

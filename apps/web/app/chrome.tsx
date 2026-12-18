@@ -1,5 +1,6 @@
 "use client"
 
+import { ButtonLink } from "@teamofsilicons/silicon-ui/button-link"
 import { ArrowUpRight, ArrowDownRight, List, X, GithubLogo } from "@phosphor-icons/react"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
@@ -43,7 +44,7 @@ export function Chrome({ children }: { children: React.ReactNode }) {
           <nav aria-label="Primary">{pages}</nav>
           <div className="omni-actions">
             {github}
-            <Link className="omni-btn primary" href="/#get-started">Get started <ArrowDownRight aria-hidden /></Link>
+            <ButtonLink href="/#get-started" size="sm">Get started <ArrowDownRight aria-hidden size={15} /></ButtonLink>
             <details ref={menu} onKeyDown={(event) => {
               if (event.key === "Escape") {
                 menu.current?.removeAttribute("open")

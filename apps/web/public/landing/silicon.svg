@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240">
+  <defs>
+    <linearGradient id="body" x1=".25" y1="0" x2=".65" y2="1">
+      <stop stop-color="#6ee6ff"/>
+      <stop offset=".32" stop-color="#4aa6ff"/>
+      <stop offset=".67" stop-color="#2855f6"/>
+      <stop offset="1" stop-color="#6036ec"/>
+    </linearGradient>
+    <radialGradient id="shadow">
+      <stop stop-color="#5265f8" stop-opacity=".36"/>
+      <stop offset="1" stop-color="#6781ff" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="matrix" width="5" height="5" patternUnits="userSpaceOnUse">
+      <rect width="4.4" height="4.4" x=".3" y=".3" rx="1" fill="white"/>
+    </pattern>
+    <mask id="screen"><rect width="240" height="240" fill="url(#matrix)"/></mask>
+    <path id="silhouette" d="M80 60h80v10h20v10h10v20h10v60h-10v10h-10v10h-20v20h-20v-20h-40v20H80v-20H60v-10H50v-10H40v-60h10V80h10V70h20Z
+      M110 60V50H90V40H80V20h20v10h10v10h10V30h10V20h20v20h-10v10h-20v10Z"/>
+    <filter id="glow" x="-.6" y="-.6" width="2.2" height="2.2"><feGaussianBlur stdDeviation="11"/></filter>
+    <path id="star" d="M0-12h4v8h8v8H4v8h-8V4h-8v-8h8v-8Z"/>
+  </defs>
+  <ellipse cx="120" cy="220" rx="83" ry="9" fill="url(#shadow)"/>
+  <use href="#silhouette" fill="url(#body)" opacity=".54" filter="url(#glow)"/>
+  <g mask="url(#screen)">
+    <use href="#silhouette" fill="url(#body)"/>
+    <path fill="#e3ffff" opacity=".56" d="M80 20h10v10H80zM130 20h20v10h-20zM80 60h30v10H80zM120 60h10v10h-10zM140 60h20v10h-20zM60 70h20v10H60zM50 80h10v20H50zM40 100h10v30H40zM180 80h10v10h-10zM190 100h10v10h-10z"/>
+    <path fill="#99edff" opacity=".55" d="M100 40h10v10h-10zM70 80h20v10H70zM90 70h10v10H90zM50 110h10v10H50zM100 90h10v10h-10zM160 70h10v10h-10zM180 100h10v20h-10zM60 100h10v10H60z"/>
+    <path fill="#1731c3" opacity=".54" d="M120 40h10v10h-10zM150 80h10v10h-10zM170 90h20v10h-20zM180 100h10v10h-10zM190 120h10v40h-10zM180 150h10v20h-10zM160 160h20v20h-20zM150 170h10v20h-10zM130 160h10v10h-10zM90 150h10v10H90zM60 170h20v10H60zM80 180h20v10H80z"/>
+    <path fill="#b197ff" opacity=".7" d="M40 140h10v20H40zM50 150h10v20H50zM60 160h10v10H60zM100 170h10v10h-10zM80 190h10v10H80zM140 190h10v10h-10zM170 170h10v10h-10zM190 140h10v10h-10z"/>
+    <path fill="#fff" opacity=".2" d="M120 80h10v10h-10zM100 100h10v10h-10zM110 140h10v10h-10zM150 130h10v10h-10zM60 150h10v10H60zM80 160h10v10H80zM170 120h10v10h-10zM130 70h10v10h-10z"/>
+    <path fill="#17204b" d="M80 110h20v30H80zM130 110h20v30h-20z"/>
+    <path fill="white" d="M80 110h5v5h-5zM130 110h5v5h-5z"/>
+    <path fill="#bdfcff" opacity=".8" d="M60 140h15v5H60zM155 140h15v5h-15z"/>
+    <path fill="#598aff" opacity=".55" d="M40 65h10v10H40zM20 85h5v5h-5zM60 45h5v5h-5zM165 35h5v5h-5zM170 55h10v10h-10zM200 80h5v5h-5zM210 160h10v10h-10zM185 185h5v5h-5zM40 180h10v10H40zM20 150h5v5h-5zM55 200h5v5h-5z"/>
+  </g>
+  <use href="#star" x="205" y="50" fill="#3869ff"/>
+  <use href="#star" transform="translate(24 45) scale(.55)" fill="#6edbf9"/>
+  <use href="#star" transform="translate(26 172) scale(.62)" fill="#8967ff"/>
+</svg>
