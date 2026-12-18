@@ -3,6 +3,7 @@ import { ButtonLink } from "@teamofsilicons/silicon-ui/button-link"
 import Link from "next/link"
 import type { ReactNode } from "react"
 import type { Design } from "./designs"
+import { Railway } from "./Railway"
 import { Copy } from "./Copy"
 
 function Actions({ request }: { request: string }) {
@@ -20,8 +21,9 @@ function Explore() {
   </nav>
 }
 
-export function Introduction({ design, request, picker, handoff }: {
+export function Introduction({ design, motion, request, picker, handoff }: {
   design: Design
+  motion: boolean
   request: string
   picker: ReactNode
   handoff: ReactNode
@@ -39,23 +41,26 @@ export function Introduction({ design, request, picker, handoff }: {
           <p>Switch coding agents mid-task. Silicon Omni brings the conversation with you.</p>
           <Actions request={request} />
         </div>
-        <div className="railway" aria-hidden>
-          <div className="track">
-            <img src="/landing/train.svg" width="168" height="22" alt="" />
-          </div>
-        </div>
+        <Railway motion={motion} />
       </>}
-      {design === "orbit" && <>
+      {design === "camp" && <>
+        <div className="night-sky" aria-hidden>
+          <span className="moon" />
+          <span className="meteor" />
+        </div>
         <div className="cover-copy">
-          <h1>Omni</h1>
-          <p>One conversation across your coding agents. Switch who takes the next turn without starting over.</p>
+          <h1>One chat. Any agent.</h1>
+          <p>Ask one coding agent to fix a bug. Switch to another for a review, all in the same conversation.</p>
           <Actions request={request} />
         </div>
-        <div className="orbit-frame">
-          <img className="orbit-print" src="/landing/orbit.svg" width="800" height="800" alt="" fetchPriority="high" />
-        </div>
       </>}
-      {picker}
+      {design === "camp" ? <div className="campsite">
+        <div className="campfire" aria-hidden>
+          <span className="flames" />
+          <i /><i /><i />
+        </div>
+        {picker}
+      </div> : picker}
       <Explore />
     </section>
     <div className="omni-wrap">{handoff}</div>

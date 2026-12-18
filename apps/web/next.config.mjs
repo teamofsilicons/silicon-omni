@@ -5,7 +5,10 @@ export default {
   outputFileTracingRoot: fileURLToPath(new URL(".", import.meta.url)),
   turbopack: { root: fileURLToPath(new URL(".", import.meta.url)) },
   async redirects() {
-    return [{ source: "/preview/studio", destination: "/preview/relay", permanent: false }]
+    return [
+      { source: "/preview/studio", destination: "/preview/relay", permanent: false },
+      { source: "/preview/orbit", destination: "/preview/camp", permanent: false },
+    ]
   },
   async headers() {
     return [

@@ -9,10 +9,15 @@ export function PluginSelection({ children }: { children: ReactNode }) {
   return <Selection.Provider value={{ selected, select }}>{children}</Selection.Provider>
 }
 
+export function usePluginSelection() {
+  const choice = useContext(Selection)
+  if (!choice) throw new Error("Missing PluginSelection provider")
+  return choice
+}
+
 // Both fieldsets still operate independently with native HTML and CSS before hydration.
 export function PluginRadio({ group, id, name }: { group: "turn" | "setup"; id: string; name: string }) {
-  const choice = useContext(Selection)
-  if (!choice) throw new Error("PluginRadio requires PluginSelection")
+  const choice = usePluginSelection()
   return <input
     aria-label={name} id={group + "-" + id} name={group} value={id}
     type="radio" checked={choice.selected === id} onChange={() => choice.select(id)}

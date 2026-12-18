@@ -110,7 +110,7 @@ test("each design renders a complete landing page and plugin picker without scri
   const artwork = {
     glow: 'class="glow-figure"',
     relay: 'class="railway"',
-    orbit: 'src="/landing/orbit.svg"',
+    camp: 'class="campsite"',
   }
   for (const { value } of designs) {
     const html = render(() => React.createElement(Landing, { initialDesign: value }))
@@ -139,6 +139,15 @@ test("Relay has local scenery for both breakpoints and an independent train", ()
     assert.ok(existsSync("public/landing/" + file), file)
   }
   assert.ok(!render(HomePage).includes('src="/landing/train.svg"'))
+})
+
+test("Camp keeps the six characters and serves its scene locally", () => {
+  const camp = render(() => React.createElement(Landing, { initialDesign: "camp" }))
+  assert.equal(camp.match(/class="glow-figure"/g)?.length, 6)
+  assert.ok(camp.includes('class="campfire"'))
+  for (const file of ["camp.png", "camp-small.png", "campfire.png", "moon.svg", "stars.svg"]) {
+    assert.ok(existsSync("public/landing/" + file), file)
+  }
 })
 
 test("design links keep the current section and only carry changed settings", () => {
