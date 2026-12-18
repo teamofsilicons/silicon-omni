@@ -22,15 +22,12 @@
 .overview .cover-actions .omni-copy:hover { background: var(--surface-muted); }
 .overview .cover-links { display: flex; align-items: center; justify-content: center; gap: 26px; margin-top: var(--breathing-room); }
 .overview .cover-links a { display: inline-flex; align-items: center; gap: 5px; font: var(--small); color: var(--text-secondary); }
-.overview .reel { display: flex; align-items: center; cursor: pointer; color: var(--label-ink, var(--text-secondary)); font: var(--label); }
+.overview .reel { position: relative; display: flex; align-items: center; cursor: pointer; color: var(--label-ink, var(--text-secondary)); font: var(--label); }
+.overview .reel input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.overview .reel:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: var(--radius-control); }
 .overview .reel:hover { color: var(--foreground); }
 .overview .glow-figure { display: none; }
-.console-intro:has(#turn-custom:checked) .reel.custom,
-.console-intro:has(#turn-claude-code:checked) .reel.claude-code,
-.console-intro:has(#turn-codex:checked) .reel.codex,
-.console-intro:has(#turn-antigravity:checked) .reel.antigravity,
-.console-intro:has(#turn-opencode:checked) .reel.opencode,
-.console-intro:has(#turn-pi:checked) .reel.pi {
+.overview .reel:has(:checked) {
   --label-ink: var(--agent-active); --indicator: var(--agent-active); --pressed: 1;
   --key-wall: linear-gradient(105deg,#143196,#3159c7 9%,#1f3fab 20%,#1b3ba4 85%,#132b7b 94%,#193397);
   --key-face: linear-gradient(145deg,#5c81ff,var(--accent) 65%,#2f56da);
@@ -359,4 +356,87 @@ body:has([data-design="relay"]) .review-header nav a:hover { text-decoration: un
   [data-design="keys"] .cover-copy p { width: 100%; }
   [data-design="keys"] .cover-links { justify-content: center; margin-top: calc(40px * var(--space-scale)); }
   .keypad { width: min(91%,calc(min(84%,375px) * var(--art-scale))); }
+}
+
+/* The two agents share a single illustrated conversation. */
+.handoff {
+  padding: var(--breathing-room) 0; text-align: center;
+  border-top: 1px solid var(--border);
+}
+.handoff h2 {
+  font: var(--weight-title) clamp(32px,3.5vw,52px)/1.08 var(--font-display);
+  letter-spacing: var(--tracking-display); text-wrap: balance;
+}
+.handoff h2 span { color: var(--text-secondary); }
+.handoff > p { margin: 18px auto 0; max-width: 39em; text-wrap: balance; }
+.handoff-scene {
+  --figure: calc(clamp(92px,9vw,138px) * var(--art-scale));
+  position: relative; width: min(100%,940px); margin: calc(clamp(30px,3.5vw,58px) * var(--space-scale)) auto 0;
+  display: flex; justify-content: space-between;
+}
+.handoff-agent {
+  width: 30%; display: flex; flex-direction: column; align-items: center;
+}
+.handoff .glow-figure {
+  display: block; width: var(--figure); height: var(--figure); overflow: visible;
+  scale: 1; animation: omni-message .32s ease-out;
+}
+.handoff-agent:first-child[data-agent="claude-code"] .glow-figure,
+.handoff-agent:last-child[data-agent="opencode"] .glow-figure { scale: -1 1; }
+.handoff-agent:not(:first-child) .glow-figure { animation-delay: .08s; }
+.handoff .bloom { opacity: .72; filter: blur(9px); }
+.overview:not(.night) .handoff .glow-figure { filter: saturate(1.3) brightness(.87); }
+.overview:not(.night) .handoff .bloom { opacity: .76; filter: blur(2px); }
+.handoff-agent strong { display: flex; align-items: center; height: var(--control-height-md); font: var(--label); }
+.handoff-picker { position: relative; }
+.handoff-picker > span {
+  --chip-ink: var(--foreground); --chip-ring: var(--border);
+  background: var(--surface); height: var(--control-height-md); padding-inline: 15px 12px;
+}
+.handoff-picker .agent-caption { display: inline-flex; align-items: center; gap: 9px; }
+.handoff-picker svg { color: var(--text-muted); }
+.handoff-picker select {
+  position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; font-size: 16px;
+}
+.night .handoff-picker select { color-scheme: dark; }
+.handoff-picker:hover > span { background: var(--surface-muted); --chip-ring: var(--border-strong); }
+.handoff-picker:has(:focus-visible) > span { outline: 2px solid var(--accent); outline-offset: 3px; }
+.handoff-agent p, .handoff-agent a {
+  margin-top: 15px; text-wrap: balance; max-width: 17em; line-height: 1.5;
+  animation: omni-message .3s ease-out;
+}
+.handoff-agent p { min-height: 4.5em; }
+.flight {
+  pointer-events: none; position: absolute; width: calc(70% - var(--figure) * 1.12);
+  left: 50%; top: calc(var(--figure) * .5); translate: -50% -50%;
+  color: var(--accent); overflow: visible;
+}
+.trail { animation: drift 2s linear infinite; }
+.dispatch { transform: translate(291px,63px); animation: deliver 1.25s ease-in-out; }
+.plane { filter: drop-shadow(1px 5px 6px #2e5cf340); animation: glide 4.6s ease-in-out infinite; }
+@keyframes drift { to { stroke-dashoffset: -44.4; } }
+@keyframes deliver {
+  0%, 100% { transform: translate(291px,63px); }
+  24% { transform: translate(412px,40px) rotate(22deg); animation-timing-function: ease-in; }
+  44% { transform: translate(531px,77px) rotate(50deg) scale(.4); opacity: 0; }
+  45% { transform: translate(182px,111px) scale(.4); opacity: 0; }
+}
+@keyframes glide {
+  0%,100% { transform: translate(-6px,3px) rotate(4deg); }
+  50% { transform: translate(8px,-5px) rotate(-5deg); }
+}
+@media (max-width: 740px) {
+  .handoff h2 { font-size: clamp(26px,7.35vw,40px); }
+  .handoff h2 span { display: block; }
+  .handoff > p { font-size: 15px; max-width: 30em; }
+  .handoff-scene { --figure: calc(clamp(68px,19vw,104px) * var(--art-scale)); }
+  .handoff-agent { width: 43%; }
+  .handoff-agent p { font: var(--small); min-height: 6em; }
+  .flight { width: calc(57% - var(--figure)); }
+  .trail { stroke-width: 5; stroke-dasharray: .1 16; animation-name: short-drift; }
+  .plane { scale: 1.75; }
+}
+@keyframes short-drift { to { stroke-dashoffset: -64.4; } }
+@media (max-width: 370px) {
+  .handoff-agent .text-link svg { display: none; }
 }

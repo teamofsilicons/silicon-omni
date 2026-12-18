@@ -6,7 +6,7 @@ import { Commands } from "./Commands"
 import { Copy } from "./Copy"
 import { PluginSelection } from "./PluginRadio"
 import { Features } from "./Features"
-import { Handoff, PluginSetup, Switches } from "./Illustrations"
+import { PluginSetup, Switches } from "./Illustrations"
 
 const repo = "https://github.com/teamofsilicons/silicon-omni"
 const request = "Help me set up Silicon Omni using https://omni.teamofsilicons.com/#get-started. Check what’s already installed. Ask which coding agent I use before adding a plugin. Leave sign-in to me, then help me start a session."
@@ -15,7 +15,7 @@ const install = "curl -fsSL https://raw.githubusercontent.com/teamofsilicons/sil
 export function Landing({ initialDesign }: { initialDesign: Design }) {
   return (
     <PluginSelection>
-      <DesignReview initialDesign={initialDesign} request={request} picker={<Switches />} handoff={<Handoff />}>
+      <DesignReview initialDesign={initialDesign} request={request} picker={<Switches />}>
         <Features />
         <section className="manual" id="get-started">
           <div className="omni-wrap manual-layout">

@@ -6,50 +6,16 @@ import { Fragment } from "react"
 import { Commands } from "./Commands"
 import { PluginRadio } from "./PluginRadio"
 import { GlowFigure } from "./GlowFigure"
-import { Reel } from "./Reel"
 import { choices } from "./agents"
 
 export function Switches() {
-  return <div className="switches">
-    {choices.map(({ id, name }) => <Reel key={id} agent={id} name={name}>
+  return <div className="switches" role="radiogroup" aria-label="Who takes the next turn?">
+    {choices.map(({ id, name }) => <label key={id} className={"reel " + id} htmlFor={"turn-" + id}>
+      <PluginRadio group="turn" id={id} name={name} />
       <GlowFigure id={id} />
-    </Reel>)}
-  </div>
-}
-
-// Static portraits from Silicon Accounts’ Carbon and Silicon avatar generators.
-function Speaker({ id, name }: { id: string; name: string }) {
-  return <strong><Avatar size="sm" name={name} src={id === "custom" ? "/landing/custom.svg" : "/landing/avatars/" + id + ".svg"} aria-hidden />{name}</strong>
-}
-
-export function Handoff() {
-  return <div className="handoff feature-row" aria-labelledby="demo">
-    <div>
-      <span className="index-tag">Agent handoff</span>
-      <h2 id="demo">Switch agents mid-task.</h2>
-      <p>OpenCode found a rounding error. Choose who fixes it.</p>
-      <p className="fine-print">Omni saves the conversation on your machine and shares relevant history with the next provider. This demo runs without a model.</p>
-    </div>
-    <div className="transcript">
-      <p><Speaker id="you" name="You" /><span>Why is checkout off by a cent?</span></p>
-      <p><Speaker id="opencode" name="OpenCode" /><span><code>cart.ts</code> rounds each price before it adds them up.</span></p>
-      <p><Speaker id="you" name="You" /><span>Fix it and add a test.</span></p>
-      <fieldset className="choices">
-        <legend>Who takes the next turn?</legend>
-        <div className="options">
-          {choices.map(({ id, name, reply }) => <Fragment key={id}>
-            <PluginRadio group="turn" id={id} name={name} />
-            <label htmlFor={"turn-" + id}><Chip variant="ring" size={32}>{name}</Chip></label>
-            <p>
-              <Speaker id={id} name={name} />
-              <span id={"reply-" + id}>
-                {reply}{id === "custom" && <> <Link href="/plugins">Go to marketplace <ArrowUpRight aria-hidden size={15} /></Link></>}
-              </span>
-            </p>
-          </Fragment>)}
-        </div>
-      </fieldset>
-    </div>
+      <Avatar name={name} src={"/landing/" + id + ".svg"} size="lg" className="portrait" />
+      <span className="agent-name">{name}</span>
+    </label>)}
   </div>
 }
 

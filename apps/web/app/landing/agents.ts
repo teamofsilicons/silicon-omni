@@ -1,14 +1,31 @@
-// These examples also ship in the static HTML, independent of marketplace availability.
+// The example is local to the landing page. It never makes a model request.
 export const choices = [
-  { id: "claude-code", name: "Claude Code", cli: "claude", reply: "I’ll move rounding after the sum and add a test for the missing cent." },
-  { id: "codex", name: "Codex", cli: null, reply: "I’ll round the total once in cart.ts and test a three-item cart." },
-  { id: "antigravity", name: "Antigravity", cli: "agy", reply: "I’ll add a failing checkout test first, then round only the final total." },
-  { id: "opencode", name: "OpenCode", cli: "opencode", reply: "I’ll fix cart.ts and check that splitting a line item leaves the total unchanged." },
-  { id: "pi", name: "Pi", cli: "pi", reply: "I’ll sum the unrounded prices, then test that the receipt matches checkout." },
   {
-    id: "custom",
-    cli: null,
-    name: "Any plugin",
-    reply: "Find another agent to take this turn.",
+    id: "claude-code", name: "Claude Code", cli: "claude",
+    finding: "The cart rounds each price before it adds them up.",
+    reply: "I’ll add the prices first and round the total once.",
   },
+  {
+    id: "codex", name: "Codex", cli: null,
+    finding: "Rounding each item adds a cent to this order.",
+    reply: "I’ll move rounding to the end and test this order.",
+  },
+  {
+    id: "antigravity", name: "Antigravity", cli: "agy",
+    finding: "Each item gets rounded up. That’s where the extra cent comes from.",
+    reply: "I’ll write a test for that extra cent, then fix the rounding.",
+  },
+  {
+    id: "opencode", name: "OpenCode", cli: "opencode",
+    finding: "The cart rounds each item. That adds an extra cent.",
+    reply: "I’ll keep the full prices until checkout and test the total.",
+  },
+  {
+    id: "pi", name: "Pi", cli: "pi",
+    finding: "The receipt is off by a cent because the cart rounds too early.",
+    reply: "I’ll round only the final sum and check the receipt.",
+  },
+  { id: "custom", name: "Any plugin", cli: null },
 ] as const
+
+export type AgentId = typeof choices[number]["id"]

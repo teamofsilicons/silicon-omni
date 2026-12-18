@@ -42,7 +42,7 @@ export function Railway({ motion }: { motion: boolean }) {
     // its stop when the user changes the selection from the setup guide.
     function updatePlayback() {
       if (!trip || approachingSelection || trip.playState === "finished") return
-      if (!visible || document.hidden || document.activeElement?.closest(".choices")) trip.pause()
+      if (!visible || document.hidden || document.activeElement?.closest(".choices, .handoff, .switches:has(:focus-visible)")) trip.pause()
       else trip.play()
     }
 

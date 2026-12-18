@@ -33,21 +33,22 @@ const figures = {
   },
 }
 
-export function GlowFigure({ id }: { id: keyof typeof figures }) {
+export function GlowFigure({ id, prefix = "" }: { id: keyof typeof figures; prefix?: string }) {
   const { color, outline, eyes } = figures[id]
-  const paint = "url(#paint-" + id + ")"
+  const key = prefix + id
+  const paint = "url(#paint-" + key + ")"
   return <svg className="glow-figure" viewBox="0 0 160 160" aria-hidden>
     <defs>
-      <linearGradient id={"paint-" + id} x1=".25" y1="0" x2=".7" y2="1">
+      <linearGradient id={"paint-" + key} x1=".25" y1="0" x2=".7" y2="1">
         {color.map((stop, i) => <stop key={stop} offset={i / 2} stopColor={stop} />)}
       </linearGradient>
-      <pattern id={"led-" + id} width="5" height="5" patternUnits="userSpaceOnUse">
+      <pattern id={"led-" + key} width="5" height="5" patternUnits="userSpaceOnUse">
         <circle cx="2.5" cy="2.5" r="2.03" fill="white" />
       </pattern>
-      <mask id={"screen-" + id}><rect width="160" height="160" fill={"url(#led-" + id + ")"} /></mask>
+      <mask id={"screen-" + key}><rect width="160" height="160" fill={"url(#led-" + key + ")"} /></mask>
     </defs>
     <path className="bloom" fill={paint} d={outline} />
-    <g mask={"url(#screen-" + id + ")"}>
+    <g mask={"url(#screen-" + key + ")"}>
       <path fill={paint} d={outline} />
       {eyes && <path className="eyes" fill="#141426" d={eyes} />}
     </g>

@@ -6,14 +6,14 @@ import { Button } from "@teamofsilicons/silicon-ui/button"
 import { Slider } from "@teamofsilicons/silicon-ui/slider"
 import { Switch } from "@teamofsilicons/silicon-ui/switch"
 import { defaults, designs, dimensions, isDesign, previewURL, readSettings, type Design, type Settings } from "./designs"
+import { Handoff } from "./Handoff"
 import { Introduction } from "./Introduction"
 
 const percent = (n: number) => n + "%"
 
-export function DesignReview({ initialDesign, children, handoff, picker, request }: {
+export function DesignReview({ initialDesign, children, picker, request }: {
   initialDesign: Design
   children: ReactNode
-  handoff: ReactNode
   picker: ReactNode
   request: string
 }) {
@@ -75,7 +75,7 @@ export function DesignReview({ initialDesign, children, handoff, picker, request
 
   return <>
     <div className={design === "glow" ? "omni-site overview night" : "omni-site overview"} data-design={design} data-motion={settings.motion ? "on" : "off"} style={style}>
-      <Introduction design={design} motion={ready && settings.motion} handoff={handoff} picker={picker} request={request} />
+      <Introduction design={design} motion={ready && settings.motion} handoff={<Handoff ready={ready} />} picker={picker} request={request} />
       {children}
     </div>
     {ready && bar !== "hidden" && <div className="review" ref={dock}>

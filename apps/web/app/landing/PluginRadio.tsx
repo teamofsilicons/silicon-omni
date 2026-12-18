@@ -1,13 +1,12 @@
 "use client"
 
 import { createContext, useContext, useState, type ReactNode } from "react"
-import { choices } from "./agents"
+import { choices, type AgentId } from "./agents"
 
-type PluginId = typeof choices[number]["id"]
-const Selection = createContext<{ selected: PluginId; select: (id: PluginId) => void } | null>(null)
+const Selection = createContext<{ selected: AgentId; select: (id: AgentId) => void } | null>(null)
 
 export function PluginSelection({ children }: { children: ReactNode }) {
-  const [selected, select] = useState<PluginId>(choices[0].id)
+  const [selected, select] = useState<AgentId>(choices[0].id)
   return <Selection.Provider value={{ selected, select }}>{children}</Selection.Provider>
 }
 
@@ -17,11 +16,11 @@ export function usePluginSelection() {
   return choice
 }
 
-// Both fieldsets still operate independently with native HTML and CSS before hydration.
-export function PluginRadio({ group, id, name }: { group: "turn" | "setup"; id: PluginId; name: string }) {
+// Both groups still operate as native radios before hydration.
+export function PluginRadio({ group, id, name }: { group: "turn" | "setup"; id: AgentId; name: string }) {
   const choice = usePluginSelection()
   return <input
-    aria-label={name} aria-describedby={group === "turn" ? "reply-" + id : undefined}
+    aria-label={name}
     id={group + "-" + id} name={group} value={id}
     type="radio" checked={choice.selected === id} onChange={() => choice.select(id)}
   />

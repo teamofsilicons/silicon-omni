@@ -4,7 +4,9 @@ import { existsSync } from "node:fs"
 import React from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import HomePage from "../app/page"
+import { Handoff } from "../app/landing/Handoff"
 import { Landing } from "../app/landing/Landing"
+import { PluginSelection } from "../app/landing/PluginRadio"
 import { defaults, designs, isDesign, previewURL, readSettings } from "../app/landing/designs"
 import PowerUsersPage from "../app/power-users/page"
 
@@ -36,7 +38,7 @@ test("the setup prompt and a fresh installation path are available in the origin
   assert.match(html, /omni search --json/)
 })
 
-test("all five agents have a reel, reply and independent no-script setup instructions", () => {
+test("all five agents have a keyboard-accessible reel and independent no-script setup instructions", () => {
   const html = render(HomePage)
   const hero = html.split("</section>")[0]
   for (const [id, name] of Object.entries({
@@ -44,13 +46,13 @@ test("all five agents have a reel, reply and independent no-script setup instruc
   })) {
     assert.ok(hero.includes(name))
     assert.ok(hero.includes(`for="turn-${id}"`))
-    assert.equal(html.split(`for="turn-${id}"`).length - 1, 2)
+    assert.equal(html.split(`for="turn-${id}"`).length - 1, 1)
     assert.match(html, new RegExp(`<input[^>]*id="turn-${id}"[^>]*type="radio"`))
     assert.ok(html.includes(`for="setup-${id}"`))
     assert.ok(html.includes(`href="/plugins/${id}"`))
     assert.ok(html.includes(`omni add ${id}\nomni plugin list\nomni account create work --plugin ${id}\nomni auth methods ${id}`))
   }
-  assert.match(html, /<legend>Who takes the next turn/)
+  assert.match(hero, /role="radiogroup" aria-label="Who takes the next turn/)
   assert.ok(hero.includes('href="/plugins"'))
   assert.ok(hero.includes('href="#remote-login"'))
 })
@@ -86,7 +88,7 @@ test("compact marketplace and labeled guide commands share selectable fallback t
   }
 })
 
-test("Any plugin leads to the marketplace from the hero, conversation and setup", () => {
+test("Any plugin leads to the marketplace from the hero and setup without scripts", () => {
   const html = render(HomePage)
   const hero = html.split("</section>")[0]
   assert.equal(hero.match(/class="reel /g)?.length, 6)
@@ -95,14 +97,36 @@ test("Any plugin leads to the marketplace from the hero, conversation and setup"
   }
   assert.ok(hero.includes('for="turn-custom"'))
   assert.ok(hero.includes('>Any plugin</span>'))
-  assert.equal(html.match(/for="turn-custom"/g)?.length, 2)
+  assert.equal(html.match(/for="turn-custom"/g)?.length, 1)
   const customLabel = html.split('for="setup-custom">')[1].split("</label>")[0]
   assert.equal(customLabel.replace(/<[^>]*>/g, ""), "Any plugin")
-  for (const section of [hero, html.split('id="turn-custom"')[1].split("</fieldset>")[0], html.split('id="marketplace-setup"')[1].split("</fieldset>")[0]]) {
+  for (const section of [hero, html.split('id="marketplace-setup"')[1].split("</fieldset>")[0]]) {
     assert.ok(section.includes('href="/plugins">Go to marketplace'))
   }
   assert.doesNotMatch(html, /aria-label="Your plugin"|omni init|omni plugin install/)
   assert.doesNotMatch(html, /omni add (?:custom|my-plugin)|href="\/plugins\/(?:custom|my-plugin)"/)
+})
+
+test("the handoff starts with two different agents and no duplicate picker", () => {
+  const html = render(HomePage)
+  const scene = html.split('class="handoff"')[1].split("</section>")[0]
+  assert.match(scene, /<strong>OpenCode<\/strong>[\s\S]+<strong>Claude Code<\/strong>/)
+  assert.match(scene, /class="flight"/)
+  assert.equal(scene.match(/class="glow-figure"/g)?.length, 2)
+  assert.doesNotMatch(scene, /type="radio"|class="options"/)
+})
+
+test("the two handoff pickers offer five finders and a marketplace option for the next turn", () => {
+  const html = render(() => React.createElement(PluginSelection, {
+    children: React.createElement(Handoff, { ready: true }),
+  }))
+  const [finder, fixer] = [...html.matchAll(/<select[^>]*>[\s\S]+?<\/select>/g)].map(match => match[0])
+  assert.ok(finder.includes('aria-label="Who finds the bug?"'))
+  assert.ok(fixer.includes('aria-label="Who takes the next turn?"'))
+  assert.equal(finder.match(/<option /g)?.length, 5)
+  assert.equal(fixer.match(/<option /g)?.length, 6)
+  assert.doesNotMatch(finder, /Any plugin/)
+  assert.match(fixer, /value="custom">Any plugin/)
 })
 
 test("each design renders a complete landing page and plugin picker without scripts", () => {
