@@ -109,7 +109,7 @@ test("the sixth reel opens an example and a local starter, never a fictitious li
 test("each design renders a complete landing page and plugin picker without scripts", () => {
   const artwork = {
     glow: 'class="glow-figure"',
-    studio: 'class="studio-window"',
+    relay: 'class="railway"',
     orbit: 'src="/landing/orbit.svg"',
   }
   for (const { value } of designs) {
@@ -132,11 +132,20 @@ test("each design renders a complete landing page and plugin picker without scri
   assert.ok(existsSync("public/landing/silicon.svg"))
 })
 
+test("Relay has local scenery for both breakpoints and an independent train", () => {
+  const relay = render(() => React.createElement(Landing, { initialDesign: "relay" }))
+  assert.ok(relay.includes('src="/landing/train.svg"'))
+  for (const file of ["harbor.png", "harbor-small.png"]) {
+    assert.ok(existsSync("public/landing/" + file), file)
+  }
+  assert.ok(!render(HomePage).includes('src="/landing/train.svg"'))
+})
+
 test("design links keep the current section and only carry changed settings", () => {
   const page = new URL("https://example.org/?from=review#remote-login")
   const settings = { space: 70, type: 120, art: 90, motion: false }
-  const next = previewURL(page, "studio", settings)
-  assert.equal(next.pathname, "/preview/studio")
+  const next = previewURL(page, "relay", settings)
+  assert.equal(next.pathname, "/preview/relay")
   assert.deepEqual(readSettings(next.searchParams), settings)
   assert.equal(previewURL(next, "glow", defaults).href, "https://example.org/preview/glow?from=review#remote-login")
   assert.equal(page.pathname, "/")

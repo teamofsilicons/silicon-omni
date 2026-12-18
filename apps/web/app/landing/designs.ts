@@ -1,6 +1,6 @@
 export const designs = [
   { value: "glow", label: "Glow" },
-  { value: "studio", label: "Studio" },
+  { value: "relay", label: "Relay" },
   { value: "orbit", label: "Orbit" },
 ] as const
 

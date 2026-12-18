@@ -1,7 +1,5 @@
 import type { Metadata } from "next"
 import { Chrome } from "./chrome"
-import "@fontsource-variable/newsreader/standard.css"
-import "@fontsource-variable/newsreader/standard-italic.css"
 import "@teamofsilicons/silicon-ui/styles.css"
 import "./globals.css"
 import "./landing/landing.css"

@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowRight, ArrowUpRight, GitBranch } from "@phosphor-icons/react"
+import { ArrowDown, ArrowRight, ArrowUpRight } from "@phosphor-icons/react"
 import { ButtonLink } from "@teamofsilicons/silicon-ui/button-link"
 import Link from "next/link"
 import type { ReactNode } from "react"
@@ -26,33 +26,26 @@ export function Introduction({ design, request, picker, handoff }: {
   picker: ReactNode
   handoff: ReactNode
 }) {
-  if (design === "studio") {
-    return <div className="console-intro">
-      <section className="front">
-        <div className="cover-copy">
-          <h1>All your coding agents.<br /><em>One conversation.</em></h1>
-          <p>Switch agents mid‑task. Omni brings the conversation with you.</p>
-          <Actions request={request} />
-        </div>
-        <div className="studio-window">
-          <div className="studio-title"><i aria-hidden /><span>Silicon Omni</span><span><GitBranch aria-hidden /> checkout</span></div>
-          <div className="studio-body">
-            <div className="studio-agents"><span>Choose the next agent</span>{picker}</div>
-            {handoff}
-          </div>
-        </div>
-        <Explore />
-      </section>
-    </div>
-  }
-  const glow = design === "glow"
   return <div className="console-intro">
     <section className="front">
-      {glow ? <div className="cover-copy">
-        <h1>Many agents.<br /><em>One conversation.</em></h1>
+      {design === "glow" && <div className="cover-copy">
+        <h1>Many agents.<br /><span>One conversation.</span></h1>
         <p>Start a task with one coding agent. Pick it up with another. Silicon Omni keeps the conversation together.</p>
         <Actions request={request} />
-      </div> : <>
+      </div>}
+      {design === "relay" && <>
+        <div className="cover-copy">
+          <h1>Keep the thread.</h1>
+          <p>Switch coding agents mid-task. Silicon Omni brings the conversation with you.</p>
+          <Actions request={request} />
+        </div>
+        <div className="railway" aria-hidden>
+          <div className="track">
+            <img src="/landing/train.svg" width="168" height="22" alt="" />
+          </div>
+        </div>
+      </>}
+      {design === "orbit" && <>
         <div className="cover-copy">
           <h1>Omni</h1>
           <p>One conversation across your coding agents. Switch who takes the next turn without starting over.</p>
