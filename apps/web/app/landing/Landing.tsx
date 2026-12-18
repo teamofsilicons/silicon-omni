@@ -38,8 +38,7 @@ export function Landing({ initialDesign }: { initialDesign: Design }) {
                 <Commands id="install-omni" title="Terminal" text={install} />
               </li>
               <li id="choose">
-                <div><h3>Choose a plugin</h3><p>Omni starts with no plugins. You can browse the public catalog without signing in. Check the publisher before you install a plugin. It runs with your permissions.</p>
-                  <Link className="text-link" href="/plugins">Browse plugins <ArrowRight /></Link></div>
+                <div><h3>Choose a plugin</h3><p>Omni starts with no plugins. You can <Link href="/plugins">browse the marketplace</Link> without signing in. Check the publisher before you install a plugin. It runs with your permissions.</p></div>
                 <div className="command-stack">
                   <Commands id="find-plugins" title="Browse available plugins" text="omni search" />
                   <PluginSetup />
@@ -47,13 +46,8 @@ export function Landing({ initialDesign }: { initialDesign: Design }) {
               </li>
               <li id="connect">
                 <div><h3>Connect your account</h3></div>
-                <div className="custom-setup">
-                  <p>To try the starter in Omni, install your folder locally. Keep secrets and unrelated files out of it. Use an unused local account name such as <code>work</code>. The offline example needs no sign-in.</p>
-                  <Commands id="local-plugin" title="From the same parent folder" text={"omni plugin install ./my-plugin &&\n  omni account create work --plugin my-plugin"} />
-                  <p>If you enabled <code>REQUIRES_API_KEY</code>, run <code>omni auth login work</code> yourself before starting the daemon.</p>
-                </div>
                 <div className="provider-setup">
-                  <p>Sign in yourself using a method your plugin offers. Use the same account name as in step two. Keep keys, codes and sign-in links out of chat.</p>
+                  <p>If your plugin needs you to sign in, choose a method it offers. Use the same account name as in step two. Keep keys, codes and sign-in links out of chat.</p>
                   <Link className="text-link" href="/power-users#remote-login">Signing in on a remote machine? <ArrowRight /></Link>
                   <Commands id="connect-account" title="Complete the prompts in your terminal" text="omni auth login work" />
                 </div>

@@ -2,6 +2,7 @@ import { ArrowDown, ArrowRight, ArrowUpRight } from "@phosphor-icons/react"
 import { ButtonLink } from "@teamofsilicons/silicon-ui/button-link"
 import Link from "next/link"
 import type { ReactNode } from "react"
+import { Mark } from "../mark"
 import type { Design } from "./designs"
 import { Railway } from "./Railway"
 import { Copy } from "./Copy"
@@ -16,8 +17,7 @@ function Actions({ request }: { request: string }) {
 function Explore() {
   return <nav className="cover-links" aria-label="Explore Omni">
     <a href="#remote-login">Remote login <ArrowDown aria-hidden /></a>
-    <Link href="/docs/plugins" className="build-link">Build a plugin <ArrowUpRight aria-hidden /></Link>
-    <a href="#add-plugin" className="starter-link">Try omni init <ArrowDown aria-hidden /></a>
+    <Link href="/plugins">Go to marketplace <ArrowUpRight aria-hidden /></Link>
   </nav>
 }
 
@@ -43,22 +43,13 @@ export function Introduction({ design, motion, request, picker, handoff }: {
         </div>
         <Railway motion={motion} />
       </>}
-      {design === "camp" && <>
-        <div className="night-sky" aria-hidden>
-          <span className="moon" />
-          <span className="meteor" />
-        </div>
-        <div className="cover-copy">
-          <h1>One chat. Any agent.</h1>
-          <p>Ask one coding agent to fix a bug. Switch to another for a review, all in the same conversation.</p>
-          <Actions request={request} />
-        </div>
-      </>}
-      {design === "camp" ? <div className="campsite">
-        <div className="campfire" aria-hidden>
-          <span className="flames" />
-          <i /><i /><i />
-        </div>
+      {design === "keys" && <div className="cover-copy">
+        <h1>One chat.<br /><span>Any agent.</span></h1>
+        <p>Ask one coding agent to fix a bug and another to review the patch. Silicon Omni keeps both in the same conversation.</p>
+        <Actions request={request} />
+      </div>}
+      {design === "keys" ? <div className="keypad">
+        <div className="keypad-strip" aria-hidden><Mark /> Omni <span /></div>
         {picker}
       </div> : picker}
       <Explore />

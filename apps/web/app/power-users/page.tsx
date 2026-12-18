@@ -1,12 +1,13 @@
 import { ButtonLink } from "@teamofsilicons/silicon-ui/button-link"
 import type { Metadata } from "next"
 import Link from "next/link"
-import { ArrowLeft, ArrowRight, ArrowUpRight } from "@phosphor-icons/react/dist/ssr"
+import { ArrowLeft, ArrowRight } from "@phosphor-icons/react/dist/ssr"
 import { Commands } from "../landing/Commands"
+import { PluginGuide } from "./PluginGuide"
 import { Failover } from "./Failover"
 
 const title = "Power users — Silicon Omni"
-const description = "Sign in on a remote server, manage subscriptions, try failover, route by task, fork sessions and integrate Omni with your editor or app."
+const description = "Create and publish your plugin, sign in on a remote server, manage subscriptions, try failover, route by task, fork sessions and integrate Omni with your editor or app."
 export const metadata: Metadata = {
   title, description, openGraph: { title, description, siteName: "Silicon Omni", type: "website" },
 }
@@ -28,6 +29,7 @@ export default function PowerUsersPage() {
     <div className="omni-wrap power-guide">
       <nav aria-label="Power user examples" className="recipe-links">
         <h2>Field guide</h2>
+        <a href="#create">Create your plugin</a>
         <a href="#remote-login">Remote login</a>
         <a href="#accounts">Accounts &amp; limits</a>
         <a href="#categories">Work categories</a>
@@ -36,9 +38,9 @@ export default function PowerUsersPage() {
         <a href="#fork">Session forks</a>
         <a href="#redirect">Model redirects</a>
         <a href="#integrations">Editors &amp; SDK</a>
-        <a href="#create">Plugin creation</a>
       </nav>
       <div className="recipes">
+        <PluginGuide />
         <section id="remote-login">
           <div className="story">
             <span className="kicker">Remote login</span>
@@ -170,18 +172,6 @@ try {
 } finally {
   omni.close()
 }`} />
-        </section>
-
-        <section id="create">
-          <div className="story">
-            <span className="kicker">Plugin creation</span>
-            <h2>What if my tool has no plugin yet?</h2>
-            <p>Check the <Link href="/plugins">marketplace</Link>, then use Omni 2.3 or later and Python 3.9+ to try a working offline reply. Edit <code>respond</code> in <code>integration.py</code> and update <code>plugin.toml</code>.</p>
-            <p>The starter handles discovery, sessions and optional API keys. You decide whether to install or publish it.</p>
-            <Link className="text-link" href="/docs/plugins">Build your plugin <ArrowRight /></Link>
-            <Link className="text-link" href="/docs/plugins#publish">Publishing instructions <ArrowUpRight /></Link>
-          </div>
-          <Commands id="create-example" title="Test a new integration" text={'omni search my-plugin\nomni init my-plugin\n./my-plugin/omni-plugin --test "Hello"'} />
         </section>
       </div>
       <div className="back-row">

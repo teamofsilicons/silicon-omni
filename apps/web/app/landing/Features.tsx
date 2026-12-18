@@ -1,7 +1,8 @@
-import { ArrowRight, ArrowUpRight, Code, GitFork, Laptop, Path, TerminalWindow, Users } from "@phosphor-icons/react/dist/ssr"
+import { ArrowRight, ArrowUpRight, Code, GitFork, Laptop, Path, PlugsConnected, TerminalWindow, Users } from "@phosphor-icons/react/dist/ssr"
 import Link from "next/link"
 
 const workflows = [
+  [PlugsConnected, "Create your plugin", "Start with a working plugin, connect your tool and test it locally. Publish it when you’re ready.", "create"],
   [Users, "Accounts & limits", "Connect several subscriptions, check the limits each provider reports and choose which account takes over.", "accounts"],
   [Path, "Model routing", "Choose a model for each task, pin an account or redirect a request. Preview the route before you send a prompt.", "categories"],
   [GitFork, "Session forks", "Try two approaches to the same problem. Each branch keeps the conversation up to the point where you split it.", "fork"],
@@ -14,7 +15,7 @@ export function Features() {
       <div>
         <span className="index-tag">Remote login</span>
         <h2>Code on a server.<br />Sign in on your laptop.</h2>
-        <p>When you work over SSH, you can leave the dashboard private. Your plugin determines how you sign in.</p>
+        <p>When you work over SSH, you can leave the dashboard private. Sign-in methods vary by plugin.</p>
         <Link href="/power-users#remote-login" className="text-link">Follow the remote login guide <ArrowRight /></Link>
       </div>
       <ol aria-label="Example using a Codex account named devbox">

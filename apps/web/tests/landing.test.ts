@@ -21,6 +21,9 @@ function render(page: React.ComponentType) {
   for (const [, target] of html.matchAll(/ for="([^"]+)"/g)) {
     assert.ok(ids.has(target), `Missing form control for ${target}`)
   }
+  for (const [, id] of html.matchAll(/ aria-describedby="([^"]+)"/g)) {
+    assert.ok(ids.has(id), `Missing description #${id}`)
+  }
   return html
 }
 
@@ -47,19 +50,15 @@ test("all five agents have a reel, reply and independent no-script setup instruc
     assert.ok(html.includes(`href="/plugins/${id}"`))
     assert.ok(html.includes(`omni add ${id}\nomni plugin list\nomni account create work --plugin ${id}\nomni auth methods ${id}`))
   }
-  for (const group of ["turn", "setup"]) {
-    const checked = [...html.matchAll(new RegExp(`<input[^>]*id="${group}-([^"]+)"[^>]*checked`, "g"))]
-    assert.deepEqual(checked.map(match => match[1]), ["antigravity"])
-  }
   assert.match(html, /<legend>Who takes the next turn/)
-  assert.ok(hero.includes('href="/docs/plugins"'))
+  assert.ok(hero.includes('href="/plugins"'))
   assert.ok(hero.includes('href="#remote-login"'))
 })
 
 test("remote login and workflows link to practical instructions without scripts", () => {
   const home = render(HomePage)
   const power = render(PowerUsersPage)
-  for (const id of ["remote-login", "accounts", "categories", "fork", "integrations"]) {
+  for (const id of ["create", "remote-login", "accounts", "categories", "fork", "integrations"]) {
     assert.ok(home.includes(`href="/power-users#${id}"`))
     assert.ok(power.includes(`id="${id}"`))
   }
@@ -87,7 +86,7 @@ test("compact marketplace and labeled guide commands share selectable fallback t
   }
 })
 
-test("the sixth reel opens an example and a local starter, never a fictitious listing", () => {
+test("Any plugin leads to the marketplace from the hero, conversation and setup", () => {
   const html = render(HomePage)
   const hero = html.split("</section>")[0]
   assert.equal(hero.match(/class="reel /g)?.length, 6)
@@ -95,14 +94,14 @@ test("the sixth reel opens an example and a local starter, never a fictitious li
     assert.ok(hero.includes(`src="/landing/${id}.svg"`))
   }
   assert.ok(hero.includes('for="turn-custom"'))
-  assert.ok(hero.includes('>Your plugin</span>'))
+  assert.ok(hero.includes('>Any plugin</span>'))
   assert.equal(html.match(/for="turn-custom"/g)?.length, 2)
   const customLabel = html.split('for="setup-custom">')[1].split("</label>")[0]
-  assert.equal(customLabel.replace(/<[^>]*>/g, ""), "Your plugin")
-  assert.match(html, /omni init my-plugin &amp;&amp;\s+\.\/my-plugin\/omni-plugin --test &quot;Hello&quot;/)
-  assert.match(html, /omni plugin install \.\/my-plugin &amp;&amp;\s+omni account create work --plugin my-plugin/)
-  assert.match(html, /href="\/docs\/plugins">Plugin authoring guide/)
-  assert.match(html, /href="\/plugins">Explore the marketplace/)
+  assert.equal(customLabel.replace(/<[^>]*>/g, ""), "Any plugin")
+  for (const section of [hero, html.split('id="turn-custom"')[1].split("</fieldset>")[0], html.split('id="marketplace-setup"')[1].split("</fieldset>")[0]]) {
+    assert.ok(section.includes('href="/plugins">Go to marketplace'))
+  }
+  assert.doesNotMatch(html, /aria-label="Your plugin"|omni init|omni plugin install/)
   assert.doesNotMatch(html, /omni add (?:custom|my-plugin)|href="\/plugins\/(?:custom|my-plugin)"/)
 })
 
@@ -110,7 +109,7 @@ test("each design renders a complete landing page and plugin picker without scri
   const artwork = {
     glow: 'class="glow-figure"',
     relay: 'class="railway"',
-    camp: 'class="campsite"',
+    keys: 'class="keypad"',
   }
   for (const { value } of designs) {
     const html = render(() => React.createElement(Landing, { initialDesign: value }))
@@ -119,9 +118,11 @@ test("each design renders a complete landing page and plugin picker without scri
     assert.ok(html.includes(artwork[value]))
     assert.equal(html.match(/class="reel /g)?.length, 6)
     for (const group of ["turn", "setup"]) {
+      const checked = [...html.matchAll(new RegExp(`<input[^>]*id="${group}-([^"]+)"[^>]*checked`, "g"))]
+      assert.deepEqual(checked.map(match => match[1]), ["claude-code"])
       assert.equal(html.match(new RegExp(`<input[^>]*id="${group}-`, "g"))?.length, 6)
     }
-    for (const id of ["agent-prompt", "remote-login", "init-plugin", "get-started"]) {
+    for (const id of ["agent-prompt", "remote-login", "marketplace-setup", "get-started"]) {
       assert.ok(html.includes(`id="${id}"`), id)
     }
     for (const [, src] of html.matchAll(/<img[^>]* src="(\/landing\/[^"]+)"/g)) {
@@ -141,12 +142,14 @@ test("Relay has local scenery for both breakpoints and an independent train", ()
   assert.ok(!render(HomePage).includes('src="/landing/train.svg"'))
 })
 
-test("Camp keeps the six characters and serves its scene locally", () => {
-  const camp = render(() => React.createElement(Landing, { initialDesign: "camp" }))
-  assert.equal(camp.match(/class="glow-figure"/g)?.length, 6)
-  assert.ok(camp.includes('class="campfire"'))
-  for (const file of ["camp.png", "camp-small.png", "campfire.png", "moon.svg", "stars.svg"]) {
-    assert.ok(existsSync("public/landing/" + file), file)
+test("the first Power users recipe covers the plugin lifecycle", () => {
+  const html = render(PowerUsersPage)
+  assert.match(html, /class="recipe-links"><h2>Field guide<\/h2><a href="#create">Create your plugin/)
+  const guide = html.split('id="create"')[1].split("</section>")[0]
+  for (const example of ["Create your plugin", "omni init my-plugin", "def respond(prompt, history, api_key)",
+    "./my-plugin/omni-plugin --test", "omni plugin install ./my-plugin", "omni models demo",
+    "omni publish ./my-plugin", "--private", "--org", 'href="/docs/plugins"', 'href="/plugins#publish"']) {
+    assert.ok(guide.includes(example), example)
   }
 })
 

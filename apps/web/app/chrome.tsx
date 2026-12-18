@@ -71,7 +71,7 @@ export function Chrome({ children }: { children: React.ReactNode }) {
           <div>
             <strong>Build</strong>
             <Link href="/power-users#fallback">Configure fallbacks</Link>
-            <Link href="/docs/plugins">Create a plugin</Link>
+            <Link href="/power-users#create">Create your plugin</Link>
             <a href={repo + "/tree/main/sdk/ts"}>TypeScript SDK</a>
             {github}
           </div>

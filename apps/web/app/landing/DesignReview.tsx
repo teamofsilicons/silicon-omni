@@ -74,7 +74,7 @@ export function DesignReview({ initialDesign, children, handoff, picker, request
   } as CSSProperties
 
   return <>
-    <div className={design === "relay" ? "omni-site overview" : "omni-site overview night"} data-design={design} data-motion={settings.motion ? "on" : "off"} style={style}>
+    <div className={design === "glow" ? "omni-site overview night" : "omni-site overview"} data-design={design} data-motion={settings.motion ? "on" : "off"} style={style}>
       <Introduction design={design} motion={ready && settings.motion} handoff={handoff} picker={picker} request={request} />
       {children}
     </div>

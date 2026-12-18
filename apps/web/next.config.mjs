@@ -7,7 +7,8 @@ export default {
   async redirects() {
     return [
       { source: "/preview/studio", destination: "/preview/relay", permanent: false },
-      { source: "/preview/orbit", destination: "/preview/camp", permanent: false },
+      { source: "/preview/orbit", destination: "/preview/keys", permanent: false },
+      { source: "/preview/camp", destination: "/preview/keys", permanent: false },
     ]
   },
   async headers() {
