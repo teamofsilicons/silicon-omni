@@ -1,8 +1,12 @@
 import type { Metadata } from "next"
 import { Chrome } from "./chrome"
+import "@fontsource-variable/newsreader/standard.css"
+import "@fontsource-variable/newsreader/standard-italic.css"
 import "@teamofsilicons/silicon-ui/styles.css"
 import "./globals.css"
 import "./landing/landing.css"
+import "./landing/directions.css"
+import "./landing/review.css"
 
 const title = "Silicon Omni — Switch coding agents in one conversation"
 const description = "Switch between Claude Code, Codex, Antigravity, OpenCode and Pi in one chat. Sign in remotely, route tasks across accounts or build your own plugin."

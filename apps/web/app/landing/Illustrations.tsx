@@ -5,6 +5,7 @@ import Link from "next/link"
 import { Fragment } from "react"
 import { Commands } from "./Commands"
 import { PluginRadio } from "./PluginRadio"
+import { GlowFigure } from "./GlowFigure"
 import { Reel } from "./Reel"
 
 // These examples also ship in the static HTML, independent of marketplace availability.
@@ -22,31 +23,11 @@ const choices = [
   },
 ] as const
 
-// The illustration and the example share a single group of native radios.
-// Every wire ends at the centre of its corresponding avatar.
 export function Switches() {
   return <div className="switches">
-    <svg className="traces" aria-hidden viewBox="0 0 600 432" fill="none">
-      <defs>
-        <g id="elbow">
-          <path d="M145 66h54q16 0 16 16v37q0 7 5 12l42 42" />
-          <circle cx="215" cy="100" r="3.5" fill="var(--surface)" />
-        </g>
-        <g id="straight">
-          <path d="M64 207h190" />
-          <circle cx="160" cy="207" r="3.5" fill="var(--surface)" />
-        </g>
-      </defs>
-      <use className="claude-code" href="#elbow" />
-      <use className="codex" href="#straight" />
-      <use className="antigravity" href="#elbow" transform="translate(0 414) scale(1 -1)" />
-      <use className="opencode" href="#elbow" transform="translate(600 0) scale(-1 1)" />
-      <use className="pi" href="#straight" transform="translate(600 0) scale(-1 1)" />
-      <use className="custom" href="#elbow" transform="translate(600 414) scale(-1 -1)" />
-      <path d="M33 25v12m-6-6h12m528-6v12m-6-6h12M33 395v12m-6-6h12m528-6v12m-6-6h12" />
-    </svg>
-    <img className="silicon" src="/landing/silicon.svg" width="240" height="240" alt="A Silicon connected to five coding agents and a slot for your own plugin." fetchPriority="high" />
-    {choices.map(({ id, name }) => <Reel key={id} agent={id} name={name} />)}
+    {choices.map(({ id, name }) => <Reel key={id} agent={id} name={name}>
+      <GlowFigure id={id} />
+    </Reel>)}
   </div>
 }
 
@@ -56,12 +37,12 @@ function Speaker({ id, name }: { id: string; name: string }) {
 }
 
 export function Handoff() {
-  return <section className="handoff feature-row" aria-labelledby="demo">
+  return <div className="handoff feature-row" aria-labelledby="demo">
     <div>
-      <span className="index-tag">01 / Agent handoff</span>
+      <span className="index-tag">Agent handoff</span>
       <h2 id="demo">Pick up where we left off.</h2>
-      <p>OpenCode found the rounding error. Choose an agent to fix it and see how the conversation continues.</p>
-      <p className="fine-print">Omni saves the conversation locally and shares relevant history with the provider you choose. This demo makes no model calls.</p>
+      <p>OpenCode found a rounding error. Choose who fixes it.</p>
+      <p className="fine-print">Omni keeps the transcript on your machine and shares relevant history with your chosen provider. This example makes no model calls.</p>
     </div>
     <div className="transcript">
       <p><Speaker id="you" name="You" /><span>Why is checkout off by a cent?</span></p>
@@ -78,7 +59,7 @@ export function Handoff() {
         </div>
       </fieldset>
     </div>
-  </section>
+  </div>
 }
 
 function Starter() {

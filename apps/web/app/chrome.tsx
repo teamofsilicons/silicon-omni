@@ -25,6 +25,7 @@ function Wordmark() {
 
 export function Chrome({ children }: { children: React.ReactNode }) {
   const pathname = usePathname()
+  const overview = pathname === "/" || pathname.startsWith("/preview/")
   const menu = useRef<HTMLDetailsElement>(null)
   useEffect(() => { menu.current?.removeAttribute("open") }, [pathname])
 
@@ -38,13 +39,13 @@ export function Chrome({ children }: { children: React.ReactNode }) {
   return (
     <>
       <a className="skip" href="#start">Skip to content</a>
-      <header className="omni-bar">
+      <header className={overview ? "omni-bar review-header" : "omni-bar"}>
         <div className="omni-wrap">
           <Wordmark />
           <nav aria-label="Primary">{pages}</nav>
           <div className="omni-actions">
             {github}
-            <ButtonLink href="/#get-started" size="sm">Get started <ArrowDownRight aria-hidden size={15} /></ButtonLink>
+            <ButtonLink href={overview ? "#get-started" : "/#get-started"} size="sm">Get started <ArrowDownRight aria-hidden size={15} /></ButtonLink>
             <details ref={menu} onKeyDown={(event) => {
               if (event.key === "Escape") {
                 menu.current?.removeAttribute("open")

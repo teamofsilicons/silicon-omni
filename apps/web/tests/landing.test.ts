@@ -4,6 +4,8 @@ import { existsSync } from "node:fs"
 import React from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import HomePage from "../app/page"
+import { Landing } from "../app/landing/Landing"
+import { defaults, designs, isDesign, previewURL, readSettings } from "../app/landing/designs"
 import PowerUsersPage from "../app/power-users/page"
 
 // tsx uses the classic JSX transform for this project's jsx:preserve.
@@ -104,12 +106,40 @@ test("the sixth reel opens an example and a local starter, never a fictitious li
   assert.doesNotMatch(html, /omni add (?:custom|my-plugin)|href="\/plugins\/(?:custom|my-plugin)"/)
 })
 
-test("the circuit and failover demo use local artwork available before hydration", () => {
-  for (const page of [HomePage, PowerUsersPage]) {
-    const html = render(page)
-    assert.ok(html.includes('src="/landing/silicon.svg"'))
+test("each design renders a complete landing page and plugin picker without scripts", () => {
+  const artwork = {
+    glow: 'class="glow-figure"',
+    studio: 'class="studio-window"',
+    orbit: 'src="/landing/orbit.svg"',
+  }
+  for (const { value } of designs) {
+    const html = render(() => React.createElement(Landing, { initialDesign: value }))
+    assert.ok(html.includes(`data-design="${value}"`))
+    assert.equal(html.match(/<h1>/g)?.length, 1)
+    assert.ok(html.includes(artwork[value]))
+    assert.equal(html.match(/class="reel /g)?.length, 6)
+    for (const group of ["turn", "setup"]) {
+      assert.equal(html.match(new RegExp(`<input[^>]*id="${group}-`, "g"))?.length, 6)
+    }
+    for (const id of ["agent-prompt", "remote-login", "init-plugin", "get-started"]) {
+      assert.ok(html.includes(`id="${id}"`), id)
+    }
     for (const [, src] of html.matchAll(/<img[^>]* src="(\/landing\/[^"]+)"/g)) {
       assert.ok(existsSync("public" + src), src)
     }
   }
+  assert.ok(render(PowerUsersPage).includes('src="/landing/silicon.svg"'))
+  assert.ok(existsSync("public/landing/silicon.svg"))
+})
+
+test("design links keep the current section and only carry changed settings", () => {
+  const page = new URL("https://example.org/?from=review#remote-login")
+  const settings = { space: 70, type: 120, art: 90, motion: false }
+  const next = previewURL(page, "studio", settings)
+  assert.equal(next.pathname, "/preview/studio")
+  assert.deepEqual(readSettings(next.searchParams), settings)
+  assert.equal(previewURL(next, "glow", defaults).href, "https://example.org/preview/glow?from=review#remote-login")
+  assert.equal(page.pathname, "/")
+  assert.deepEqual(readSettings(new URLSearchParams("type=0&space=141&art=78.5&motion=maybe")), defaults)
+  assert.ok(!isDesign("unknown"))
 })

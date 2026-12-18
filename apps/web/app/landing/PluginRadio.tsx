@@ -6,9 +6,7 @@ const Selection = createContext<{ selected: string; select: (id: string) => void
 
 export function PluginSelection({ children }: { children: ReactNode }) {
   const [selected, select] = useState("antigravity")
-  return <Selection.Provider value={{ selected, select }}>
-    <div className="omni-site overview">{children}</div>
-  </Selection.Provider>
+  return <Selection.Provider value={{ selected, select }}>{children}</Selection.Provider>
 }
 
 // Both fieldsets still operate independently with native HTML and CSS before hydration.

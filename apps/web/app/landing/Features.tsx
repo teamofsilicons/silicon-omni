@@ -9,10 +9,10 @@ const workflows = [
 ] as const
 
 export function Features() {
-  return <div className="omni-wrap">
+  return <div className="omni-wrap capabilities">
     <section id="remote-login" className="remote feature-row">
       <div>
-        <span className="index-tag">02 / Remote login</span>
+        <span className="index-tag">Remote login</span>
         <h2>Code on a server.<br />Sign in on your laptop.</h2>
         <p>When you work over SSH, you can leave the dashboard private. Your plugin determines how you sign in.</p>
         <Link href="/power-users#remote-login" className="text-link">Follow the remote login guide <ArrowRight /></Link>
@@ -33,7 +33,7 @@ export function Features() {
     </section>
     <section className="workflows feature-row" id="features">
       <div>
-        <span className="index-tag">03 / Power users</span>
+        <span className="index-tag">Power users</span>
         <h2>How we work together.</h2>
         <p>We turn to different collaborators for a first draft, a second opinion and a review. In Omni, you can give each kind of work its own model and fallback.</p>
         <Link className="text-link" href="/power-users">Try the failover demo <ArrowRight /></Link>

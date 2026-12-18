@@ -1,0 +1,47 @@
+/* Keep the controller outside the layout and motion settings it changes. */
+.review {
+  position: fixed;
+  z-index: var(--layer-overlay);
+  bottom: max(14px, env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  color: var(--foreground);
+  font: var(--body);
+}
+.review-bar, .review-settings, .review .restore {
+  background: var(--surface);
+  box-shadow: 0 2px 5px #1016240a, 0 6px 26px #1016241a, 0 0 0 1px #8290aa30;
+  border-radius: var(--radius-overlay);
+}
+.review-bar { display: flex; align-items: center; padding: 5px; gap: var(--space-tight); }
+.review-bar > button, .review .restore { min-width: var(--control-height-sm); padding: 0; }
+.review-bar > button[aria-expanded="true"] { background: var(--surface-muted); }
+.review-bar kbd { font: var(--hint); color: var(--text-secondary); padding-right: 6px; }
+.review-bar button[aria-keyshortcuts] { padding-left: 6px; gap: 4px; }
+.review-settings {
+  position: absolute; bottom: calc(100% + var(--space-related)); left: 0; right: 0;
+  padding: var(--space-inset); display: grid; gap: var(--space-inset);
+  max-height: calc(100svh - 100px); overflow: auto;
+}
+.review-settings > div:last-child {
+  display: flex; align-items: center; justify-content: space-between; border-top: 1px solid var(--border);
+  padding-top: var(--space-group); font: var(--hint); color: var(--text-secondary); gap: 12px;
+}
+.review-settings kbd { white-space: nowrap; font: var(--hint); padding: 2px 5px; background: var(--surface-muted); border-radius: var(--radius-detail); }
+.review:has(.restore) { left: auto; right: 14px; transform: none; }
+.review .restore { opacity: .85; color: var(--foreground); }
+.review .restore:is(:hover, :focus-visible) { opacity: 1; }
+@media (pointer: coarse), (max-width: 740px) {
+  .review-bar kbd { display: none; }
+  .review-bar button[aria-keyshortcuts] { padding-left: 0; }
+}
+@media (max-width: 370px) {
+  .review { --space-group: 6px; --text-sm: 13px; }
+  .review-settings { padding-inline: 12px; }
+  .review-settings > div:last-child > span { text-align: right; }
+}
+body:has(.review-bar) { padding-bottom: calc(72px + env(safe-area-inset-bottom)); }
+html:has(.review-bar) { scroll-padding-bottom: 76px; }
+.review-choices { display: flex; align-items: center; padding-right: var(--space-tight); border-right: 1px solid var(--border); }
+.review-choices button { padding-inline: 11px; }
+@media (max-width: 370px) { .review-choices button { padding-inline: 7px; } }
