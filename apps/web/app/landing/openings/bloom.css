@@ -1,0 +1,67 @@
+.bloom {
+  width: min(27.4em, var(--reading-width)); font-size: var(--body);
+  line-height: 1.45; letter-spacing: -.016em;
+}
+.bloom h2 {
+  font-size: calc(var(--display) * .9); margin: 0 0 calc(.79em * var(--spacing));
+  font-weight: 510; line-height: 1.09; text-wrap: balance;
+}
+.bloom h2 span { color: var(--blue); white-space: nowrap; }
+.stanza { --petal: #d5471b; }
+.stanza.aster { --petal: #2160c6; }
+.stanza.sun { --petal: #a45c04; }
+.stanza + .stanza { margin-top: calc(.88em * var(--spacing)); }
+.bloom .stanza button {
+  white-space: nowrap; display: inline; position: relative; vertical-align: baseline;
+  transition: color .24s;
+}
+.stanza button > span:first-child {
+  text-decoration: underline dotted color-mix(in srgb, var(--petal) 65%, white);
+  text-decoration-thickness: .06em; text-underline-offset: .16em;
+}
+.stanza button:is(:hover, :focus-visible, [aria-expanded=true]) { color: var(--petal); }
+.stanza button:is(:hover, :focus-visible, [aria-expanded=true]) > span:first-child { text-decoration-style: solid; }
+.bloom-head {
+  --d: calc(1.34em * var(--picture-scale)); position: relative; width: var(--d); height: var(--d);
+  display: inline-block; vertical-align: middle; top: -.12em; margin-inline: .13em .04em;
+}
+@supports (overflow-clip-margin: 1em) {
+  .bloom-head { overflow: clip; overflow-clip-margin: .31em; }
+}
+.bloom-head img {
+  position: absolute; width: 149%; height: auto; left: -24%; top: -23%;
+  clip-path: ellipse(40% 27.8% at 50% 30.5%); transform-origin: 50% 31%;
+  animation: bloom-float 7s ease-in-out infinite alternate;
+  transition: transform .75s var(--ease-spring);
+}
+.aster .bloom-head img { animation-delay: -4s; }
+.sun .bloom-head img { animation-delay: -2s; }
+.bloom-head svg {
+  position: absolute; width: max(.49em, 16px); height: auto; bottom: -.055em; right: -.035em;
+  color: var(--ink); padding: .07em; background: white; border-radius: 100%; corner-shape: round;
+  box-shadow: 0 1px 4px #26150020, 0 0 0 1px #0001; transition: transform .3s, background .3s;
+}
+.stanza button:hover img { transform: rotate(33deg) scale(1.13); }
+.stanza button[aria-expanded=true] img { transform: rotate(-20deg) scale(1.13); }
+.stanza button[aria-expanded=true] svg { transform: rotate(45deg); background: var(--petal); color: white; }
+.bloom-reply {
+  display: grid; grid-template-rows: 0fr; transition: grid-template-rows .42s var(--ease-out), opacity .3s;
+  color: var(--text); opacity: 0; font-size: max(16px,.68em); letter-spacing: -.01em;
+}
+.bloom-reply > div { overflow: hidden; min-height: 0; }
+.bloom-reply[aria-hidden=false] { grid-template-rows: 1fr; opacity: 1; }
+.bloom-reply p {
+  margin: .92em 0 .15em .2em; padding-inline: .95em; border-left: 2px solid var(--petal); max-width: 35em;
+}
+@keyframes bloom-float { from { rotate: -9deg; } to { rotate: 10deg; } }
+@media (max-width: 720px) {
+  .bloom { font-size: calc(var(--body) * 1.06); }
+  .bloom h2 { font-size: calc(1.07 * var(--display)); margin-bottom: .86em; }
+  .stanza + .stanza { margin-top: calc(1em * var(--spacing)); }
+  .bloom-head { --d: calc(1.44em * min(var(--picture-scale),1.1)); }
+}
+@media (scripting: none) {
+  .bloom-head svg { display: none; }
+  .bloom-reply { opacity: 1; grid-template-rows: 1fr; }
+  .stanza button > span:first-child { text-decoration: none; }
+}

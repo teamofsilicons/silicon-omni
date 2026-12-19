@@ -12,8 +12,11 @@ export function Reading({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!animate || !root.current) return
     const area = root.current
+    const viewport = area.closest<HTMLElement>(".reading-window")
+    const scrollY = () => viewport?.scrollTop ?? window.scrollY
+    const container = viewport ?? window
     const words = Array.from(area.querySelectorAll<HTMLElement>("[data-ink]"))
-    const essay = area.querySelector<HTMLElement>(".passage-text")!
+    const essay = area.querySelector<HTMLElement>(".passage-text, .opening")!
     const track = area.querySelector<HTMLElement>(".passage-reveal")!
     const stage = area.querySelector<HTMLElement>(".passage-stage")!
     const rings = Array.from(stage.querySelectorAll<HTMLElement>(".passage-rings i"))
@@ -29,11 +32,11 @@ export function Reading({ children }: { children: ReactNode }) {
     // Read positions once after the font or viewport changes. Native scrolling is
     // never captured and only the handful of words on the reading line repaint.
     function measure() {
-      height = window.innerHeight
+      height = viewport?.clientHeight ?? window.innerHeight
       const bounds = essay.getBoundingClientRect()
-      top = track.getBoundingClientRect().top + window.scrollY
+      top = track.getBoundingClientRect().top + scrollY()
       extent = Math.max(1, track.offsetHeight - stage.offsetHeight)
-      start = bounds.top + window.scrollY
+      start = bounds.top + scrollY()
       size = Math.hypot(window.innerWidth, stage.offsetHeight) / 300
       steps = words.map(w => {
         const box = w.getBoundingClientRect()
@@ -44,7 +47,7 @@ export function Reading({ children }: { children: ReactNode }) {
     }
     function paint() {
       frame = 0
-      const y = window.scrollY
+      const y = scrollY()
       const line = y - start + height * .405
       if (line < essay.offsetHeight + height || last < 0) {
         steps.forEach((pos, i) => {
@@ -66,12 +69,13 @@ export function Reading({ children }: { children: ReactNode }) {
     const observer = new ResizeObserver(measure)
     observer.observe(essay)
     observer.observe(track)
+    if (viewport) observer.observe(viewport)
     measure()
-    window.addEventListener("scroll", schedule, { passive: true })
+    container.addEventListener("scroll", schedule, { passive: true })
     window.addEventListener("resize", measure)
     return () => {
       observer.disconnect()
-      window.removeEventListener("scroll", schedule)
+      container.removeEventListener("scroll", schedule)
       window.removeEventListener("resize", measure)
       cancelAnimationFrame(frame)
       words.forEach(w => w.style.removeProperty("--inked"))

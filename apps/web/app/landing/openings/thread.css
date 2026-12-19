@@ -1,0 +1,52 @@
+.thread-story {
+  position: relative; width: var(--reading-width); display: grid; grid-template-columns: 40% 20% 40%;
+  grid-template-rows: repeat(3,1fr); font-size: clamp(18px,calc(var(--body)*.69),28px);
+}
+.thread-part {
+  grid-column: 1; grid-row: calc(var(--n) + 1); display: flex; flex-direction: column; justify-content: center;
+  text-align: right; padding-block: calc(1.12em * var(--spacing)); letter-spacing: -.01em;
+}
+.thread-part[data-side=right] { grid-column: 3; text-align: left; }
+.thread-part button { text-align: inherit; }
+.stitch-title { font-size: 1.63em; display: block; text-wrap: balance; letter-spacing: -.022em; font-weight: 510; line-height: 1.12; transition: color .22s; }
+.thread-part button:is(:hover,:focus-visible,[aria-expanded=true]) .stitch-title { color: var(--blue); }
+.thread-part .stitch {
+  position: absolute; translate: -50% -50%; top: calc((var(--n) * 2 + 1) * 100% / 6);
+  left: 44.2%; width: 2.05em; height: 2.05em; border-radius: 50%; corner-shape: round;
+  display: grid; place-items: center; color: var(--blue); background: white; box-shadow: inset 0 0 0 1px #97acfa;
+  transition: scale .33s var(--ease-spring), color .2s, background .2s;
+}
+.thread-part[data-landed=true] .stitch { color: transparent; box-shadow: none; width: 3em; height: 3em; background: radial-gradient(closest-side,#fff 74%, #fff0); }
+.thread-part[data-side=right] .stitch { left: 55.8%; }
+.thread-part button:is(:hover, :focus-visible) .stitch { scale: 1.12; }
+.thread-part button:focus-visible .stitch { outline: 2px solid var(--blue); outline-offset: 2px; }
+.thread-note { margin-top: .57em; line-height: 1.37; color: var(--text); }
+.thread-note p { text-wrap: pretty; }
+.thread-note strong { color: var(--blue); font-size: .85em; letter-spacing: .01em; margin-right: .27em; }
+.flight { position: absolute; width: 20%; left: 40%; inset-block: 0; pointer-events: none; }
+.paper-fly {
+  position: absolute; left: 21%; top: calc(100% / 6); width: min(99%, calc(3.7em * var(--picture-scale)));
+  aspect-ratio: 130 / 84; translate: -50% -50%; perspective: 240px; rotate: -16deg; z-index: 2;
+  transform-style: preserve-3d; animation: fly-turn 8s ease-in-out infinite alternate;
+}
+.paper-fly svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.paper-fly i {
+  position: absolute; inset: 0 0 0 50%; transform-origin: left center;
+  background: url(/prints/wing.webp) center / contain no-repeat; animation: book-wings 2.5s ease-in-out infinite;
+}
+.paper-fly i:first-child { scale: -1 1; }
+@keyframes book-wings { 0%,18%,45%,100% { transform: rotateY(-14deg); } 10%,30% { transform: rotateY(-68deg); } }
+@keyframes fly-turn { to { rotate: 18deg; } }
+@media (max-width: 960px) {
+  .thread-story { font-size: max(17px,calc(var(--body)*.73)); }
+  .stitch-title { font-size: 1.43em; }
+}
+@media (max-width: 720px) {
+  .thread-story { grid-template-columns: 19% 81%; font-size: max(16px,calc(var(--body)*.8)); }
+  .thread-part, .thread-part[data-side=right] { grid-column: 2; text-align: left; padding-block: calc(.91em * var(--spacing)); }
+  .flight { left: 0; width: 14%; }
+  .thread-part .stitch { left: 2.94%; }
+  .thread-part[data-side=right] .stitch { left: 11.06%; }
+  .thread-part[data-landed=true] .stitch { width: 2.5em; height: 2.5em; }
+  .paper-fly { width: 114%; }
+}

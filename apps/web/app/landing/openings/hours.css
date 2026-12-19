@@ -1,0 +1,75 @@
+[data-opening="hours"] { overflow: clip; }
+.hours {
+  width: var(--reading-width); text-align: center; font-size: var(--body);
+  display: flex; flex-direction: column; align-items: center;
+}
+.hours-dial, .parts { width: min(96%, calc(clamp(560px, 78svh, 840px) * var(--picture-scale))); }
+.hours-dial { position: relative; aspect-ratio: 800 / 214; isolation: isolate; }
+.hours-ticks { width: 100%; stroke: #888a8f; height: auto; }
+.hours-ticks path { stroke: #b9bdc5; }
+.hours-ticks line:not(:nth-child(6n+2)) { stroke: #b4b5ba; }
+.daylight {
+  position: absolute; pointer-events: none; top: var(--sun-y); left: var(--sun-x); width: 7.6%;
+  translate: -50% -50%; aspect-ratio: 1; border-radius: 50%; corner-shape: round;
+  transition: left .52s var(--ease-out), top .52s var(--ease-out);
+}
+.daylight::before {
+  content: ""; background: radial-gradient(closest-side,var(--sunrise) 0%, transparent 100%); inset: -290%;
+  opacity: .62; position: absolute; z-index: -1;
+}
+.daylight i {
+  background: radial-gradient(circle at 50% 28%, #fffddd 2%, #fff69e 28%, #ffc225 66%, #ff8f1f 86%);
+  position: absolute; inset: 0; border-radius: 100%; corner-shape: round; box-shadow: 0 0 12px #ffc42970;
+  transition: transform .4s var(--ease-spring);
+}
+.daylight i::before { content: ""; position: absolute; inset: 0; border-radius: 100%; corner-shape: round;
+  background: radial-gradient(#ffa700 23%,transparent 30%) 0 0/4px 4px; mask: linear-gradient(transparent,#0009); }
+.hours[data-hour="1"] .daylight i { background: radial-gradient(circle at 50% 28%, #fff 1%, #ffffed 30%, #ffe25d 76%); }
+.hours[data-hour="2"] .daylight i { background: linear-gradient(#ffe990, #ffa04e, #ff4646); }
+.hours[data-hour="3"] .daylight i {
+  background: #fff;
+  box-shadow: 0 0 12px #5d55ca40, inset -4px -6px 12px #c1c0ff;
+}
+.hours[data-hour="3"] .daylight i::before { background: radial-gradient(#6353bd 18%, transparent 30%) 0 0/3px 3px; }
+.hours-dial:has(input:is(:hover,:active,:focus-visible)) i { transform: scale(1.17); }
+.dial-time {
+  position: absolute; left: 50%; bottom: 2%; translate: -50% 0; display: grid; gap: 4px; white-space: nowrap;
+  color: var(--text); font-size: var(--fine); letter-spacing: -.01em; font-weight: 450;
+}
+.dial-time time {
+  color: var(--ink); font-weight: 480; font-size: min(6.4vw, calc(min(6.85svh, 72px) * var(--picture-scale))); line-height: 1;
+  letter-spacing: -.045em; font-variant-numeric: tabular-nums; animation: opening-print .37s var(--ease-out);
+}
+.hours-dial > input {
+  position: absolute; appearance: none; width: 96%; inset: 0 2%; height: 100%; margin: 0; background: transparent; cursor: ew-resize;
+}
+.hours-dial > input::-webkit-slider-thumb { appearance: none; width: 6%; opacity: 0; }
+.hours-dial > input::-moz-range-thumb { width: 6%; opacity: 0; }
+.hours-dial > input:focus-visible { border-radius: 12px; outline-offset: 8px; }
+.parts { position: relative; display: grid; grid-template-columns: repeat(4,1fr); padding-top: 7px; }
+.parts button { justify-self: center; min-width: 68px; min-height: 43px; font-size: var(--fine); letter-spacing: -.01em; color: var(--muted); }
+.parts button:not(:hover):not([aria-pressed=true]) { font-weight: 430; }
+.parts button[aria-pressed=true], .parts button:hover { color: color-mix(in srgb, var(--hue) 58%, black); font-weight: 550; }
+.parts button:first-child { translate: max(-4.7vw, -52px) 0; }
+.parts button:nth-child(2) { translate: max(-1.56vw, -17.3px) 0; }
+.parts button:nth-child(3) { translate: min(1.56vw, 17.3px) 0; }
+.parts button:last-child { translate: min(4.7vw, 52px) 0; }
+.hours-copy { margin-top: calc(1.48em * var(--spacing)); max-width: 32em; min-height: 7.4em; }
+.hours-copy h2 { font-size: calc(var(--display)*.74); }
+.hours-copy p { color: var(--text); max-width: 26em; margin: .86em auto 0; font-size: .86em; line-height: 1.42; letter-spacing: -.012em; text-wrap: balance; }
+@media (max-width: 820px) {
+  .hours-dial { width: 92%; }
+  .hours-copy { min-height: 11em; }
+  .parts { width: 110%; }
+  .parts button:is(:first-child,:nth-child(2),:nth-child(3),:last-child) { translate: 0; }
+  .dial-time { bottom: 0; gap: 0; }
+  .dial-time time { font-size: 7vw; }
+}
+@media (max-width: 500px) {
+  .hours-dial { width: 96%; }
+  .dial-time { font-size: 12px; bottom: -3%; }
+  .hours-copy { margin-top: calc(1.76em * var(--spacing)); }
+  .hours-copy h2 { font-size: var(--display); }
+  .hours-copy p { font-size: var(--body); }
+  .daylight { width: 9.5%; }
+}

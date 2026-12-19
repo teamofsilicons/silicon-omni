@@ -10,6 +10,9 @@ import { sdkCheckout, sdkInstall } from "../lib/omni-setup"
 import { DOC_SECTIONS } from "../app/docs/content"
 import { Landing } from "../app/landing/Landing"
 import { defaults, designs, isDesign, previewURL, readSettings } from "../app/landing/designs"
+import { adjacentOpening, openingNumber, openingPath, openings } from "../app/landing/openings"
+import Gallery from "../app/preview/openings/page"
+import OpeningPage, { generateMetadata, generateStaticParams } from "../app/preview/openings/[opening]/page"
 import PowerUsersPage from "../app/power-users/page"
 
 // tsx uses the classic JSX transform for this project's jsx:preserve.
@@ -209,4 +212,60 @@ test("the interactive stories have meaningful first states and real destinations
   const cards = render(() => React.createElement(Landing, { design: "postcards" }))
   assert.match(cards, /Turn 1 of 3/)
   assert.match(cards, /noon\.webp.*dusk\.webp.*night\.webp/)
+})
+
+test("all five inline illustrations in Passage have named, keyboard-operable triggers", () => {
+  const intro = render(HomePage).split('class="passage-reveal"')[0]
+  const buttons = intro.match(/<button[^>]*\bpassage-link\b[\s\S]*?<\/button>/g) ?? []
+  assert.equal(buttons.length, 5)
+  for (const [index, term] of ["Scout", "idea", "conversation", "code", "Silicon Omni"].entries()) {
+    const button = buttons[index]
+    assert.ok(button.includes('aria-label="' + term + ' '), term)
+    assert.match(button, /aria-haspopup="dialog"/)
+    assert.match(button, /aria-expanded="false"/)
+    assert.match(button, /class="mini-holder"/)
+  }
+})
+
+test("the gallery and circular navigator cover the same ten openings", () => {
+  const html = render(Gallery)
+  assert.equal(openings.length, 10)
+  assert.equal(new Set(openings.map(o => o.id)).size, 10)
+  assert.deepEqual(generateStaticParams(), openings.map(o => ({ opening: o.id })))
+  for (const [i, { id, name, action }] of openings.entries()) {
+    const thumbnail = "/openings/" + id + ".webp"
+    assert.ok(existsSync("public" + thumbnail), thumbnail)
+    const link = html.split('href="' + openingPath(id) + '"')[1]?.split("</a>")[0]
+    for (const part of [thumbnail, name, action, openingNumber(i)]) assert.ok(link?.includes(part), part)
+    assert.equal(adjacentOpening(id, 1), openings[(i + 1) % openings.length])
+    assert.equal(adjacentOpening(id, -1), openings.at(i - 1))
+  }
+})
+
+test("only the opening changes, with one readable first state and the same Passage below", async () => {
+  const markers = {
+    bloom: "bloom-head", letter: "letter-stamp", verse: "constellation", compose: "ink-name", hours: "hours-dial",
+    margins: "specimen-print", fork: "fork-path", reel: "reel-step", thread: "paper-fly", zoom: "zoom-ticks",
+  }
+  const after = (html: string) => html.split('class="passage-reveal"')[1].split("</article>")[0]
+  const passage = after(render(HomePage))
+  for (const { id, name } of openings) {
+    const props = { params: Promise.resolve({ opening: id }) }
+    const page = await OpeningPage(props)
+    const html = render(() => page)
+    const intro = html.split('data-opening="' + id + '"')[1].split("</section>")[0]
+    assert.match(intro, /<button/)
+    assert.ok(!html.includes('class="passage-text"'))
+    for (const [other, marker] of Object.entries(markers)) {
+      assert.equal(intro.includes(marker), id === other, id + " / " + marker)
+    }
+    for (const [, src] of intro.matchAll(/<img[^>]* src="(\/prints\/[^"]+)"/g)) {
+      assert.ok(existsSync("public" + src), src)
+    }
+    assert.ok(String((await generateMetadata(props)).title).includes(name))
+    assert.equal(html.match(/<h1>/g)?.length, 1)
+    assert.ok(after(html) === passage, id + " must keep the rest of Passage intact")
+    assert.match(html, /id="agent-prompt"/)
+  }
+  await assert.rejects(OpeningPage({ params: Promise.resolve({ opening: "missing" }) }), /404/)
 })

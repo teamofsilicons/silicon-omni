@@ -1,0 +1,83 @@
+[data-opening="verse"] { padding: clamp(20px,4.6svh,45px) 0 0; }
+.verse {
+  width: calc(100% - 2 * var(--edge)); display: grid; place-items: center;
+  position: relative; overflow: hidden; isolation: isolate; border-radius: 22px; corner-shape: round;
+  min-height: calc(100svh - var(--top) - clamp(20px, 4.6svh, 45px) - var(--dock-height));
+  background: radial-gradient(ellipse 76% 70% at 86% 118%, #9ad1fd, #3764e7 36%, transparent 85%),
+    radial-gradient(ellipse 75% 100% at 95% 80%, #1c44bc, transparent), #070e31;
+}
+.verse-inner {
+  position: relative; width: min(1130px, 85%); padding: max(48px, var(--inset)) 0;
+  font-size: calc(.94 * var(--prose)); font-weight: 480; line-height: 1.31; letter-spacing: -.027em;
+}
+.verse-sky, .verse-sky svg, .verse-sky::after, .verse-sky::before {
+  position: absolute; pointer-events: none; inset: 0; width: 100%; height: 100%; z-index: -1;
+}
+.verse-sky svg { fill: white; animation: sky-breath 8s ease-in-out infinite alternate; }
+.verse-sky::after, .verse-sky::before {
+  content: ""; mask-image: radial-gradient(ellipse 55% 67% at 88% 110%, #000 10%, transparent 86%);
+  background: radial-gradient(circle, #aff1ff80 1px, transparent 1.55px) 0 0 / 5px 5px;
+  transform: rotate(-14deg) scale(1.4);
+}
+.verse-sky::before { transform: rotate(7deg) scale(1.2); opacity: .95; }
+.verse-lines { width: 70%; display: grid; justify-items: start; gap: .16em; }
+.verse-lines button {
+  text-align: left; text-wrap: balance; color: #b2c5f8; transition: color .5s, text-shadow .5s, transform .4s var(--ease-out);
+}
+.verse-lines button[aria-pressed=true] { color: white; text-shadow: 0 1px 18px #aaceff5c; }
+.verse-lines button:is(:focus-visible,:hover) { color: white; transform: translateX(.11em); }
+.verse button:focus-visible { outline-color: #fff; }
+.verse-buttons {
+  display: flex; position: relative; align-items: center; margin-top: calc(2.6em * var(--spacing));
+  gap: 20px; color: #bac8ed; font-size: 15px; letter-spacing: 0; font-variant-numeric: tabular-nums;
+}
+.verse-buttons button {
+  color: white; display: inline-flex; align-items: center; gap: 10px; font-weight: 500;
+  min-width: 124px; min-height: 44px;
+}
+.verse-buttons svg { height: 35px; width: 35px; padding: 9px; background: #ffffff24; border-radius: 100%; corner-shape: round; }
+.verse-buttons button:hover svg { background: #ffffff46; }
+.constellation { width: min(31.5%,calc(29% * var(--picture-scale))); aspect-ratio: 100 / 80; position: absolute; right: -2%; top: 15%; }
+.constellation > svg { width: 100%; height: 100%; }
+.constellation line {
+  stroke: #c5edff; stroke-width: 1; vector-effect: non-scaling-stroke; opacity: .37; transition: opacity .38s;
+  stroke-dasharray: .035 .025;
+}
+.constellation line[data-lit=true] { stroke-dasharray: 1; opacity: 1; animation: star-thread .55s var(--ease-out); }
+.constellation button {
+  width: 36px; height: 36px; position: absolute; transform: translate(-50%, -50%);
+  border-radius: 100%; corner-shape: round; display: grid; place-items: center;
+}
+.constellation button span {
+  background: white; width: 8px; height: 8px; border-radius: 50%; corner-shape: round;
+  box-shadow: 0 0 9px 2px #65bdffad; transition: transform .4s var(--ease-spring);
+}
+.constellation button:is(:hover, :focus-visible) span { transform: scale(1.7); }
+.constellation button[aria-pressed=true] span {
+  width: 17px; height: 17px; box-shadow: 0 0 24px 6px #92d9ffa3; animation: star-lit .48s var(--ease-out);
+}
+.constellation button[aria-pressed=true]::after {
+  content: ""; position: absolute; width: 35px; aspect-ratio: 1; border: 1px solid #9fdcffad;
+  border-radius: 100%; corner-shape: round; animation: star-lift 3.8s infinite;
+}
+@keyframes star-thread { from { stroke-dashoffset: 1; } }
+@keyframes star-lift { 0% { scale: .5; opacity: 0; } 40% { opacity: 1; } 100% { scale: 1.65; opacity: 0; } }
+@keyframes star-lit { from { opacity: .5; transform: scale(.65); } }
+@keyframes sky-breath { 0% { opacity: .58; } 100% { opacity: 1; } }
+@media (max-width: 1080px) {
+  .verse-inner { width: 88%; }
+  .constellation { right: -1.5%; width: min(30%,calc(29% * var(--picture-scale))); }
+}
+@media (max-width: 820px) {
+  .verse { width: calc(100% - 24px); border-radius: 17px; }
+  .verse-inner { width: min(86%,550px); }
+  .constellation { position: relative; grid-row: 1; top: 0; right: auto; width: min(68%, 218px); margin: -24px 0 .6em auto; aspect-ratio: 2.2; }
+  .constellation > svg { position: absolute; inset: 0; }
+  .verse-inner { display: grid; font-size: clamp(19px, calc(var(--prose) * .81), 29px); }
+  .verse-lines { width: 100%; gap: .45em; }
+  .verse-buttons { margin-top: 1.68em; }
+  .constellation button { width: 24px; height: 24px; }
+  .constellation button span { width: 6px; height: 6px; }
+  .constellation button[aria-pressed=true] span { width: 12px; height: 12px; }
+}
+@media (scripting: none) { .verse-lines button { color: white; } }

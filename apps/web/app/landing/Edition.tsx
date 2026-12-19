@@ -6,11 +6,13 @@ import { ButtonLink } from "@teamofsilicons/silicon-ui/button-link"
 import { Button } from "@teamofsilicons/silicon-ui/button"
 import { Slider } from "@teamofsilicons/silicon-ui/slider"
 import { Switch } from "@teamofsilicons/silicon-ui/switch"
-import { ArrowCounterClockwise, BookOpen, EyeSlash, Flower, GithubLogo, GlobeHemisphereWest, Images, SlidersHorizontal, Waveform } from "@phosphor-icons/react"
+import { ArrowCounterClockwise, BookOpen, EyeSlash, Flower, GithubLogo, GlobeHemisphereWest, Images, SlidersHorizontal, TextT, Waveform } from "@phosphor-icons/react"
 import { MobileMenu } from "../components/MobileMenu"
 import { Mark } from "../mark"
 import { defaults, designs, dimensions, previewURL, readSettings, type Design, type Settings } from "./designs"
 import { repository } from "./product"
+import { galleryPath, type Opening } from "./openings"
+import { OpeningKeys, Picker } from "./openings/Picker"
 
 const links = [
   ["/plugins", "Marketplace"], ["/power-users", "Power users"], ["/routing", "Routing"], ["/docs", "Docs"],
@@ -35,7 +37,7 @@ export function Navigation() {
 const icons = { passage: BookOpen, postcards: Images, atlas: GlobeHemisphereWest, score: Waveform, garden: Flower }
 const percent = (v: number) => v + "%"
 
-export function Edition({ design, children }: { design: Design; children: ReactNode }) {
+export function Edition({ design, opening, children }: { design: Design; opening?: Opening; children: ReactNode }) {
   const [prefs, setPrefs] = useState<Settings>(defaults)
   const [url, setUrl] = useState<URL>()
   const [reduce, setReduce] = useState(false)
@@ -64,7 +66,7 @@ export function Edition({ design, children }: { design: Design; children: ReactN
         setOpen(false)
         trigger.current.focus()
       }
-      if (!e.shiftKey || document.querySelector("dialog[open]")) return
+      if (!e.shiftKey || document.querySelector('dialog[open], [role="dialog"][data-state="open"]')) return
       if (e.target instanceof HTMLElement && (e.target.isContentEditable || e.target.closest("input,textarea,select,[role=textbox]"))) return
       if (e.key.toLowerCase() === "h") {
         e.preventDefault()
@@ -94,13 +96,19 @@ export function Edition({ design, children }: { design: Design; children: ReactN
     setUrl(changed)
   }
   const enabled = prefs.motion && !reduce
+  const search = new URLSearchParams(url?.search)
+  search.delete("controls")
+  const query = search.size ? "?" + search : ""
   const style = { "--text-scale": prefs.type / 100, "--picture-scale": prefs.art / 100, "--spacing": prefs.space / 100 } as CSSProperties
   return <div className="edition" data-design={design} data-motion={enabled ? "on" : "off"} style={style}>
-    <Motion.Provider value={Boolean(enabled && url)}>{children}</Motion.Provider>
+    <Motion.Provider value={Boolean(enabled && url)}>
+      {opening ? <div className="reading-window">{children}</div> : children}
+    </Motion.Provider>
+    {url && opening && <OpeningKeys selected={opening} search={query} hidden={state === "hidden"} />}
     {url && state !== "hidden" && <div ref={dock} className="sample-tools" data-state={state}>
       {state === "small" ? <Button variant="secondary" size="sm" aria-label="Show design controls" onClick={() => show("normal")}><SlidersHorizontal aria-hidden size={18} /></Button> :
       <>
-        <nav className="sample-choices" aria-label="Landing page designs">
+        {opening ? <Picker selected={opening} search={query} /> : <nav className="sample-choices" aria-label="Landing page designs">
           {designs.map(({ value, label }) => {
             const Icon = icons[value]
             const link = previewURL(url, value, prefs)
@@ -110,7 +118,9 @@ export function Edition({ design, children }: { design: Design; children: ReactN
               <Icon aria-hidden weight={value === design ? "fill" : "regular"} size={17} /><span>{label}</span>
             </Link>
           })}
-        </nav>
+          {(design === "passage" || design === "garden") && <Link href={galleryPath + query}
+            className="opening-jump" aria-label="Explore 10 openings" title="Explore ten openings"><TextT aria-hidden size={17} /><span>10 openings</span></Link>}
+        </nav>}
         <Button size="sm" variant="ghost" aria-label="Adjust design" title="Adjust design" ref={trigger}
           aria-expanded={open} aria-controls={open ? "sample-settings" : undefined} onClick={() => setOpen(!open)}>
           <SlidersHorizontal aria-hidden size={17} />
@@ -118,7 +128,7 @@ export function Edition({ design, children }: { design: Design; children: ReactN
         <Button size="sm" variant="ghost" title="Hide controls (Shift + H)" aria-label="Hide controls (Shift + H)" aria-keyshortcuts="Shift+H"
           onClick={() => { setOpen(false); show("small") }}><EyeSlash aria-hidden size={17} /></Button>
         {open && <section id="sample-settings" aria-label="Design settings">
-          {dimensions.map(({ key, label, min, max }) => <Slider key={key} min={min} max={max} label={label}
+          {dimensions.map(({ key, label, min, max }) => <Slider key={key} min={min} max={max} label={opening && key === "type" ? "Text size" : label}
             format={percent} step={5} value={prefs[key]} onValueChange={v => apply({ ...prefs, [key]: v })} />)}
           <Switch checked={enabled} label={reduce ? "Reduced motion on this device" : "Motion"} disabled={reduce}
             onCheckedChange={motion => apply({ ...prefs, motion })} />

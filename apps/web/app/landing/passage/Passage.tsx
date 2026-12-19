@@ -1,8 +1,9 @@
-import { Fragment } from "react"
+import { Fragment, type ReactNode } from "react"
 import { ButtonLink } from "@teamofsilicons/silicon-ui/button-link"
 import { ArrowRight } from "@phosphor-icons/react/dist/ssr"
 import { Idea, Terminal, Thoughts, Token } from "./Minis"
 import { Reading } from "./Reading"
+import { Annotation } from "./Annotation"
 import { Session } from "./Session"
 import "./passage.css"
 
@@ -23,31 +24,31 @@ const notes = [
   ["forks", "Can we take an idea in two directions?", "Fork a session where you want to try something different. Both sessions start from the same history. You and your Silicon can follow each approach independently.", "/power-users#fork", "Try a session fork"],
 ] as const
 
-export function Passage() {
+export function Passage({ children }: { children?: ReactNode }) {
   return <article className="passage">
     <Reading>
-      <div className="passage-text">
+      {children ?? <div className="passage-text">
         <p>
           The name we give an <span className="accent">agent</span> can outlast the model that powers it.{" "}
           <Ink>When we ask</Ink>{" "}
-          <span className="with-mini" data-ink="">Scout<img className="mini scout" src="/prints/scout.webp" width="432" height="432" alt="" /></span>{" "}
+          <Annotation kind="scout" text="Scout"><img className="mini scout" src="/prints/scout.webp" width="432" height="432" alt="" /></Annotation>{" "}
           <Ink>to revisit an</Ink>{" "}
-          <span className="with-mini" data-ink="">idea<Idea />,</span>{" "}
+          <Annotation kind="idea" text="idea"><Idea /></Annotation>,{" "}
           <Ink>we expect to pick up the</Ink>{" "}
-          <span className="with-mini" data-ink="">conversation<Thoughts /></span>{" "}
+          <Annotation kind="conversation" text="conversation"><Thoughts /></Annotation>{" "}
           <Ink>where we left it, even if the model has changed.</Ink>
         </p>
         <p>
           <Ink>We call an agent like Scout a</Ink> <span data-ink="" className="accent">Silicon.</span>{" "}
           <Ink>Over the life of a project, Scout might use one model to read through our</Ink>{" "}
-          <span data-ink="" className="with-mini">code<Terminal /></span>{" "}
+          <Annotation kind="code" text="code"><Terminal /></Annotation>{" "}
           <Ink>and another to help us decide what to build next.</Ink>
         </p>
         <p>
-          <Ink>We built</Ink> <span className="accent with-mini" data-ink="">Silicon Omni<Token /></span>{" "}
+          <Ink>We built</Ink> <Annotation kind="omni" text="Silicon Omni"><Token /></Annotation>{" "}
           <Ink>to give our agents that freedom. We choose which models and accounts they can use. Omni carries our conversation from one to the next.</Ink>
         </p>
-      </div>
+      </div>}
       <div className="passage-reveal">
         <div className="passage-stage">
           <div className="passage-title">

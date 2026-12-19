@@ -9,17 +9,21 @@ import { Postcards } from "./postcards/Postcards"
 import { Atlas } from "./atlas/Atlas"
 import { Score } from "./score/Score"
 import { Garden } from "./garden/Garden"
+import type { Opening } from "./openings"
+import type { ReactNode } from "react"
 
 // Only the selected story and its artwork are put into the document.
 const pages = { passage: Passage, postcards: Postcards, atlas: Atlas, score: Score, garden: Garden }
 
-export function Landing({ design }: { design: Design }) {
+type Page = { design: Design; opening?: never; children?: never } | { design: "passage"; opening: Opening; children: ReactNode }
+
+export function Landing({ design, opening, children }: Page) {
   const Story = pages[design]
-  return <Edition design={design} key={design}>
+  return <Edition design={design} opening={opening} key={opening ?? design}>
     <a className="skip" href="#start">Skip to content</a>
     <Navigation />
     <main id="start" tabIndex={-1}>
-      <Story />
+      {opening ? <Passage>{children}</Passage> : <Story />}
       <Start />
     </main>
     <footer className="edition-end">
