@@ -55,7 +55,7 @@ export function Failover() {
       <div className="rack-title">
         <span className="index-tag">Power users <ArrowDownRight /></span>
         <h1>What if your agent hits a limit?</h1>
-        <p>You decide who takes the next turn. Try a fallback order with two Claude accounts followed by Codex.</p>
+        <p>Your agent can keep working on another account. Try a route with two Claude accounts followed by Codex.</p>
       </div>
       <Selector step={step} advance={advance} />
       <div className="rack-controls">

@@ -1,7 +1,9 @@
 export const designs = [
-  { value: "glow", label: "Glow" },
-  { value: "relay", label: "Relay" },
-  { value: "keys", label: "Keys" },
+  { value: "passage", label: "Passage" },
+  { value: "postcards", label: "Postcards" },
+  { value: "atlas", label: "Atlas" },
+  { value: "score", label: "Score" },
+  { value: "garden", label: "Garden" },
 ] as const
 
 export type Design = typeof designs[number]["value"]

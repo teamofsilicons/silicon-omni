@@ -1,0 +1,156 @@
+/* WebKit smooth-scrolls large focused controls even after a drag or wheel.
+   Let the user's scroll position drive the animated globe directly. */
+html:has(.atlas) { scroll-behavior: auto; }
+.atlas { overflow: clip; }
+.horizon {
+  --diam: calc(min(101vw, 143svh) * var(--picture-scale)); --retreat: 0;
+  --drop: max(316px, 40svh);
+  position: relative; display: flex; flex-direction: column; align-items: center; overflow: clip;
+}
+.atlas-intro {
+  padding: calc(clamp(76px, 11svh, 150px) * var(--spacing)) var(--edge) 0; text-align: center; width: 100%; z-index: 1;
+}
+.atlas-intro .intro { max-width: 29em; margin: 22px auto 0; }
+.atlas-intro h1 { font-size: calc(clamp(44px, 6vw, 88px) * var(--text-scale)); }
+.sphere {
+  position: relative; width: var(--diam); aspect-ratio: 1; flex: none; margin-top: 82px;
+  isolation: isolate;
+  --atmosphere: radial-gradient(circle at 36% 18%,#fff,transparent 45%), radial-gradient(circle at 65% 50%,#ecedff 8%,#fff9f5 48%,#e4f5ff 67%,#adcbff 86%);
+}
+.sphere::before {
+  position: absolute; pointer-events: none; inset: -1px; border-radius: 50%; corner-shape: round; content: "";
+  background: var(--atmosphere);
+  box-shadow: inset 10px -16px 40px #587df122, inset 0 2px 4px #5b8aff45, -16px 16px 120px #3d74ff13, 44px -8px 88px #ffa26715, 0 0 0 1px #3f73fe10, 0 0 0 8px #6388ff04, 0 0 0 9px #6388ff0b, 0 0 0 31px #648aff04, 0 0 0 32px #648aff09;
+}
+.world-ink, .crossing { width: 100%; height: 100%; position: absolute; inset: 0; }
+.world-ink { border-radius: 50%; corner-shape: round; }
+.world-ink[data-ready="true"] { cursor: grab; touch-action: pan-y; }
+.world-ink[data-renderer="print"] { background: url(/prints/meridian.webp) center / cover; }
+@media (scripting: none) { .world-ink { background: url(/prints/meridian.webp) center / cover; } }
+.world-ink:active { cursor: grabbing; }
+.crossing { pointer-events: none; user-select: none; }
+.crossing svg { overflow: visible; }
+.crossing > svg { width: 100%; }
+.crossing .pulse { animation: send 3.3s linear infinite; }
+@keyframes send { to { stroke-dashoffset: -100; } }
+.crossing .site { position: absolute; top: 21.4%; display: grid; place-items: center; transform: translate(-50%,-50%); color: var(--pin); }
+.here { left: 19.4%; --pin: #254df1; }
+.there { left: 80.6%; --pin: #f45125; }
+.site b {
+  width: clamp(12px, 1.4vw, 20px); aspect-ratio: 1; display: block; background: var(--pin); border: 3px solid white;
+  box-shadow: 0 0 0 1px var(--pin), 0 0 0 7px color-mix(in srgb, var(--pin) 20%, transparent);
+  border-radius: 50%; corner-shape: round;
+}
+.site > span {
+  background: white; border: 1px solid var(--border); border-radius: 10px; position: absolute; bottom: calc(100% + 42px);
+  box-shadow: 0 4px 9px #14245f0f, 0 1px 2px #14245f0f; color: var(--ink);
+  display: flex; align-items: center; gap: 7px; white-space: nowrap; padding: 10px 14px; font-size: 15px; font-weight: 500;
+}
+.site > span svg { color: var(--pin); }
+.site > span::before {
+  content: ""; position: absolute; bottom: -42px; height: 41px; left: 50%;
+  box-shadow: 1px 0 #fff; border-left: 1px solid var(--pin);
+}
+.here > span { translate: -35% 0; }
+.here > span::before { left: 85%; }
+.there > span { translate: 35% 0; }
+.there > span::before { left: 15%; }
+
+.atlas-login { order: 2; width: min(520px, 100% - var(--gutter) * 2); margin-top: 70px; }
+.atlas-login h2 { margin-bottom: 24px; }
+.atlas-login p { font-size: clamp(17px, 1.33vw, 20px); line-height: 1.52; }
+.atlas-login ol { list-style: none; padding: 0; margin: 32px 0; counter-reset: step; }
+.atlas-login li { position: relative; padding-left: 48px; font-size: 16px; line-height: 1.42; color: var(--text); }
+.atlas-login li + li { margin-top: 20px; }
+.atlas-login li::before {
+  counter-increment: step; content: counter(step); position: absolute; top: 1px; left: 0; width: 30px; aspect-ratio: 1;
+  font-size: 14px; font-weight: 500; color: var(--blue); background: var(--blue-soft); border-radius: 50%; corner-shape: round; display: grid; place-items: center;
+}
+.atlas-login li:not(:last-child)::after { content:""; position: absolute; top: 38px; bottom: -14px; left: 15px; border-left: 1px dotted var(--line-3); }
+.atlas-login strong { display: block; color: var(--ink); font-size: 17px; font-weight: 500; margin-bottom: 4px; }
+.atlas-after, .destinations { width: min(880px,100% - 2 * var(--gutter)); margin: var(--breath) auto; text-align: center; }
+.latitude { color: var(--blue); width: 104px; margin-bottom: 32px; }
+.itinerary { list-style: none; padding: 0; margin: calc(.46 * var(--breath)) auto 0; text-align: left; }
+.itinerary li {
+  display: grid; grid-template-columns: 36% 64%; position: relative;
+  --pin: #254df1; --next: #7a54eb;
+}
+.itinerary li + li { --pin: #7a54eb; --next: #f45125; }
+.itinerary li:last-child { --pin: #f45125; }
+.itinerary li:not(:last-child) { padding-bottom: calc(.37 * var(--breath)); }
+.itinerary li:not(:last-child)::before {
+  content: ""; position: absolute; top: 16px; bottom: -16px; left: 36%; width: 2px; translate: -50%;
+  background: linear-gradient(var(--pin),var(--next)); opacity: .42;
+}
+.itinerary li::after {
+  position: absolute; top: .98em; left: 36%; translate: -50% -50%; content: "";
+  width: 16px; height: 16px; border: 3px solid white; border-radius: 50%; corner-shape: round; background: var(--pin);
+  box-shadow: 0 0 0 1px var(--pin), 0 0 0 6px color-mix(in srgb, var(--pin) 15%, transparent);
+}
+.itinerary h3 { text-align: right; font-size: clamp(20px, 1.8vw, 26px); line-height: 1.25; font-weight: 500; padding-right: clamp(34px, 4vw, 60px); }
+.itinerary p { font-size: clamp(17px, 1.45vw, 20px); line-height: 1.55; padding-left: clamp(34px, 4vw, 60px); text-wrap: pretty; }
+.destinations p { margin: 24px auto 30px; max-width: 29em; line-height: 1.5; }
+@media (max-width: 680px) {
+  .itinerary li { display: block; padding-left: 43px; }
+  .itinerary li::after, .itinerary li:not(:last-child)::before { left: 9px; }
+  .itinerary h3 { padding: 0; text-align: left; font-size: 23px; }
+  .itinerary p { margin-top: 12px; padding: 0; }
+}
+@media (min-width: 941px) and (min-height: 680px) {
+  .atlas-track[data-moving="false"] .sphere::before { box-shadow: inset 0 0 35px #bacfff88; }
+  .atlas-track[data-moving="false"] .sphere { --diam: min(96vw, 1200px); margin-bottom: calc(var(--diam) * -.38); mask-image: linear-gradient(black 36%,transparent 62%); }
+  .atlas-track[data-moving="true"]::after { content: ""; display: block; height: 105svh; }
+  [data-moving="true"] .horizon {
+    position: sticky; top: 0; height: 100svh; display: block;
+    --diam: calc(min(101vw, 143svh, 1810px) * min(1.08, var(--picture-scale)));
+    --drop: max(340px, calc(41svh + (var(--spacing) - 1) * 106px + (var(--text-scale) - 1) * 90px));
+  }
+  [data-moving="true"] .atlas-intro {
+    opacity: calc(1 - var(--retreat) * 2.8); transform: translateY(calc(-15svh * var(--retreat)));
+  }
+  [data-moving="true"] .sphere {
+    position: absolute; left: 50%; top: var(--drop); margin: 0;
+    transform: translate(calc(-50% - min(22vw, 356px) * var(--retreat)),calc((52svh - var(--drop) - var(--diam) / 2) * var(--retreat))) scale(calc(1 - .56 * var(--retreat)));
+  }
+  [data-moving="true"] .crossing { opacity: calc(1 - 2 * var(--retreat)); }
+  [data-moving="true"] .atlas-login {
+    position: absolute; top: 52%; left: 56%; margin: 0; width: min(38%,500px);
+    transform: translateY(calc(-50% + (1 - var(--retreat)) * 35svh));
+    opacity: calc(var(--retreat) * 2.6 - 1.6);
+  }
+  [data-moving="true"] .horizon:not([data-guide]) .atlas-login { pointer-events: none; }
+  [data-moving="true"] .atlas-login a { position: relative; }
+  [data-moving="true"] .atlas-login:focus-within { opacity: 1; }
+  [data-moving="true"] .atlas-login h2 { font-size: calc(clamp(36px, min(4.2vw,6.3svh),58px) * var(--text-scale)); }
+}
+@media (max-height: 770px) and (min-width: 941px) {
+  .atlas-login ol { margin: 18px 0; }
+  .atlas-login li + li { margin-top: 15px; }
+  .atlas-login h2 { margin-bottom: 13px; }
+  .atlas-login li { font-size: 15px; }
+}
+@media (max-width: 940px), (max-height: 679px) {
+  .horizon { --diam: min(1100px, calc(max(600px, 97vw) * min(1.02,var(--picture-scale)))); }
+  .atlas-intro { padding: calc(78px * var(--spacing)) var(--gutter) 0; }
+  .sphere::before { box-shadow: inset 0 0 35px #bacfff88; }
+  .sphere { margin-top: 68px; margin-bottom: calc(var(--diam) * -.51); mask-image: linear-gradient(black 36%,transparent 51%); }
+  .atlas-login { margin-top: 38px; }
+}
+@media (max-width: 650px) {
+  .atlas-intro h1 { font-size: calc(clamp(36px, 10.5vw, 58px) * var(--text-scale)); }
+  .atlas-intro h1 .accent { display: block; }
+  .atlas-intro .intro { max-width: 23em; }
+  .horizon { --diam: calc(min(520px, 136vw) * min(1.04,var(--picture-scale))); }
+  .crossing > svg { transform: scaleX(.76); }
+  .here { left: 26.8%; }
+  .there { left: 73.2%; }
+  .site > span { bottom: calc(100% + 24px); translate: 0 0; font-size: 13px; padding: 7px 8px; gap: 4px; }
+  .site > span::before { left: 50%; bottom: -24px; height: 24px; }
+  .site > span svg { width: 16px; }
+  .sphere { margin-top: 52px; margin-bottom: calc(var(--diam) * -.4); mask-image: linear-gradient(black 44%,transparent 60%); }
+  .atlas-login { margin-top: calc(var(--breath) * .85); }
+}
+@media (max-width: 360px) {
+  .site > span { font-size: 12px; padding: 5px 7px; }
+  .site > span svg { display: none; }
+}

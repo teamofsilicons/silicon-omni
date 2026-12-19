@@ -4,9 +4,11 @@ import { existsSync } from "node:fs"
 import React from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import HomePage from "../app/page"
-import { Handoff } from "../app/landing/Handoff"
+import { plugins } from "../app/landing/product"
+import { GET as getAgentGuide } from "../app/llms.txt/route"
+import { sdkCheckout, sdkInstall } from "../lib/omni-setup"
+import { DOC_SECTIONS } from "../app/docs/content"
 import { Landing } from "../app/landing/Landing"
-import { PluginSelection } from "../app/landing/PluginRadio"
 import { defaults, designs, isDesign, previewURL, readSettings } from "../app/landing/designs"
 import PowerUsersPage from "../app/power-users/page"
 
@@ -36,25 +38,6 @@ test("the setup prompt and a fresh installation path are available in the origin
   assert.match(html, /omni search[\s\S]+omni add codex[\s\S]+omni account create work --plugin codex[\s\S]+omni auth login work[\s\S]+omni daemon/)
   assert.match(html, /omni plugin list --json/)
   assert.match(html, /omni search --json/)
-})
-
-test("all five agents have a keyboard-accessible reel and independent no-script setup instructions", () => {
-  const html = render(HomePage)
-  const hero = html.split("</section>")[0]
-  for (const [id, name] of Object.entries({
-    "claude-code": "Claude Code", codex: "Codex", antigravity: "Antigravity", opencode: "OpenCode", pi: "Pi",
-  })) {
-    assert.ok(hero.includes(name))
-    assert.ok(hero.includes(`for="turn-${id}"`))
-    assert.equal(html.split(`for="turn-${id}"`).length - 1, 1)
-    assert.match(html, new RegExp(`<input[^>]*id="turn-${id}"[^>]*type="radio"`))
-    assert.ok(html.includes(`for="setup-${id}"`))
-    assert.ok(html.includes(`href="/plugins/${id}"`))
-    assert.ok(html.includes(`omni add ${id}\nomni plugin list\nomni account create work --plugin ${id}\nomni auth methods ${id}`))
-  }
-  assert.match(hero, /role="radiogroup" aria-label="Who takes the next turn/)
-  assert.ok(hero.includes('href="/plugins"'))
-  assert.ok(hero.includes('href="#remote-login"'))
 })
 
 test("remote login and workflows link to practical instructions without scripts", () => {
@@ -88,84 +71,6 @@ test("compact marketplace and labeled guide commands share selectable fallback t
   }
 })
 
-test("Any plugin leads to the marketplace from the hero and setup without scripts", () => {
-  const html = render(HomePage)
-  const hero = html.split("</section>")[0]
-  assert.equal(hero.match(/class="reel /g)?.length, 6)
-  for (const id of ["claude-code", "codex", "antigravity", "opencode", "pi", "custom"]) {
-    assert.ok(hero.includes(`src="/landing/${id}.svg"`))
-  }
-  assert.ok(hero.includes('for="turn-custom"'))
-  assert.ok(hero.includes('>Any plugin</span>'))
-  assert.equal(html.match(/for="turn-custom"/g)?.length, 1)
-  const customLabel = html.split('for="setup-custom">')[1].split("</label>")[0]
-  assert.equal(customLabel.replace(/<[^>]*>/g, ""), "Any plugin")
-  for (const section of [hero, html.split('id="marketplace-setup"')[1].split("</fieldset>")[0]]) {
-    assert.ok(section.includes('href="/plugins">Go to marketplace'))
-  }
-  assert.doesNotMatch(html, /aria-label="Your plugin"|omni init|omni plugin install/)
-  assert.doesNotMatch(html, /omni add (?:custom|my-plugin)|href="\/plugins\/(?:custom|my-plugin)"/)
-})
-
-test("the handoff starts with two different agents and no duplicate picker", () => {
-  const html = render(HomePage)
-  const scene = html.split('class="handoff"')[1].split("</section>")[0]
-  assert.match(scene, /<strong>OpenCode<\/strong>[\s\S]+<strong>Claude Code<\/strong>/)
-  assert.match(scene, /class="flight"/)
-  assert.equal(scene.match(/class="glow-figure"/g)?.length, 2)
-  assert.doesNotMatch(scene, /type="radio"|class="options"/)
-})
-
-test("the two handoff pickers offer five finders and a marketplace option for the next turn", () => {
-  const html = render(() => React.createElement(PluginSelection, {
-    children: React.createElement(Handoff, { ready: true }),
-  }))
-  const [finder, fixer] = [...html.matchAll(/<select[^>]*>[\s\S]+?<\/select>/g)].map(match => match[0])
-  assert.ok(finder.includes('aria-label="Who finds the bug?"'))
-  assert.ok(fixer.includes('aria-label="Who takes the next turn?"'))
-  assert.equal(finder.match(/<option /g)?.length, 5)
-  assert.equal(fixer.match(/<option /g)?.length, 6)
-  assert.doesNotMatch(finder, /Any plugin/)
-  assert.match(fixer, /value="custom">Any plugin/)
-})
-
-test("each design renders a complete landing page and plugin picker without scripts", () => {
-  const artwork = {
-    glow: 'class="glow-figure"',
-    relay: 'class="railway"',
-    keys: 'class="keypad"',
-  }
-  for (const { value } of designs) {
-    const html = render(() => React.createElement(Landing, { initialDesign: value }))
-    assert.ok(html.includes(`data-design="${value}"`))
-    assert.equal(html.match(/<h1>/g)?.length, 1)
-    assert.ok(html.includes(artwork[value]))
-    assert.equal(html.match(/class="reel /g)?.length, 6)
-    for (const group of ["turn", "setup"]) {
-      const checked = [...html.matchAll(new RegExp(`<input[^>]*id="${group}-([^"]+)"[^>]*checked`, "g"))]
-      assert.deepEqual(checked.map(match => match[1]), ["claude-code"])
-      assert.equal(html.match(new RegExp(`<input[^>]*id="${group}-`, "g"))?.length, 6)
-    }
-    for (const id of ["agent-prompt", "remote-login", "marketplace-setup", "get-started"]) {
-      assert.ok(html.includes(`id="${id}"`), id)
-    }
-    for (const [, src] of html.matchAll(/<img[^>]* src="(\/landing\/[^"]+)"/g)) {
-      assert.ok(existsSync("public" + src), src)
-    }
-  }
-  assert.ok(render(PowerUsersPage).includes('src="/landing/silicon.svg"'))
-  assert.ok(existsSync("public/landing/silicon.svg"))
-})
-
-test("Relay has local scenery for both breakpoints and an independent train", () => {
-  const relay = render(() => React.createElement(Landing, { initialDesign: "relay" }))
-  assert.ok(relay.includes('src="/landing/train.svg"'))
-  for (const file of ["harbor.png", "harbor-small.png"]) {
-    assert.ok(existsSync("public/landing/" + file), file)
-  }
-  assert.ok(!render(HomePage).includes('src="/landing/train.svg"'))
-})
-
 test("the first Power users recipe covers the plugin lifecycle", () => {
   const html = render(PowerUsersPage)
   assert.match(html, /class="recipe-links"><h2>Field guide<\/h2><a href="#create">Create your plugin/)
@@ -180,11 +85,128 @@ test("the first Power users recipe covers the plugin lifecycle", () => {
 test("design links keep the current section and only carry changed settings", () => {
   const page = new URL("https://example.org/?from=review#remote-login")
   const settings = { space: 70, type: 120, art: 90, motion: false }
-  const next = previewURL(page, "relay", settings)
-  assert.equal(next.pathname, "/preview/relay")
+  const next = previewURL(page, "atlas", settings)
+  assert.equal(next.pathname, "/preview/atlas")
   assert.deepEqual(readSettings(next.searchParams), settings)
-  assert.equal(previewURL(next, "glow", defaults).href, "https://example.org/preview/glow?from=review#remote-login")
+  assert.equal(previewURL(next, "passage", defaults).href, "https://example.org/preview/passage?from=review#remote-login")
   assert.equal(page.pathname, "/")
   assert.deepEqual(readSettings(new URLSearchParams("type=0&space=141&art=78.5&motion=maybe")), defaults)
   assert.ok(!isDesign("unknown"))
+})
+
+test("the five preview routes render distinct, complete stories", () => {
+  const markers = {
+    passage: ["passage-text", "passage-stage", "passage-notes"],
+    postcards: ["postcard-deck", "stamp-row", "mailing"],
+    atlas: ["horizon", "atlas-login", "atlas-after"],
+    score: ["threads", "standby", "directions"],
+    garden: ["garden-bed", "field-guide", "garden-letter"],
+  }
+  assert.deepEqual(designs.map(d => d.value), Object.keys(markers))
+  const headings = new Set<string>()
+  for (const { value } of designs) {
+    const html = render(() => React.createElement(Landing, { design: value }))
+    assert.ok(html.includes('data-design="' + value + '"'))
+    assert.equal(html.match(/<h1>/g)?.length, 1)
+    const title = html.match(/<h1>(.*?)<\/h1>/)![1]
+    headings.add(title)
+    for (const [name, classes] of Object.entries(markers)) {
+      for (const cls of classes) {
+        assert.equal(html.includes('class="' + cls + '"'), name === value, cls)
+      }
+    }
+    for (const [, src] of html.matchAll(/<img[^>]* src="(\/prints\/[^"]+)"/g)) {
+      assert.ok(existsSync("public" + src), src)
+    }
+    for (const href of ["/power-users#remote-login", "/power-users#create", "/plugins", "/docs", "/routing", "#get-started", "#for-agents"]) {
+      assert.ok(html.includes('href="' + href + '"'), href)
+    }
+  }
+  assert.equal(headings.size, 5)
+  assert.match(render(HomePage), /data-design="passage"/)
+  for (const asset of ["wing.webp", "meridian.webp", "land.png", "score.svg"]) {
+    assert.ok(existsSync("public/prints/" + asset), asset)
+  }
+  assert.ok(render(PowerUsersPage).includes('src="/landing/silicon.svg"'))
+  assert.ok(existsSync("public/landing/silicon.svg"))
+})
+
+test("setup and agent handoff work in the original HTML for every design", () => {
+  for (const { value } of designs) {
+    const html = render(() => React.createElement(Landing, { design: value }))
+    for (const { id, name } of plugins) {
+      assert.ok(html.includes('for="setup-' + id + '"'))
+      assert.ok(html.includes('href="/plugins/' + id + '">' + name + '</a>'))
+      const input = html.match(new RegExp('<input[^>]*id="setup-' + id + '"[^>]*>'))![0]
+      assert.match(input, /type="radio"/)
+      assert.equal(input.includes("checked"), id === "claude-code")
+      assert.ok(html.includes(["omni add " + id, "omni plugin list", "omni account create work --plugin " + id, "omni auth methods " + id].join("\n")))
+    }
+    assert.match(html, /<a href="\/plugins">Any plugin /)
+    assert.match(html, /Omni starts with no plugins/)
+    assert.match(html, /omni search --json/)
+    assert.match(html, /omni plugin list --json/)
+    assert.match(html, /id="agent-prompt"/)
+  }
+})
+
+test("every story explains the agent, dashboard and app before the setup dialogs", () => {
+  const guide = render(PowerUsersPage)
+  for (const { value } of designs) {
+    const html = render(() => React.createElement(Landing, { design: value }))
+    const article = html.split("<article")[1].split("</article>")[0]
+    const copy = article.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ")
+    for (const fact of [/agent/i, /Silicon/, /round-robin/i, /limit/i, /harness/i, /dashboard/i, /thinking/i, /usage/i, /own subscription/i, /session/i]) {
+      assert.match(copy, fact, value)
+    }
+    for (const section of ["activity", "remote-login", "create", "subscription"]) {
+      assert.ok(article.includes('href="/power-users#' + section + '"'), value + " is missing " + section)
+    }
+    for (const [, id] of html.matchAll(/href="\/power-users#([^"]+)"/g)) {
+      assert.ok(guide.includes('id="' + id + '"'), value + " links to missing recipe " + id)
+    }
+    assert.match(html, /href="\/llms\.txt"/)
+    assert.match(html, /omni route resolve code/)
+  }
+})
+
+test("the plain-text path works without the website and points to real recipes", async () => {
+  const response = getAgentGuide()
+  assert.match(response.headers.get("Content-Type") ?? "", /text\/plain/)
+  const text = await response.text()
+  for (const example of ["omni plugin list --json", "omni search --json", "omni add codex",
+    "omni auth methods codex", "omni auth login work", "omni route resolve code", "ACP", "OmniClient"]) {
+    assert.ok(text.includes(example), example)
+  }
+  const guide = render(PowerUsersPage)
+  for (const [, recipe] of text.matchAll(/\/power-users#([a-z-]+)/g)) {
+    assert.ok(guide.includes('id="' + recipe + '"'), recipe)
+  }
+  const docs = DOC_SECTIONS.find(s => s.id === "typescript-sdk")!
+  for (const command of [sdkCheckout, sdkInstall]) {
+    assert.ok(docs.blocks.some(block => block.text === command))
+    assert.ok(guide.includes(command.split("\n")[0]))
+  }
+  for (const method of ["onSessionUpdate", "setModel", "authMethods", "authStart", "completeOAuthStep"]) {
+    assert.ok(guide.includes("omni." + method + "("), method)
+  }
+})
+
+test("the interactive stories have meaningful first states and real destinations", () => {
+  const passage = render(HomePage)
+  assert.match(passage, /class="model-path".*Scout.*Omni.*Opus.*via Claude Code/)
+  assert.match(passage, /Thinking summary.*Read Footer.tsx.*Switch to Astra/)
+  const garden = render(() => React.createElement(Landing, { design: "garden" }))
+  for (const { id, name } of plugins) {
+    assert.ok(garden.includes('for="plant-' + id + '"'))
+    assert.ok(garden.includes('aria-label="Show ' + name + ' in the field guide"'))
+    assert.ok(garden.includes('href="#pick-' + id + '"'))
+  }
+  const score = render(() => React.createElement(Landing, { design: "score" }))
+  assert.match(score, /Explore Claude Code/)
+  assert.match(score, /Claude Max A.*claude\/opus.*Active.*Claude Max B.*claude\/opus.*Ready.*gpt\/astra.*Ready.*gemini\/neon.*Ready/)
+  assert.match(score, /New session.*Simulate a limit.*Session 1 starts on Claude Max A/)
+  const cards = render(() => React.createElement(Landing, { design: "postcards" }))
+  assert.match(cards, /Turn 1 of 3/)
+  assert.match(cards, /noon\.webp.*dusk\.webp.*night\.webp/)
 })

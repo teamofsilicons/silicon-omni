@@ -1,0 +1,135 @@
+.meadow {
+  position: relative; isolation: isolate; overflow: clip; min-height: calc(100svh - var(--top));
+  display: grid; place-items: center; padding: 110px 0 calc(110px + 12svh);
+}
+.garden-title { position: relative; z-index: 2; text-align: center; width: min(48%, 43em); pointer-events: none; }
+.garden-title :is(h1,p,a) { pointer-events: auto; }
+.garden-title h1 { font-size: calc(clamp(45px, min(6.1vw, 9.4svh),88px) * min(1.12,var(--text-scale))); }
+.garden-title .intro { margin: 26px auto; max-width: 21em; line-height: 1.48; }
+.garden-bed {
+  width: min(100%, 2100px); height: min(55vw,calc(86svh * var(--picture-scale)),1040px);
+  position: absolute; left: 50%; translate: -50% 0; bottom: -1.6%; pointer-events: none;
+}
+.sprig {
+  position: absolute; bottom: 0; aspect-ratio: 650 / 1016; translate: -50% 0; rotate: var(--lean);
+  transform-origin: 50% 98%; animation: breeze 7.2s var(--phase) ease-in-out infinite;
+}
+.sprig:nth-child(2n) { animation-duration: 10s; }
+.sprig:nth-child(3n) { animation-duration: 5.4s; }
+.sprig img { display: block; width: 100%; height: 100%; user-select: none; }
+.sprig > a { position: absolute; inset: 7% 17% 54%; pointer-events: auto; border-radius: 50%; corner-shape: round; }
+.sprig.lupine > a { inset: 7% 15% 62% 55%; }
+.sprig a span {
+  position: absolute; top: 0; left: 50%; padding: 7px 12px; white-space: nowrap; border-radius: 9px;
+  background: white; box-shadow: 0 3px 16px #0002, 0 0 0 1px #0001; font-weight: 500;
+  color: var(--ink); font-size: 14px; display: flex; align-items: center; gap: 7px;
+  transition: transform .3s var(--ease-out), opacity .25s; opacity: 0; pointer-events: none;
+  transform: translate(-50%, -65%) rotate(calc(-1 * var(--lean)));
+}
+.sprig a:is(:hover,:focus-visible) span { opacity: 1; transform: translate(-50%, -110%) rotate(calc(-1 * var(--lean))); }
+.sprig.lupine a span { left: 12%; }
+@keyframes breeze {
+  0%,100% { transform: rotate(-1.65deg); }
+  35% { transform: rotate(1.1deg); }
+  58% { transform: rotate(.8deg); }
+  76% { transform: rotate(1.6deg); }
+}
+.butterfly {
+  position: absolute; left: 72%; top: 18%; width: clamp(72px, 8vw, 153px); aspect-ratio: 130/84;
+  perspective: 420px; animation: wander 14s ease-in-out infinite; rotate: -22deg;
+}
+.butterfly > svg, .wings { position: absolute; inset: 0; width: 100%; height: 100%; }
+.wings { transform-style: preserve-3d; }
+.wings i {
+  position: absolute; inset: 0 0 0 50%; transform-origin: left; animation: flutter 1.3s ease-in-out infinite;
+  background: url(/prints/wing.webp) center / contain no-repeat;
+}
+.wings i:first-child { left: 50%; scale: -1 1; }
+@keyframes flutter { 0%, 34%, 100% { transform: rotateY(-16deg); } 18%, 50% { transform: rotateY(-68deg); } 74% { transform: rotateY(-4deg); } }
+@keyframes wander {
+  0%,100% { transform: translate(0,0); }
+  28% { transform: translate(26%, -60%) rotate(27deg); }
+  56% { transform: translate(55%, 5%) rotate(8deg); }
+  80% { transform: translate(12%, 45%) rotate(-14deg); }
+}
+
+.field-guide { width: min(1160px,100% - 2 * var(--gutter)); margin: var(--breath) auto; }
+.field-guide > h2, .field-guide > p { text-align: center; }
+.field-guide > p { margin: 18px auto 0; max-width: 33em; }
+.field-guide > .garden-build { margin-top: calc(.5 * var(--breath)); font-size: var(--lede); }
+.species {
+  display: grid; grid-template-columns: 23% minmax(0,1fr); grid-template-rows: repeat(6,1fr); border: 0;
+  padding: 0; min-width: 0; gap: 0 7%; margin: calc(clamp(46px, 7vw, 96px) * var(--spacing)) auto 0;
+}
+.species legend, .species input { opacity: 0; position: absolute; pointer-events: none; width: 1px; height: 1px; overflow: hidden; }
+.species > label, .species > a {
+  grid-column: 1; display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  font-size: clamp(18px, 1.66vw, 25px); font-weight: 500; color: var(--text); letter-spacing: -.015em; border-bottom: 1px solid var(--border);
+  cursor: pointer; transition: color .2s; min-height: 56px;
+}
+.species > a { grid-row: 6; }
+.species > label:first-of-type { border-top: 1px solid var(--border); }
+.species > label svg { opacity: 0; transform: translateX(-6px); transition: .2s; }
+.species > input:checked + label svg, .species > label:hover svg { opacity: 1; transform: none; }
+.species > input:checked + label, .species > label:hover, .species > a:hover { text-decoration: none; color: var(--blue); }
+.species > input:not(:checked) + label + section { display: none; }
+.specimen {
+  grid-area: 1/2/7/3; display: grid; grid-template-columns: 39% minmax(0,1fr);
+  align-items: center; gap: 10%; animation: sprout .5s var(--ease-out);
+}
+.specimen > div:first-child { position: relative; width: 100%; height: min(34vw, 435px); mask-image: linear-gradient(black 88%,transparent); }
+.specimen img { width: 100%; height: 100%; object-fit: contain; }
+.specimen h3 { font-size: clamp(30px,2.85vw,44px); font-weight: 500; letter-spacing: -.025em; }
+.specimen p { font-size: clamp(16px,1.3vw,19px); line-height: 1.52; margin: 15px 0; }
+.specimen p:nth-of-type(2) { font-size: 15px; }
+.pick-command {
+  background: var(--surface-muted); display: flex; flex-wrap: wrap; align-items: center;
+  gap: 6px; padding: 5px 5px 5px 16px; justify-content: space-between; border-radius: 12px; margin: 22px 0;
+}
+.pick-command code { padding: 0; background: transparent; font-size: 14px; }
+@keyframes sprout { from { opacity: 0; transform: translateY(14px); } }
+.garden-letter { max-width: 800px; width: calc(100% - 2 * var(--gutter)); margin: 0 auto var(--breath); padding-top: calc(.25 * var(--breath)); }
+.garden-letter h2 { max-width: 14em; }
+.garden-letter .garden-extra { font-size: clamp(17px,1.45vw,21px); margin: 2em 0; padding: 1.7em 0; border-block: 1px solid var(--border); }
+.garden-letter p { font-size: calc(clamp(21px,2.3vw,33px) * var(--text-scale)); line-height: 1.44; font-weight: 450; letter-spacing: -.013em; margin: 1.2em 0; }
+
+@media (min-width: 1800px) {
+  .garden-bed { width: 100%; height: min(52vw, 89svh); }
+}
+@media (max-width: 990px) {
+  .garden-title { width: min(66%, 460px); }
+  .garden-title h1 { font-size: calc(min(7.8vw, 61px) * min(var(--text-scale),1.1)); }
+  .meadow { padding-bottom: calc(140px + 24vw); }
+  .garden-bed { height: min(65svh, 70vw); }
+  .butterfly { left: 69%; top: 30%; width: 8vw; }
+  .species { grid-template-columns: 100%; grid-template-rows: auto; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+  .species > label, .species > a {
+    border: 1px solid var(--border); padding: 0 12px; min-height: 38px; border-radius: 9px; font-size: 15px;
+  }
+  .species > input:checked + label { background: var(--blue-soft); border-color: var(--blue); }
+  .species > label svg { display: none; }
+  .specimen { order: 1; margin-top: 25px; gap: 6%; }
+  .specimen > div:first-child { height: 360px; }
+}
+@media (min-width: 641px) and (max-width: 1100px) {
+  .sprig.lupine { left: 85% !important; }
+  .sprig.lupine a span { left: -12%; }
+  .sprig.poppy a span { left: 66%; }
+}
+@media (max-width: 640px) {
+  .meadow { min-height: min(calc(100svh - var(--top)), 868px); padding: 52px var(--gutter) max(84vw, 41svh); }
+  .garden-title { width: 100%; }
+  .garden-title h1 { font-size: calc(clamp(36px, 11.3vw, 62px) * min(1.1,var(--text-scale))); }
+  .garden-title .intro { margin: 18px auto 22px; max-width: 21em; }
+  .garden-bed { bottom: -4px; height: calc(min(94vw,46svh) * min(1.06, var(--picture-scale))); }
+  .sprig { --lean: 0deg !important; }
+  .sprig.lupine { left: 79% !important; }
+  .sprig a span { display: none; }
+  .butterfly { left: 46%; top: 29%; width: 17vw; }
+  .field-guide h2 { max-width: 9em; margin-inline: auto; }
+  .species { gap: 6px; }
+  .species > label, .species > a { padding-inline: 9px; font-size: 14px; }
+  .specimen { grid-template-columns: 1fr; gap: 16px; margin-top: 16px; }
+  .specimen > div:first-child { height: 210px; }
+  .pick-command { font-size: 14px; }
+}

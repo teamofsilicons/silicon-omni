@@ -2,12 +2,11 @@ import type { Metadata } from "next"
 import { Chrome } from "./chrome"
 import "@teamofsilicons/silicon-ui/styles.css"
 import "./globals.css"
-import "./landing/landing.css"
-import "./landing/directions.css"
-import "./landing/review.css"
+import "./guides.css"
+import "./landing/shell.css"
 
-const title = "Silicon Omni — Switch coding agents in one conversation"
-const description = "Switch between Claude Code, Codex, Antigravity, OpenCode and Pi in one chat. Sign in remotely, route tasks across accounts or build your own plugin."
+const title = "Silicon Omni — One agent, many models"
+const description = "Connect your AI agent to the models, harnesses and subscriptions you choose. Omni tracks usage, rotates accounts and carries the conversation across models."
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://omni.teamofsilicons.com"),

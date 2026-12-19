@@ -1,10 +1,10 @@
 "use client"
 
 import { ButtonLink } from "@teamofsilicons/silicon-ui/button-link"
-import { ArrowUpRight, ArrowDownRight, List, X, GithubLogo } from "@phosphor-icons/react"
+import { ArrowUpRight, ArrowDownRight, GithubLogo } from "@phosphor-icons/react"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
-import { useEffect, useRef } from "react"
+import { MobileMenu } from "./components/MobileMenu"
 import { Mark } from "./mark"
 
 const links = [
@@ -26,8 +26,7 @@ function Wordmark() {
 export function Chrome({ children }: { children: React.ReactNode }) {
   const pathname = usePathname()
   const overview = pathname === "/" || pathname.startsWith("/preview/")
-  const menu = useRef<HTMLDetailsElement>(null)
-  useEffect(() => { menu.current?.removeAttribute("open") }, [pathname])
+  if (overview) return <>{children}</>
 
   const pages = links.map(([href, label]) => (
     <Link key={href} href={href} aria-current={
@@ -39,27 +38,14 @@ export function Chrome({ children }: { children: React.ReactNode }) {
   return (
     <>
       <a className="skip" href="#start">Skip to content</a>
-      <header className={overview ? "omni-bar review-header" : "omni-bar"}>
+      <header className="omni-bar">
         <div className="omni-wrap">
           <Wordmark />
           <nav aria-label="Primary">{pages}</nav>
           <div className="omni-actions">
             {github}
-            <ButtonLink href={overview ? "#get-started" : "/#get-started"} size="sm">Get started <ArrowDownRight aria-hidden size={15} /></ButtonLink>
-            <details ref={menu} onKeyDown={(event) => {
-              if (event.key === "Escape") {
-                menu.current?.removeAttribute("open")
-                menu.current?.querySelector("summary")?.focus()
-              }
-            }} onBlur={(event) => {
-              if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false
-            }}>
-              <summary aria-label="Navigation menu"><List size={23} /><X size={23} /></summary>
-              <nav aria-label="Mobile" onClick={() => menu.current?.removeAttribute("open")}>
-                {pages}
-                {github}
-              </nav>
-            </details>
+            <ButtonLink href="/#get-started" size="sm">Get started <ArrowDownRight aria-hidden size={15} /></ButtonLink>
+            <MobileMenu key={pathname}>{pages}{github}</MobileMenu>
           </div>
         </div>
       </header>

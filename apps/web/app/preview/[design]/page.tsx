@@ -9,5 +9,5 @@ export const generateStaticParams = () => designs.map(({ value }) => ({ design: 
 export default async function PreviewPage({ params }: { params: Promise<{ design: string }> }) {
   const { design } = await params
   if (!isDesign(design)) notFound()
-  return <Landing initialDesign={design} />
+  return <Landing design={design} />
 }

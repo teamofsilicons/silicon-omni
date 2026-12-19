@@ -1,3 +1,4 @@
+import { installer, sdkCheckout, sdkInstall } from "@/lib/omni-setup"
 import { UPSTREAM_CATEGORIES } from "@/lib/omni-data"
 
 export interface DocBlock {
@@ -24,7 +25,7 @@ export const DOC_SECTIONS: DocSection[] = [
     number: "01",
     title: "Quick start",
     summary:
-      "Run the local Omni daemon, connect your existing CLI/OAuth subscriptions, and open the embedded dashboard.",
+      "Connect your agent to Omni, choose a harness and sign in with a supported subscription.",
     blocks: [
       {
         type: "p",
@@ -33,7 +34,7 @@ export const DOC_SECTIONS: DocSection[] = [
       {
         type: "code",
         label: "Install Silicon Omni on macOS or Linux",
-        text: "curl -fsSL https://raw.githubusercontent.com/teamofsilicons/silicon-omni/main/scripts/install.sh | bash",
+        text: installer,
       },
       {
         type: "p",
@@ -60,7 +61,7 @@ omni daemon`,
       },
       {
         type: "p",
-        text: "Open http://127.0.0.1:4242 on this computer or run omni dashboard in another terminal. You can also use omni service install for a background user service instead of a foreground daemon.",
+        text: "Connect an ACP client with the command `omni acp` or use the TypeScript SDK. Check your route with `omni route resolve code`. Open http://127.0.0.1:4242 on this computer or run omni dashboard in another terminal. You can also use omni service install for a background user service instead of a foreground daemon.",
       },
       {
         type: "callout",
@@ -354,11 +355,17 @@ const supportsDeviceLogin = methods.some(
     number: "10",
     title: "TypeScript SDK",
     summary:
-      "Drop canonical routing, fallback chains, work categories, and live route resolution into any Node.js or TypeScript app.",
+      "Power a Node.js agent or app with Omni. Let it request a model by name or task, stream replies and change models between turns.",
     blocks: [
       {
+        type: "p",
+        text: "Use Node.js 20 or later. Run these commands in your project with Git and npm installed. The first step places a copy of the SDK next to your project. If you already have a copy, skip the clone and adjust the paths. Keep the generated .tgz file with your project.",
+      },
+      { type: "code", label: "Get the SDK source", text: sdkCheckout },
+      { type: "code", label: "Build and install the SDK", text: sdkInstall },
+      {
         type: "code",
-        label: "Install and use @teamofsilicons/omni-acp",
+        label: "Use @teamofsilicons/omni-acp",
         text: `import { OmniClient } from "@teamofsilicons/omni-acp"
 
 const omni = await OmniClient.connectSocket() // ~/.omni/omni.sock

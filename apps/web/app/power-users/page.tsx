@@ -2,12 +2,13 @@ import { ButtonLink } from "@teamofsilicons/silicon-ui/button-link"
 import type { Metadata } from "next"
 import Link from "next/link"
 import { ArrowLeft, ArrowRight } from "@phosphor-icons/react/dist/ssr"
+import { sdkCheckout, sdkInstall } from "@/lib/omni-setup"
 import { Commands } from "../landing/Commands"
 import { PluginGuide } from "./PluginGuide"
 import { Failover } from "./Failover"
 
 const title = "Power users — Silicon Omni"
-const description = "Create and publish your plugin, sign in on a remote server, manage subscriptions, try failover, route by task, fork sessions and integrate Omni with your editor or app."
+const description = "Connect your Silicon to Omni, create a plugin for your own harness, switch models, follow usage, sign in remotely and offer subscription sign-in in your app."
 export const metadata: Metadata = {
   title, description, openGraph: { title, description, siteName: "Silicon Omni", type: "website" },
 }
@@ -22,6 +23,45 @@ const { sessionId } = await omni.createSession({
 await omni.prompt(sessionId, "Review the checkout code.")
 omni.close()`
 
+const activity = `const stop = omni.onSessionUpdate(event => {
+  if (event.sessionId !== sessionId) return
+  const { sessionUpdate, content } = event.update
+  if (sessionUpdate === "agent_thought_chunk" && content?.text) {
+    showSummary(content.text)
+  }
+})
+try {
+  const turn = await omni.prompt(sessionId, "Review the changes.")
+  if (turn.usage) showUsage(turn.usage)
+} finally {
+  stop()
+}`
+
+const signIn = `async function signIn(
+  accountId: string,
+  openUrl: (url: string) => Promise<void>,
+  signal: AbortSignal,
+) {
+  const methods = await omni.authMethods("codex")
+  const login = methods.find(m =>
+    m.slot === "openai" && m.methodId === "oauth"
+  )
+  if (!login) throw new Error("Browser sign-in unavailable")
+
+  const step = await omni.authStart(
+    accountId, login.slot, login.methodId
+  )
+  if (step.kind === "done") return step.status
+  if (step.kind !== "oauth") {
+    await omni.authSubmit(accountId, step.step_id, { cancel: true })
+    throw new Error("Expected a browser sign-in")
+  }
+  const result = await omni.completeOAuthStep(
+    accountId, step, { openUrl, signal }
+  )
+  return result.status
+}`
+
 export default function PowerUsersPage() {
   return <div className="omni-site">
     <Failover />
@@ -32,12 +72,14 @@ export default function PowerUsersPage() {
         <a href="#create">Create your plugin</a>
         <a href="#remote-login">Remote login</a>
         <a href="#accounts">Accounts &amp; limits</a>
+        <a href="#activity">Session activity</a>
         <a href="#categories">Work categories</a>
         <a href="#fallback">Fallbacks</a>
         <a href="#pin">Account pinning</a>
         <a href="#fork">Session forks</a>
         <a href="#redirect">Model redirects</a>
-        <a href="#integrations">Editors &amp; SDK</a>
+        <a href="#integrations">Agents, editors &amp; SDK</a>
+        <a href="#subscription">Sign-in for apps</a>
       </nav>
       <div className="recipes">
         <PluginGuide />
@@ -74,6 +116,7 @@ export default function PowerUsersPage() {
             <span className="kicker">Multiple accounts</span>
             <h2>Can I use both subscriptions and see what’s left?</h2>
             <p>Create a separate local account for each subscription, even on the same plugin. Give each an unused name and sign in to each separately. This example adds a second Claude Code account with the plugin and its CLI already installed.</p>
+            <p>If both accounts have the same tier and offer the same model, ask for the model by name, like <code>claude/opus</code>. Omni uses round-robin to give each account a turn starting new sessions. It stays with that choice until you switch or the account fails. <Link href="#fallback">Add fallback models</Link> to give your agent more options.</p>
             <p>Run <code>omni limits</code> for all accounts or name one. Quota windows and reset times depend on what the provider reports. An empty result doesn’t mean unlimited usage.</p>
             <Link className="text-link" href="/docs#family-tiers">How Omni ranks account tiers <ArrowRight /></Link>
           </div>
@@ -81,6 +124,21 @@ export default function PowerUsersPage() {
             <Commands id="second-account" title="Check names and create an account" text={"omni account list\nomni account create studio --plugin claude-code"} />
             <Commands id="second-login" title="Sign in to the second subscription" text="omni auth login studio" />
             <Commands id="account-limits" title="Compare usage" text={"omni limits\nomni limits studio"} />
+          </div>
+        </section>
+
+        <section id="activity">
+          <div className="story">
+            <span className="kicker">Session activity</span>
+            <h2>How do I follow my agent’s work and change models?</h2>
+            <p>On the computer running Omni, open the <a href="http://127.0.0.1:4242">dashboard</a>. Check <strong>Overview</strong> for account limits. In <strong>Sessions</strong>, open a conversation to see tool calls, token usage and any thinking summaries the harness shares.</p>
+            <p>Between turns, use the model picker below the message box. Omni sends relevant conversation history and tool results to the provider you choose. It leaves out private reasoning. The transcript stays on the machine running Omni.</p>
+            <p>In an app, keep the same <code>sessionId</code> and call <code>setModel</code> with a model you can use. To display activity, supply your own <code>showSummary</code> and <code>showUsage</code> functions. The second example sends a prompt and may use your subscription.</p>
+            <Link className="text-link" href="#integrations">Connect an OmniClient <ArrowRight /></Link>
+          </div>
+          <div className="command-stack">
+            <Commands id="change-model" title="Switch an existing session to Astra" text={'await omni.setModel(sessionId, "gpt/astra")'} />
+            <Commands id="watch-session" title="TypeScript · Follow one turn" text={activity} />
           </div>
         </section>
 
@@ -154,14 +212,20 @@ export default function PowerUsersPage() {
 
         <section id="integrations">
           <div className="story">
-            <span className="kicker">Dashboard, editors &amp; SDK</span>
-            <h2>Can I use my routing rules from an editor or app?</h2>
+            <span className="kicker">Agents, editors &amp; SDK</span>
+            <h2>How do I connect my Silicon to Omni?</h2>
+            <p>Run Omni on the machine where your agent works. Your agent sends a request to Omni. Omni chooses an account and model from your route, then calls the harness through its <Link href="/plugins">plugin</Link>. You can also <Link href="#create">connect your own harness</Link>.</p>
             <p>Start <code>omni daemon</code> on your computer. In an Agent Client Protocol editor, add a custom agent with command <code>omni</code> and one argument, <code>acp</code>. The editor launches the process and speaks ACP over stdio.</p>
-            <p>For a Node.js app, connect to the same daemon using the <a href="https://github.com/teamofsilicons/silicon-omni/tree/main/sdk/ts">TypeScript SDK</a>. This example lists models and previews a route without prompting one.</p>
+            <p>In a Node.js agent or app, use the <a href="https://github.com/teamofsilicons/silicon-omni/tree/main/sdk/ts">TypeScript SDK</a> to connect to the same daemon. Preview the route without sending a prompt. Once you’ve checked which accounts can handle the task, <Link href="#fallback">create a session</Link> and <Link href="#activity">follow the work</Link>.</p>
             <p>Open the <a href="http://127.0.0.1:4242">local dashboard</a> on that computer. Use <strong>Requests</strong> to inspect activity and <strong>Sessions</strong> to continue a conversation.</p>
             <Link className="text-link" href="/docs#typescript-sdk">SDK guide <ArrowRight /></Link>
             <Link className="text-link" href="/docs#wire-protocol">ACP reference <ArrowRight /></Link>
           </div>
+          <div className="story">
+            <p>From your Node.js project, check out the SDK in a sibling directory. If you already have the repository, skip the clone and adjust the paths. Build the SDK and keep the resulting <code>.tgz</code> file with your project.</p>
+          </div>
+          <Commands id="sdk-source" title="Get the SDK source" text={sdkCheckout} />
+          <Commands id="sdk-install" title="Build and install the SDK" text={sdkInstall} />
           <Commands id="sdk-preview" title="TypeScript · Node.js 20+" text={`import { OmniClient } from "@teamofsilicons/omni-acp"
 
 const omni = await OmniClient.connectSocket()
@@ -172,6 +236,17 @@ try {
 } finally {
   omni.close()
 }`} />
+        </section>
+        <section id="subscription">
+          <div className="story">
+            <span className="kicker">Subscription sign-in</span>
+            <h2>Can people use their own subscription in my app?</h2>
+            <p>Yes, when the plugin supports it. For example, a desktop app can let someone sign in to Codex with their own OpenAI account. Their browser opens the provider’s page and Omni handles the return to the app.</p>
+            <p>Connect to <Link href="#integrations">the user’s Omni daemon</Link> and choose a Codex account they control. Call this function when they select sign-in. Pass the account ID, your app’s browser opener and a signal for cancellation. Check for <code>authenticated</code> before using that account.</p>
+            <p>Keep accounts separate. To use only the account the person selected, <Link href="#pin">pin the session to that account</Link>. Other plugins may use a device code or a form. Only offer methods the plugin reports.</p>
+            <Link className="text-link" href="/docs#remote-auth">Compare sign-in methods <ArrowRight /></Link>
+          </div>
+          <Commands id="app-login" title="Desktop app · Codex OAuth with a connected OmniClient" text={signIn} />
         </section>
       </div>
       <div className="back-row">
