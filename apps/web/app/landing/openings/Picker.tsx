@@ -2,33 +2,75 @@
 
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { useEffect, useState } from "react"
+import { useEffect, useLayoutEffect, useState } from "react"
 import { Popover, PopoverContent, PopoverTrigger } from "@teamofsilicons/silicon-ui/popover"
-import { ArrowLeft, ArrowRight, BookOpen, CaretUpDown, Clock, EnvelopeSimple, Flower, FlowerLotus, GitBranch, MoonStars, Path, PencilLine, SquaresFour, TextColumns, TextT, VinylRecord } from "@phosphor-icons/react"
-import { adjacentOpening, galleryPath, openingNumber, openingPath, openings, type Opening } from "./index"
+import {
+  ArrowLeft, ArrowRight, ArrowUp, ArrowDown, BookOpen, CaretUpDown, Clock, EnvelopeSimple, Flower, FlowerLotus,
+  GitBranch, MoonStars, Path, PencilLine, SquaresFour, TextColumns, TextT, VinylRecord, Balloon, House, Train,
+  Plugs, Robot, FlowerTulip, Waveform, PaperPlaneTilt, ListNumbers, Wallet, Images, Stack,
+} from "@phosphor-icons/react"
+import { galleryPath, openingNumber, openings } from "./index"
+import { collection, heroGallery, heroPath, type Intro, type Selection } from "../heroes"
 import "./picker.css"
 
 const symbols = {
   bloom: FlowerLotus, letter: EnvelopeSimple, verse: MoonStars, compose: PencilLine, hours: Clock,
   margins: TextColumns, fork: GitBranch, reel: VinylRecord, thread: Path, zoom: TextT,
+  kites: Balloon, cabin: House, express: Train, patch: Plugs, portrait: Robot,
+  pollen: FlowerTulip, signal: Waveform, airmail: PaperPlaneTilt, index: ListNumbers, wallet: Wallet,
 }
 
-type Selection = { selected: Opening; search: string }
+type Props = { selected: Selection; search: string }
+const atHero = () => {
+  const section = document.getElementById("hero")
+  return section && section.getBoundingClientRect().top < window.innerHeight * .5
+}
 
-// Keep comparison available when Shift + H hides the controls.
-export function OpeningKeys({ selected, search, hidden }: Selection & { hidden: boolean }) {
+// Keep comparison available when Shift + H hides the controls. Place a paired
+// preview at the same section the reader was comparing.
+export function OpeningKeys({ selected, search, hidden }: Props & { hidden: boolean }) {
   const router = useRouter()
+  const paired = selected.kind === "hero" && selected.intro
+  useLayoutEffect(() => {
+    if (!paired) return
+    const hero = document.getElementById("hero")!
+    const frame = hero.closest<HTMLElement>(".reading-window")!
+    const opening = frame.querySelector(".opening, .passage-text")!
+    const header = frame.querySelector(".edition-top")!
+    // The control bar, type settings and web font can all change the preceding
+    // section's height after the browser has already followed a #hero link.
+    let aligned = location.hash === "#hero"
+    let target = 0
+    const follow = () => {
+      target = frame.scrollTop + hero.getBoundingClientRect().top - header.getBoundingClientRect().bottom
+      if (aligned) frame.scrollTop = target
+    }
+    // A previous scroll event can fire between two quick slider updates. Compare
+    // it to the last measured destination, before the new layout is observed.
+    const scroll = () => { aligned = Math.abs(frame.scrollTop - target) < 2 }
+    follow()
+    const observer = new ResizeObserver(follow)
+    observer.observe(opening)
+    observer.observe(frame)
+    frame.addEventListener("scroll", scroll, { passive: true })
+    return () => {
+      observer.disconnect()
+      frame.removeEventListener("scroll", scroll)
+    }
+  }, [paired])
   useEffect(() => {
     function move(e: KeyboardEvent) {
       if (e.defaultPrevented || e.repeat || e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
       if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return
-      if (document.querySelector('dialog[open], [role="dialog"][data-state="open"], #sample-settings')) return
+      if (document.querySelector('dialog[open], [role="dialog"][data-state="open"], #sample-settings, details[open] nav')) return
       if (e.target instanceof HTMLElement && (e.target.isContentEditable ||
-        e.target.closest('input, textarea, select, [role=slider], [role=listbox], [role=tablist]'))) return
+        e.target.closest('input, textarea, select, [role=slider], [role=listbox], [role=tablist], [role=radiogroup]'))) return
       e.preventDefault()
-      const target = adjacentOpening(selected, e.key === "ArrowLeft" ? -1 : 1)
+      const { previous, next } = collection(selected)
+      const target = e.key === "ArrowLeft" ? previous : next
       const hide = hidden ? (search ? "&" : "?") + "controls=off" : ""
-      router.push(openingPath(target.id) + search + hide)
+      const hash = selected.kind === "hero" && selected.intro && atHero() ? "#hero" : ""
+      router.push(target.path + search + hide + hash)
     }
     window.addEventListener("keydown", move)
     return () => window.removeEventListener("keydown", move)
@@ -36,32 +78,69 @@ export function OpeningKeys({ selected, search, hidden }: Selection & { hidden: 
   return null
 }
 
-export function Picker({ selected, search }: Selection) {
+function Pair({ selected, search }: { selected: Extract<Selection, { kind: "hero" }>; search: string }) {
   const [open, show] = useState(false)
-  const index = openings.findIndex(item => item.id === selected)
-  const previous = adjacentOpening(selected, -1)
-  const next = adjacentOpening(selected, 1)
-  const href = (id: Opening) => openingPath(id) + search
-  return <nav className="opening-picker" aria-label="Opening styles">
-    <Link className="opening-overview" aria-label="View all ten openings" title="View all ten openings" href={galleryPath + search}>
-      <SquaresFour aria-hidden size={17} />
-    </Link>
-    <Link href={href(previous.id)} aria-label={"Previous opening, " + previous.name} title={previous.name + " (←)"} aria-keyshortcuts="ArrowLeft">
+  const id = selected.intro
+  const name = id === "passage" ? "Passage" : openings.find(item => item.id === id)?.name
+  function link(intro: Intro | undefined, label: string) {
+    const Symbol = intro === "passage" ? BookOpen : intro ? symbols[intro] : Images
+    return <Link key={label} href={heroPath(selected.id, intro) + search} onClick={() => show(false)}
+      aria-current={intro === id ? "page" : undefined} prefetch={false}><Symbol aria-hidden size={18} />{label}</Link>
+  }
+  return <Popover open={open} onOpenChange={show}>
+    <PopoverTrigger className="pair-switch" title="Pair with an opening" aria-label={"Pair with an opening" + (name ? ", " + name : "")}>
+      <Stack weight={id ? "fill" : "regular"} aria-hidden size={17} /><span>{name || "Pair"}</span>
+    </PopoverTrigger>
+    <PopoverContent className="opening-list pair-list" aria-label="Pair with an opening" side="top" sideOffset={12} collisionPadding={10}>
+      <div className="picker-title">Show before this hero</div>
+      <div className="picker-options">
+        {link(undefined, "Hero only")}{link("passage", "Passage")}
+        {openings.map(({ id, name }) => link(id, name))}
+      </div>
+      <div className="picker-originals"><Link href={galleryPath + search}><TextT size={16} aria-hidden />Compare openings</Link></div>
+    </PopoverContent>
+  </Popover>
+}
+
+export function Picker({ selected, search }: Props) {
+  const [open, show] = useState(false)
+  const [lower, setLower] = useState(false)
+  const { items, current, index, previous, next, gallery } = collection(selected)
+  const isHero = selected.kind === "hero"
+  const paired = isHero && selected.intro
+  const label = isHero ? "hero" : "opening"
+  useEffect(() => {
+    if (!paired) return
+    const frame = document.querySelector(".reading-window")!
+    const sync = () => setLower(Boolean(atHero()))
+    sync()
+    frame.addEventListener("scroll", sync, { passive: true })
+    window.addEventListener("resize", sync)
+    return () => {
+      frame.removeEventListener("scroll", sync)
+      window.removeEventListener("resize", sync)
+    }
+  }, [paired])
+  const suffix = search + (paired && lower ? "#hero" : "")
+  return <nav className="opening-picker" data-collection={selected.kind} aria-label={isHero ? "Hero styles" : "Opening styles"}>
+    <Link className="opening-overview" aria-label={"View all ten " + (isHero ? "heroes" : "openings")}
+      title="View all ten" href={gallery + search}><SquaresFour aria-hidden size={17} /></Link>
+    <Link href={previous.path + suffix} aria-label={"Previous " + label + ", " + previous.name} title={previous.name + " (←)"} aria-keyshortcuts="ArrowLeft">
       <ArrowLeft aria-hidden size={16} />
     </Link>
     <Popover open={open} onOpenChange={show}>
-      <PopoverTrigger className="opening-switch" title="See all ten openings" aria-label={openingNumber(index) + " / 10 " + openings[index].name + ", choose opening"}>
-        <span>{openingNumber(index)} / 10</span> {openings[index].name} <CaretUpDown aria-hidden size={14} />
+      <PopoverTrigger className="opening-switch" title="See all ten" aria-label={openingNumber(index) + " / 10 " + current.name + ", choose " + label}>
+        <span>{openingNumber(index)} / 10</span> {current.name} <CaretUpDown aria-hidden size={14} />
       </PopoverTrigger>
-      <PopoverContent className="opening-list" aria-label="Choose an opening" side="top" align="center" sideOffset={12}>
+      <PopoverContent className="opening-list" aria-label={isHero ? "Choose a hero" : "Choose an opening"} side="top" align="center" sideOffset={12} collisionPadding={10}>
         <div className="picker-title">
-          <Link href={galleryPath + search}><SquaresFour aria-hidden size={16} /> View all ten</Link>
+          <Link href={gallery + search}><SquaresFour aria-hidden size={16} /> View all ten</Link>
           <span>Use ← → to compare</span>
         </div>
         <div className="picker-options">
-          {openings.map(({ id, name, action }, i) => {
+          {items.map(({ id, name, action, path }, i) => {
             const Symbol = symbols[id]
-            return <Link key={id} href={href(id)} onClick={() => show(false)} aria-current={id === selected ? "page" : undefined} prefetch={false}>
+            return <Link key={id} href={path + suffix} onClick={() => show(false)} aria-current={id === selected.id ? "page" : undefined} prefetch={false}>
               <Symbol aria-hidden size={21} /><span>{name}<small>{action}</small></span>
               <span>{openingNumber(i)}</span>
             </Link>
@@ -70,11 +149,17 @@ export function Picker({ selected, search }: Selection) {
         <div className="picker-originals">
           <Link href={"/preview/passage" + search}><BookOpen aria-hidden /> Original Passage</Link>
           <Link href={"/preview/garden" + search}><Flower aria-hidden /> Garden</Link>
+          <Link href={(isHero ? galleryPath : heroGallery) + search}>
+            {isHero ? <TextT aria-hidden /> : <Images aria-hidden />}{isHero ? "Openings" : "Heroes"}
+          </Link>
         </div>
       </PopoverContent>
     </Popover>
-    <Link href={href(next.id)} aria-label={"Next opening, " + next.name} title={next.name + " (→)"} aria-keyshortcuts="ArrowRight">
+    <Link href={next.path + suffix} aria-label={"Next " + label + ", " + next.name} title={next.name + " (→)"} aria-keyshortcuts="ArrowRight">
       <ArrowRight aria-hidden size={16} />
     </Link>
+    {isHero && <Pair selected={selected} search={search} />}
+    {paired && <a className="pair-jump" href={lower ? "#start" : "#hero"} aria-label={lower ? "Back to opening" : "Go to hero"}
+      title={lower ? "Back to opening" : "Go to hero"}>{lower ? <ArrowUp aria-hidden /> : <ArrowDown aria-hidden />}</a>}
   </nav>
 }

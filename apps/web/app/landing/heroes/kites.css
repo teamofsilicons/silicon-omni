@@ -1,0 +1,73 @@
+[data-hero=kites] { display: flex; flex-direction: column; }
+.kite-sky {
+  display: flex; flex-direction: column; flex: 1; align-items: center; isolation: isolate; text-align: center;
+  background: linear-gradient(#fff 2%, #fff 28%,#f7fbff 54%,#d7efff 81%,#9cdcff);
+}
+.kite-copy { padding: var(--pad) 0 0; width: 89%; position: relative; z-index: 2; pointer-events: none; }
+.kite-copy h1 { font-size: calc(var(--size) * 1.01); }
+.kite-copy .hero-lede { text-wrap: balance; max-width: 28em; margin: calc(.93em * var(--spacing)) auto 0; }
+.kite-demo { margin-top: calc(1.45em * var(--spacing)); display: inline-flex; gap: 16px; align-items: center; pointer-events: auto; }
+.kite-demo b { font-weight: 550; }
+.kite-demo button { color: var(--ink); background: white; }
+.kite-world { width: 100%; flex: 1; min-height: clamp(421px,65svh,780px); z-index: 1; position: relative; margin-top: max(-32svh, -350px); }
+.kite-fields { position: absolute; left: 50%; bottom: 0; translate: -50% 0; height: 41%; width: 100%; max-width: none; }
+.kite-lines { position: absolute; inset: 0; width: 100%; height: 100%; }
+.kite-lines path { transition: stroke .42s, opacity .42s; }
+@media(min-width:1051px) { .kite-lines path:not([data-view=wide]) { display: none; } }
+@media(min-width:821px) and (max-width:1050px) { .kite-lines path:not([data-view=mid]) { display: none; } }
+@media(max-width:820px) { .kite-lines path:not([data-view=phone]) { display: none; } }
+.kite-birds { position: absolute; left: 23%; width: 11%; top: 60%; animation: kite-birds 17s ease-in-out alternate infinite; }
+.kite-birds path { animation: wing-beat 2s ease-in-out infinite; transform-origin: 50% 50%; }
+.kite-world button { position: absolute; translate: -50% -50%; display: flex; align-items: center; justify-content: center; }
+.kite-world .kite-button {
+  --span: clamp(74px,min(10vw,16svh),186px);
+  left: var(--x); top: var(--y); width: calc(var(--span) * var(--scale)); aspect-ratio: 140/177; border-radius: 40%;
+  transition: scale .6s var(--ease-spring), filter .4s; -webkit-user-select: none;
+}
+.kite-button:nth-of-type(2) { --span: clamp(58px,min(6.9vw,11svh),126px); }
+@media(min-width:1051px) and (max-width:1160px) {
+  .kite-demo { flex-direction:column; gap:9px; }
+}
+.kite-button:nth-of-type(3) { --span: clamp(70px,min(8.9vw,14svh),145px); }
+.kite-button svg {
+  width: 100%; height: auto; overflow: visible; rotate: var(--tilt); animation: kite-wind 6.1s ease-in-out var(--lag) infinite alternate;
+  transform-origin: 50% 50%; filter: drop-shadow(0 8px 12px #1b4d9c13);
+}
+.kite-tail { transform-origin: 70px 173px; animation: kite-tail 4.7s ease-in-out var(--lag) infinite alternate; }
+.kite-button[aria-pressed=false] { scale: .82; }
+.kite-button[aria-pressed=true]:is(:focus-visible,:hover), .kite-button:is(:focus-visible,:hover) { scale: 1.08; }
+.kite-button span {
+  position: absolute; top: 50%; left: 50%; translate: -50% -50%; font-size: 14px; font-weight: 540;
+  padding: 3px 9px; background: #fffe; color: var(--ink); border-radius: 8px; box-shadow: 0 2px 6px #001b4722;
+  opacity: 0; transition: opacity .22s;
+}
+.kite-button:is(:focus-visible,:hover) span { opacity: 1; }
+.kite-world .kite-scout { width: calc(clamp(72px,7.5vw,135px) * var(--scale)); left: 50%; top: 87%; border-radius: 40%; }
+.kite-scout img {
+  width: 100%; height: auto; animation: kite-float 3.7s ease-in-out infinite;
+  filter: drop-shadow(0 10px 12px #174f5666); transition: scale .5s var(--ease-spring);
+}
+.kite-scout:is(:hover,:focus-visible) img { scale: 1.15; }
+@keyframes kite-birds { to { transform: translate(27%,-70%); } }
+@keyframes wing-beat { 50% { scale: 1 .88; } }
+@keyframes kite-wind { from { transform: rotate(-7deg) translate(1%,-3%); } to { transform: rotate(9deg) translate(-4%,7%); } }
+@keyframes kite-float { 50% { transform: translateY(-10%) rotate(6deg); } }
+@keyframes kite-tail { from { transform: rotate(15deg); } to { transform: rotate(-25deg); } }
+@media(max-width:1050px) {
+  .kite-demo { flex-direction: column; gap: 9px; }
+  .kite-world { margin-top: -23svh; min-height: clamp(455px,61svh,650px); }
+  .kite-button:nth-of-type(2) { --x: 75% !important; }
+}
+@media(max-width:820px) {
+  .kite-world { margin-top: 12px; min-height: max(270px, 34svh); max-height: none; }
+  .kite-fields { width: max(145%, 720px); height: 45%; }
+  .kite-world .kite-button { --span: clamp(53px, 12.5vw, 84px); }
+  .kite-button:nth-of-type(2) { --span: clamp(43px, 9vw, 66px); --x: 65% !important; --y: 40% !important; }
+  .kite-world .kite-scout { width: calc(61px * var(--scale)); top: 85%; }
+  .kite-birds { left: 27%; top: 41%; }
+}
+@media(max-width:500px) {
+  .kite-copy h1 { font-size: min(11vw, var(--size)); }
+  .kite-demo { margin-top: 18px; }
+  .kite-world { min-height: max(255px, 29svh); }
+}

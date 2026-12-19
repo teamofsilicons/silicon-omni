@@ -24,7 +24,7 @@ const notes = [
   ["forks", "Can we take an idea in two directions?", "Fork a session where you want to try something different. Both sessions start from the same history. You and your Silicon can follow each approach independently.", "/power-users#fork", "Try a session fork"],
 ] as const
 
-export function Passage({ children }: { children?: ReactNode }) {
+export function Passage({ children, hero }: { children?: ReactNode; hero?: ReactNode }) {
   return <article className="passage">
     <Reading>
       {children ?? <div className="passage-text">
@@ -49,7 +49,7 @@ export function Passage({ children }: { children?: ReactNode }) {
           <Ink>to give our agents that freedom. We choose which models and accounts they can use. Omni carries our conversation from one to the next.</Ink>
         </p>
       </div>}
-      <div className="passage-reveal">
+      {hero ?? <div className="passage-reveal">
         <div className="passage-stage">
           <div className="passage-title">
             <h1>One Silicon.<br /><span className="accent">Many models.</span></h1>
@@ -69,7 +69,7 @@ export function Passage({ children }: { children?: ReactNode }) {
               <i key={color} style={{ borderColor: color }} />)}
           </div>
         </div>
-      </div>
+      </div>}
     </Reading>
     <Session />
     <section className="passage-notes">

@@ -9,6 +9,8 @@
 .opening-gallery a:is(:hover, :focus-visible) { text-decoration: none; color: var(--blue); }
 .opening-gallery nav { color: var(--text); font-size: 14px; gap: 20px; font-weight: 460; }
 .opening-gallery header a { min-height: 36px; }
+.opening-gallery .gallery-other { color: var(--blue); }
+@media (max-width: 380px) { .opening-gallery header nav a:last-child { display: none; } }
 .gallery-intro { margin: clamp(36px, 6.6vw, 96px) 0 clamp(27px, 3vw, 45px); }
 .gallery-intro h1 {
   font: 530 clamp(38px, 5.1vw, 78px)/1.05 var(--sans); letter-spacing: -.054em;
@@ -19,6 +21,7 @@
   font: 470 .81em var(--sans); font-variation-settings: "ROND" 20; display: inline-block; vertical-align: .05em;
   padding: .08em .42em; border-radius: 6px; border: 1px solid var(--line-2); background: white;
 }
+.gallery-intro kbd svg { display:inline; vertical-align:-.13em; width:1.1em; height:1.1em; }
 .opening-gallery ol {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(22px, 3vw, 46px) clamp(18px, 2.7vw, 44px);
   list-style: none; margin: 0; padding: 0;

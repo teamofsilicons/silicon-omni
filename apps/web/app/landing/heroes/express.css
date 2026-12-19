@@ -1,0 +1,74 @@
+[data-hero=express] { display: flex; background: #0b1d45; color: white; }
+.rail-pass {
+  flex: 1; position: relative; isolation: isolate; text-align: center; color: white;
+  padding: var(--pad) var(--gutter) max(33svh,205px);
+  background: url(/heroes/art/pass.webp) center bottom / 100% 100% no-repeat;
+}
+.rail-pass::before {
+  content: ""; position: absolute; inset: 0; z-index: -2;
+  background: radial-gradient(ellipse 40% 47% at 50% 38%, #081538a6 30%,transparent);
+}
+.rail-pass h1 { font-size: calc(var(--size) * .93); text-shadow: 0 2px 13px #071d4855; }
+.rail-pass .hero-lede { color: #ecf4ff; margin: calc(1em * var(--spacing)) auto 0; max-width: 31em; text-wrap: balance; font-size: calc(.92 * var(--copy)); }
+.rail-control { display: inline-flex; gap: 8px; margin-top: calc(1.65em * var(--spacing)); }
+.rail-control button:first-child { color: #17254e; background: #fff; border-color: transparent; }
+.rail-control button:first-child:hover { background: #e4edff; }
+.rail-control .rail-play { display: grid; place-items: center; color: #fff; width: 42px; border: 1px solid #c0d7ff9c; border-radius: 7px; }
+.rail-play:hover { background: #ffffff22; }
+.rail-control button:focus-visible { outline-color: white; }
+.rail-status { margin: calc(1.25em * var(--spacing)) auto 0; min-height: 1.5em; color: #e6f0ff; }
+.rail-status span { display: inline-block; }
+.rail-status b { color: white; font-weight: 540; margin-right: .65em; }
+.rail-status b::before { content: ""; display:inline-block; width:7px; height:7px; border-radius:100%; background:#87ffc7; margin-right:.5em; vertical-align:.1em; box-shadow: 0 0 12px #6affe4; }
+.rail-status[data-out=true] b::before { background:#ffaf69; box-shadow:0 0 12px #ffa622; }
+.rail-scene { position: absolute; inset: 0; z-index: -1; pointer-events: none; }
+.rail-moon, .rail-smoke i, .rail-status b::before { corner-shape: round; }
+.rail-moon {
+  position: absolute; top: 11%; right: 12%; width: clamp(56px,7vw,145px); aspect-ratio: 1; border-radius: 100%;
+  background: #fff8d5; mask: radial-gradient(circle at 69% 39%, #0000 45%, #000 46%); rotate: 12deg;
+}
+.rail-train {
+  position: absolute; right: 14%; bottom: 14.8%; width: calc(min(63vw,110svh,1290px) * var(--scale));
+  animation: express-run 19s ease-in-out alternate infinite;
+}
+.rail-train img { display: block; width: 100%; height: auto; }
+.rail-light {
+  position: absolute; left: 96.4%; top: 6%; width: 28%; height: 75%;
+  background: linear-gradient(90deg, #fffdb9, #ffb23866, transparent);
+  clip-path: polygon(0 44%, 100% 0,100% 100%,0 56%);
+}
+.rail-smoke { position: absolute; top: -7%; left: 94%; width: 4%; aspect-ratio: 1; }
+.rail-smoke i { position: absolute; inset: 0; border-radius: 100%; background:#f0edee; opacity: 0; animation: rail-steam 2.76s linear infinite; }
+.rail-bridge { position: absolute; left: 0; top: 85%; min-width: calc(100% + 221px); max-width: none; animation: rail-slide 1.6s linear infinite; }
+.rail-scene[data-halt=true] :is(.rail-train,.rail-bridge) { animation-play-state: paused; }
+.rail-scene[data-halt=true] .rail-smoke { opacity: 0; transition: opacity .7s; }
+@keyframes rail-steam {
+  0% { transform: translate(-50%,-25%) scale(.46); opacity: .86; }
+  29% { transform: translate(-180%,-155%) scale(1.18); opacity:.54; }
+  100% { transform: translate(-1000%,calc(-260% + var(--wind))) scale(2.68); opacity:0; }
+}
+@keyframes rail-slide { to { transform: translateX(-220px); } }
+@keyframes express-run { from { transform: translateX(-17%); } to { transform: translateX(12%); } }
+@media(max-width:1100px) {
+  .rail-pass { background-size: max(112%, 145svh) 100%; }
+  .rail-status b { display: block; margin: 0 0 4px; }
+   .rail-moon { right: 6%; width: 6vw; }
+  .rail-train { right: 12%; width: calc(74vw * var(--scale)); }
+}
+@media(max-width:820px) {
+  .rail-pass { background-size: max(130%, 92svh) 100%; padding: calc(1.25 * var(--pad)) 20px max(230px,29svh); }
+  .rail-scene { background: linear-gradient(#0817382b 12%, #0b215692 54%,transparent 70%); }
+  .rail-pass .hero-lede { max-width: 24em; font-size: var(--copy); }
+  .rail-train { right: 7%; width: calc(105vw * var(--scale)); animation-name: express-close; bottom: 15.9%; }
+  .rail-bridge { top: 84%; }
+   .rail-moon { right: 11%; width: 38px; top: auto; bottom: 36%; }
+  .rail-status { font-size: 14px; }
+  @keyframes express-close { from { transform: translateX(-14%); } to { transform: translateX(4%); } }
+}
+@media(max-width:560px) {
+  .rail-pass h1 { font-size: min(9.5vw, var(--size)); }
+  .rail-train { width: calc(135vw * var(--scale)); }
+}
+@media(max-width:820px) and (max-height:720px) {
+  .rail-pass { padding-bottom:max(198px,29svh); }
+}

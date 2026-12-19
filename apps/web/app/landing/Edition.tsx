@@ -11,7 +11,8 @@ import { MobileMenu } from "../components/MobileMenu"
 import { Mark } from "../mark"
 import { defaults, designs, dimensions, previewURL, readSettings, type Design, type Settings } from "./designs"
 import { repository } from "./product"
-import { galleryPath, type Opening } from "./openings"
+import { galleryPath } from "./openings"
+import type { Selection } from "./heroes"
 import { OpeningKeys, Picker } from "./openings/Picker"
 
 const links = [
@@ -37,7 +38,7 @@ export function Navigation() {
 const icons = { passage: BookOpen, postcards: Images, atlas: GlobeHemisphereWest, score: Waveform, garden: Flower }
 const percent = (v: number) => v + "%"
 
-export function Edition({ design, opening, children }: { design: Design; opening?: Opening; children: ReactNode }) {
+export function Edition({ design, preview, children }: { design: Design; preview?: Selection; children: ReactNode }) {
   const [prefs, setPrefs] = useState<Settings>(defaults)
   const [url, setUrl] = useState<URL>()
   const [reduce, setReduce] = useState(false)
@@ -67,7 +68,7 @@ export function Edition({ design, opening, children }: { design: Design; opening
         trigger.current.focus()
       }
       if (!e.shiftKey || document.querySelector('dialog[open], [role="dialog"][data-state="open"]')) return
-      if (e.target instanceof HTMLElement && (e.target.isContentEditable || e.target.closest("input,textarea,select,[role=textbox]"))) return
+      if (e.target instanceof HTMLElement && (e.target.isContentEditable || e.target.closest("input:not([type=range]),textarea,select,[role=textbox]"))) return
       if (e.key.toLowerCase() === "h") {
         e.preventDefault()
         setOpen(false)
@@ -92,6 +93,7 @@ export function Edition({ design, opening, children }: { design: Design; opening
     setPrefs(next)
     const changed = previewURL(new URL(location.href), design, next)
     changed.pathname = location.pathname
+    if (state !== "hidden") changed.searchParams.delete("controls")
     window.history.replaceState(null, "", changed)
     setUrl(changed)
   }
@@ -102,13 +104,13 @@ export function Edition({ design, opening, children }: { design: Design; opening
   const style = { "--text-scale": prefs.type / 100, "--picture-scale": prefs.art / 100, "--spacing": prefs.space / 100 } as CSSProperties
   return <div className="edition" data-design={design} data-motion={enabled ? "on" : "off"} style={style}>
     <Motion.Provider value={Boolean(enabled && url)}>
-      {opening ? <div className="reading-window">{children}</div> : children}
+      {preview ? <div className="reading-window">{children}</div> : children}
     </Motion.Provider>
-    {url && opening && <OpeningKeys selected={opening} search={query} hidden={state === "hidden"} />}
+    {url && preview && <OpeningKeys selected={preview} search={query} hidden={state === "hidden"} />}
     {url && state !== "hidden" && <div ref={dock} className="sample-tools" data-state={state}>
       {state === "small" ? <Button variant="secondary" size="sm" aria-label="Show design controls" onClick={() => show("normal")}><SlidersHorizontal aria-hidden size={18} /></Button> :
       <>
-        {opening ? <Picker selected={opening} search={query} /> : <nav className="sample-choices" aria-label="Landing page designs">
+        {preview ? <Picker selected={preview} search={query} /> : <nav className="sample-choices" aria-label="Landing page designs">
           {designs.map(({ value, label }) => {
             const Icon = icons[value]
             const link = previewURL(url, value, prefs)
@@ -128,7 +130,7 @@ export function Edition({ design, opening, children }: { design: Design; opening
         <Button size="sm" variant="ghost" title="Hide controls (Shift + H)" aria-label="Hide controls (Shift + H)" aria-keyshortcuts="Shift+H"
           onClick={() => { setOpen(false); show("small") }}><EyeSlash aria-hidden size={17} /></Button>
         {open && <section id="sample-settings" aria-label="Design settings">
-          {dimensions.map(({ key, label, min, max }) => <Slider key={key} min={min} max={max} label={opening && key === "type" ? "Text size" : label}
+          {dimensions.map(({ key, label, min, max }) => <Slider key={key} min={min} max={max} label={preview?.kind === "opening" && key === "type" ? "Text size" : label}
             format={percent} step={5} value={prefs[key]} onValueChange={v => apply({ ...prefs, [key]: v })} />)}
           <Switch checked={enabled} label={reduce ? "Reduced motion on this device" : "Motion"} disabled={reduce}
             onCheckedChange={motion => apply({ ...prefs, motion })} />

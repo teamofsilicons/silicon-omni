@@ -10,7 +10,10 @@ import { sdkCheckout, sdkInstall } from "../lib/omni-setup"
 import { DOC_SECTIONS } from "../app/docs/content"
 import { Landing } from "../app/landing/Landing"
 import { defaults, designs, isDesign, previewURL, readSettings } from "../app/landing/designs"
-import { adjacentOpening, openingNumber, openingPath, openings } from "../app/landing/openings"
+import { openingNumber, openingPath, openings } from "../app/landing/openings"
+import { collection, heroes, heroPath } from "../app/landing/heroes"
+import HeroGallery from "../app/preview/heroes/page"
+import HeroPage, { generateStaticParams as heroParams, generateMetadata as heroMetadata } from "../app/preview/heroes/[...variant]/page"
 import Gallery from "../app/preview/openings/page"
 import OpeningPage, { generateMetadata, generateStaticParams } from "../app/preview/openings/[opening]/page"
 import PowerUsersPage from "../app/power-users/page"
@@ -237,8 +240,9 @@ test("the gallery and circular navigator cover the same ten openings", () => {
     assert.ok(existsSync("public" + thumbnail), thumbnail)
     const link = html.split('href="' + openingPath(id) + '"')[1]?.split("</a>")[0]
     for (const part of [thumbnail, name, action, openingNumber(i)]) assert.ok(link?.includes(part), part)
-    assert.equal(adjacentOpening(id, 1), openings[(i + 1) % openings.length])
-    assert.equal(adjacentOpening(id, -1), openings.at(i - 1))
+    const { next, previous } = collection({ kind: "opening", id })
+    assert.equal(next.id, openings[(i + 1) % openings.length].id)
+    assert.equal(previous.id, openings.at(i - 1)!.id)
   }
 })
 
@@ -268,4 +272,59 @@ test("only the opening changes, with one readable first state and the same Passa
     assert.match(html, /id="agent-prompt"/)
   }
   await assert.rejects(OpeningPage({ params: Promise.resolve({ opening: "missing" }) }), /404/)
+})
+
+const heroProps = (...variant: string[]) => ({ params: Promise.resolve({ variant }) })
+
+test("ten different interactive heroes have previews and wrap in both directions", async () => {
+  const gallery = render(HeroGallery)
+  assert.equal(heroes.length, 10)
+  assert.equal(new Set(heroes.map(h => h.id)).size, 10)
+  assert.deepEqual(heroParams(), heroes.map(({ id }) => ({ variant: [id] })))
+  const titles = new Set()
+  for (const [i, { id, name, action }] of heroes.entries()) {
+    const href = heroPath(id)
+    const card = gallery.split('href="' + href + '"')[1]?.split("</a>")[0]
+    const thumbnail = "/heroes/" + id + ".webp"
+    assert.ok(existsSync("public" + thumbnail), thumbnail)
+    for (const part of [name, action, openingNumber(i), thumbnail]) assert.ok(card?.includes(part), part)
+    const props = heroProps(id)
+    const meta = await heroMetadata(props)
+    assert.deepEqual(meta.robots, { index: false, follow: false })
+    assert.ok(String(meta.title).includes(name))
+    const page = await HeroPage(props)
+    const html = render(() => page)
+    const body = html.split('data-hero="' + id + '"')[1]?.split('class="passage-session"')[0]
+    assert.match(body, /<button/)
+    assert.doesNotMatch(html, /class="passage-text"|data-opening=|class="passage-reveal"/)
+    assert.equal(html.match(/<h1>/g)?.length, 1)
+    titles.add(body.match(/<h1>(.*?)<\/h1>/)![1])
+    for (const [, src] of body.matchAll(/<img[^>]* src="(\/[^"]+)"/g)) assert.ok(existsSync("public" + src), src)
+    const nav = collection({ kind: "hero", id })
+    assert.equal(nav.current.path, href)
+    assert.equal(nav.previous.id, heroes.at(i - 1)!.id)
+    assert.equal(nav.next.id, heroes[(i+1) % heroes.length].id)
+  }
+  assert.equal(titles.size, 10)
+  for (const path of [["missing"], ["cabin", "missing"], ["index", "bloom", "extra"]]) {
+    await assert.rejects(HeroPage(heroProps(...path)), /404/)
+  }
+})
+
+test("each opening can precede each hero without changing the session, setup or agent instructions", async () => {
+  const after = (html: string) => html.split('class="passage-session"')[1].split("</footer>")[0]
+  const tail = after(render(HomePage))
+  assert.ok(tail.includes('id="agent-prompt"'))
+  for (const { id } of heroes) {
+    for (const intro of ["passage" as const, ...openings.map(o => o.id)]) {
+      const page = await HeroPage(heroProps(id, intro))
+      const html = render(() => page)
+      const [before, body] = html.split('data-hero="' + id + '"')
+      assert.ok(body && before.includes(intro === "passage" ? 'class="passage-text"' : 'data-opening="' + intro + '"'))
+      assert.equal(html.match(/<h1>/g)?.length, 1)
+      assert.ok(after(html) === tail, id + " after " + intro)
+      const { next, previous } = collection({ kind:"hero", id, intro })
+      assert.ok([previous,next].every(item => item.path.endsWith("/" + intro)))
+    }
+  }
 })

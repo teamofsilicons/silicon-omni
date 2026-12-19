@@ -1,0 +1,67 @@
+/* One frame, including on paired previews. Each hero owns its composition. */
+html:has(.reading-window) { scroll-behavior: auto; }
+.omni-hero:target { scroll-margin-block-start: 0; }
+.reading-window:has(.omni-hero) { scroll-padding-block-start: var(--top); }
+.reading-window:has(.omni-hero) .passage-text { padding-bottom: calc(12svh * var(--spacing)); }
+.reading-window:has(.omni-hero) .edition-top {
+  --nav-pad: calc((var(--top) - 38px) / 2);
+  padding-block: max(var(--nav-pad), env(safe-area-inset-top)) var(--nav-pad);
+}
+.reading-window:has(.omni-hero) .edition-top::after { height: 0; }
+.omni-hero {
+  --height: calc(100svh - var(--top) - var(--dock-height));
+  --measure: min(1290px, 100% - 2 * var(--gutter));
+  --size: calc(clamp(52px, min(6.25vw, 10.5svh), 102px) * var(--text-scale));
+  --small: clamp(14px, 1.1vw, 17px);
+  --copy: clamp(18px, min(1.72vw, 2.9svh), 25px);
+  --pad: calc(clamp(40px, 7.3svh, 94px) * var(--spacing));
+  --scale: var(--picture-scale);
+  min-height: var(--height); position: relative; overflow: clip; isolation: isolate;
+  color: var(--ink); font-size: var(--small); line-height: 1.4; letter-spacing: -.01em;
+}
+.omni-hero:focus { outline: none; }
+.omni-hero h1 { color: inherit; font-size: var(--size); line-height: 1.015; letter-spacing: -.045em; font-weight: 525; }
+.omni-hero h1 em { font-style: normal; color: var(--blue); }
+.omni-hero .hero-lede {
+  font-size: var(--copy); letter-spacing: -.015em; line-height: 1.4;
+  color: var(--text); text-wrap: pretty; margin-top: calc(1.15em * var(--spacing));
+}
+:where(.omni-hero) button:where(:not([data-variant])) {
+  border: 0; padding: 0; color: inherit; background: none; border-radius: 0;
+  font: inherit; letter-spacing: inherit; -webkit-tap-highlight-color: transparent;
+}
+.omni-hero :where(button, a, input):focus-visible { outline: 2px solid var(--blue); outline-offset: 4px; }
+.omni-hero img, .omni-hero svg { user-select: none; -webkit-user-drag: none; }
+.omni-hero :where(button, a, input) { touch-action: manipulation; }
+.omni-hero :is(button, a)[data-variant] { font-weight: 500; }
+.omni-hero .hero-text-link {
+  display: inline-flex; align-items: center; gap: 7px; font-weight: 500; min-height: 38px;
+  color: var(--blue); font-size: var(--small); letter-spacing: -.01em;
+}
+.omni-hero .hero-text-link:is(:hover,:focus-visible) { text-decoration: underline; text-underline-offset: .2em; }
+.hero-arrive { animation: hero-in .42s var(--ease-out) both; }
+@keyframes hero-in { from { transform: translateY(6px); opacity: .3; } }
+@media (max-width: 820px) {
+  .omni-hero {
+    --size: calc(clamp(42px,10.3vw,70px) * min(var(--text-scale),1.11));
+    --pad: calc(clamp(32px, 6.2svh, 68px) * var(--spacing));
+    --copy: clamp(17px,4.6vw,21px); --scale: clamp(.82, var(--picture-scale), 1.1);
+  }
+}
+@media (min-width: 821px) and (max-height: 820px) {
+  .omni-hero { --pad: calc(clamp(24px,4.4svh,36px) * var(--spacing)); }
+  [data-hero=airmail] { --pad: max(33px,calc(4svh * var(--spacing))); }
+}
+@media (max-width: 820px) {
+  [data-hero=cabin], [data-hero=patch] { --pad: calc(clamp(22px,3.7svh,40px) * var(--spacing)); }
+}
+@media (max-height: 760px) and (max-width: 820px) {
+  .omni-hero { --pad: calc(3.65svh * var(--spacing)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .omni-hero *, .omni-hero *::before, .omni-hero *::after { transition: none !important; animation: none !important; }
+}
+@media (scripting: none) {
+  .omni-hero [data-js] { display: none !important; }
+  .omni-hero button { pointer-events: none; }
+}

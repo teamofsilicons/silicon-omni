@@ -1,4 +1,4 @@
-/** Each opening replaces the essay in Passage and ends at the same koi scene. */
+/** Each opening can run before the original Passage scene or any hero preview. */
 export const openings = [
   { id: "bloom", name: "Bloom", action: "Open the flowers" },
   { id: "letter", name: "Letter", action: "Turn the page" },
@@ -16,7 +16,3 @@ export type Opening = typeof openings[number]["id"]
 export const galleryPath = "/preview/openings"
 export const openingPath = (opening: Opening) => galleryPath + "/" + opening
 export const openingNumber = (index: number) => String(index + 1).padStart(2, "0")
-export function adjacentOpening(id: Opening, direction: 1 | -1) {
-  const index = openings.findIndex(item => item.id === id)
-  return openings[(index + direction + openings.length) % openings.length]
-}

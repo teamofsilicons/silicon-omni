@@ -16,10 +16,11 @@ export function Reading({ children }: { children: ReactNode }) {
     const scrollY = () => viewport?.scrollTop ?? window.scrollY
     const container = viewport ?? window
     const words = Array.from(area.querySelectorAll<HTMLElement>("[data-ink]"))
-    const essay = area.querySelector<HTMLElement>(".passage-text, .opening")!
-    const track = area.querySelector<HTMLElement>(".passage-reveal")!
-    const stage = area.querySelector<HTMLElement>(".passage-stage")!
-    const rings = Array.from(stage.querySelectorAll<HTMLElement>(".passage-rings i"))
+    const essay = area.querySelector<HTMLElement>(".passage-text, .opening")
+    const track = area.querySelector<HTMLElement>(".passage-reveal")
+    const stage = area.querySelector<HTMLElement>(".passage-stage")
+    if (!essay) return
+    const rings = Array.from(stage?.querySelectorAll<HTMLElement>(".passage-rings i") ?? [])
     let frame = 0
     let height = 0
     let top = 0
@@ -31,13 +32,15 @@ export function Reading({ children }: { children: ReactNode }) {
 
     // Read positions once after the font or viewport changes. Native scrolling is
     // never captured and only the handful of words on the reading line repaint.
-    function measure() {
+    const measure = () => {
       height = viewport?.clientHeight ?? window.innerHeight
       const bounds = essay.getBoundingClientRect()
-      top = track.getBoundingClientRect().top + scrollY()
-      extent = Math.max(1, track.offsetHeight - stage.offsetHeight)
       start = bounds.top + scrollY()
-      size = Math.hypot(window.innerWidth, stage.offsetHeight) / 300
+      if (track && stage) {
+        top = track.getBoundingClientRect().top + scrollY()
+        extent = Math.max(1, track.offsetHeight - stage.offsetHeight)
+        size = Math.hypot(window.innerWidth, stage.offsetHeight) / 300
+      }
       steps = words.map(w => {
         const box = w.getBoundingClientRect()
         return box.top - bounds.top + (box.left - bounds.left) * (box.height * 1.18 / bounds.width)
@@ -45,7 +48,7 @@ export function Reading({ children }: { children: ReactNode }) {
       last = -1
       schedule()
     }
-    function paint() {
+    const paint = () => {
       frame = 0
       const y = scrollY()
       const line = y - start + height * .405
@@ -56,6 +59,7 @@ export function Reading({ children }: { children: ReactNode }) {
         })
       }
       last = line
+      if (!stage) return
       const progress = unit((y - top + height * .74) / (extent + height * .74))
       stage.style.setProperty("--seed", (unit(progress * 10) * unit((.58 - progress) * 7)).toFixed(3))
       stage.style.setProperty("--appeared", unit((progress - .42) / .5).toFixed(4))
@@ -68,7 +72,7 @@ export function Reading({ children }: { children: ReactNode }) {
     function schedule() { if (!frame) frame = requestAnimationFrame(paint) }
     const observer = new ResizeObserver(measure)
     observer.observe(essay)
-    observer.observe(track)
+    if (track) observer.observe(track)
     if (viewport) observer.observe(viewport)
     measure()
     container.addEventListener("scroll", schedule, { passive: true })

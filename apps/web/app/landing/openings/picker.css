@@ -10,7 +10,7 @@
   width: 151px; font-size: 13px; font-weight: 500; padding: 0 8px 0 11px;
 }
 .opening-switch:hover { background: #333; }
-.opening-switch span { color: #c7c7cd; font-size: 12px; font-variant-numeric: tabular-nums; }
+.opening-switch span { white-space: nowrap; color: #c7c7cd; font-size: 12px; font-variant-numeric: tabular-nums; }
 .opening-list[role="dialog"] {
   width: min(482px, 100vw - 24px); max-width: none; padding: 10px;
   max-height: min(78dvh, var(--radix-popover-content-available-height)); overflow: auto;
@@ -49,4 +49,29 @@
   .sample-choices:has(.opening-jump) a { padding-inline: 5px; }
   .sample-choices:has(.opening-jump) a[aria-current] span { display: none; }
   .opening-switch { width: 136px; padding-inline: 6px; }
+}
+.opening-picker .pair-switch {
+  display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 9px; background: var(--fill-1);
+  color: var(--ink); border-radius: 10px; border: none; font-size: 13px; font-weight: 500;
+}
+.opening-picker .pair-switch:hover { background: var(--fill-2); }
+.opening-picker:has(.pair-jump) .pair-switch { color: var(--blue); background: var(--blue-soft); }
+.pair-list[role=dialog] { width: min(334px, 100vw - 20px); }
+.pair-list .picker-title { padding: 8px 10px 14px; }
+@media (max-width: 520px) {
+  .opening-picker .pair-switch { padding: 0; justify-content: center; width: 32px; }
+  .pair-switch span { display: none; }
+  .picker-originals a { gap: 4px; }
+}
+@media (max-width: 439px) {
+  .opening-picker[data-collection=hero] .opening-overview { display: none; }
+  .opening-picker[data-collection=hero] { gap: 0; }
+  .opening-picker[data-collection=hero] .opening-switch { width: 131px; gap: 4px; padding-inline: 5px; }
+}
+@media (max-width: 379px) {
+  .opening-picker[data-collection=hero] > a { width: 27px; }
+  .opening-picker[data-collection=hero]::after { display: none; }
+  .opening-picker[data-collection=hero] .opening-switch { width: 118px; font-size: 12px; gap: 3px; }
+  .opening-picker[data-collection=hero] .opening-switch span { font-size: 10px; }
+  .picker-originals a svg { display: none; }
 }

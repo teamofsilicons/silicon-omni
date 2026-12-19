@@ -2,12 +2,16 @@
 
 import Link from "next/link"
 import { useEffect, useState } from "react"
-import { ArrowRight, BookOpen, Flower } from "@phosphor-icons/react"
+import { ArrowRight, BookOpen, Flower, Images, Stack, TextT } from "@phosphor-icons/react"
 import { Mark } from "../../mark"
-import { openingNumber, openingPath, openings } from "../../landing/openings"
+import { galleryPath, openingNumber, openingPath, openings } from "../../landing/openings"
+import { heroes, heroGallery, heroPath } from "../../landing/heroes"
 import { previewURL, readSettings } from "../../landing/designs"
 
-export function Gallery() {
+export function Gallery({ section = "openings" }: { section?: "openings" | "heroes" }) {
+  const hero = section === "heroes"
+  const samples = hero ? heroes.map(item => ({ ...item, path: heroPath(item.id) }))
+    : openings.map(item => ({ ...item, path: openingPath(item.id) }))
   const [query, setQuery] = useState("")
   useEffect(() => {
     const settings = readSettings(new URLSearchParams(location.search))
@@ -17,19 +21,22 @@ export function Gallery() {
   return <main className="opening-gallery">
     <header>
       <Link href={"/" + query}><Mark h={12} />Silicon Omni</Link>
-      <nav aria-label="Original designs">
+      <nav aria-label="More previews">
+        <Link className="gallery-other" href={(hero ? galleryPath : heroGallery) + query}>{hero ? <TextT aria-hidden size={17} /> : <Images aria-hidden size={17} />}{hero ? "Openings" : "Heroes"}</Link>
         <Link href={"/preview/passage" + query}><BookOpen aria-hidden size={17} /> Passage</Link>
         <Link href={"/preview/garden" + query}><Flower aria-hidden size={17} /> Garden</Link>
       </nav>
     </header>
     <div className="gallery-intro">
-      <h1>Ten ways to begin.</h1>
-      <p>Choose an opening to try it.<span> Compare with <kbd>←</kbd> <kbd>→</kbd> and hide the controls with <kbd>Shift + H</kbd>.</span></p>
+      <h1>{hero ? "Ten heroes for Omni." : "Ten ways to begin."}</h1>
+      <p>{hero ? <>Choose a hero. Use <kbd><Stack aria-hidden /> Pair</kbd> to add an opening.</> : "Choose an opening to try it."}
+        <span> Compare with <kbd>←</kbd> <kbd>→</kbd> and hide the controls with <kbd>Shift + H</kbd>.</span>
+      </p>
     </div>
     <ol>
-      {openings.map(({ id, name, action }, i) => <li key={id}>
-        <Link className="opening-preview" prefetch={false} href={openingPath(id) + query}>
-          <img width={900} height={480} src={"/openings/" + id + ".webp"} alt="" loading={i < 4 ? "eager" : "lazy"} />
+      {samples.map(({ id, name, action, path }, i) => <li key={id}>
+        <Link className="opening-preview" prefetch={false} href={path + query}>
+          <img width={900} height={480} src={"/" + section + "/" + id + ".webp"} alt="" loading={i < 4 ? "eager" : "lazy"} />
           <div>
             <span>{openingNumber(i)}</span>
             <h2>{name}</h2>

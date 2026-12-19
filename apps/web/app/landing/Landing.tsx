@@ -10,20 +10,26 @@ import { Atlas } from "./atlas/Atlas"
 import { Score } from "./score/Score"
 import { Garden } from "./garden/Garden"
 import type { Opening } from "./openings"
+import type { Hero, Intro, Selection } from "./heroes"
 import type { ReactNode } from "react"
 
 // Only the selected story and its artwork are put into the document.
 const pages = { passage: Passage, postcards: Postcards, atlas: Atlas, score: Score, garden: Garden }
 
-type Page = { design: Design; opening?: never; children?: never } | { design: "passage"; opening: Opening; children: ReactNode }
+type Page =
+  | { design: Design; opening?: never; hero?: never; children?: never }
+  | { design: "passage"; opening: Opening; hero?: never; children: ReactNode }
+  | { design: "passage"; opening?: never; hero: { id: Hero; intro?: Intro; scene: ReactNode }; children?: ReactNode }
 
-export function Landing({ design, opening, children }: Page) {
+export function Landing({ design, opening, hero, children }: Page) {
   const Story = pages[design]
-  return <Edition design={design} opening={opening} key={opening ?? design}>
+  const preview: Selection | undefined = hero ? { kind: "hero", id: hero.id, intro: hero.intro }
+    : opening ? { kind: "opening", id: opening } : undefined
+  return <Edition design={design} preview={preview} key={hero ? hero.id + "/" + hero.intro : opening ?? design}>
     <a className="skip" href="#start">Skip to content</a>
     <Navigation />
     <main id="start" tabIndex={-1}>
-      {opening ? <Passage>{children}</Passage> : <Story />}
+      {preview ? <Passage hero={hero?.scene}>{hero && !hero.intro ? false : children}</Passage> : <Story />}
       <Start />
     </main>
     <footer className="edition-end">

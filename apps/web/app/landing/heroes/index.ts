@@ -1,0 +1,31 @@
+import { galleryPath, openings, openingPath, type Opening } from "../openings"
+
+export const heroes = [
+  { id: "kites", name: "Kites", action: "Fly a different model" },
+  { id: "cabin", name: "Cabin", action: "Slide between turns" },
+  { id: "express", name: "Express", action: "Reach an account limit" },
+  { id: "patch", name: "Patch", action: "Plug in a harness" },
+  { id: "portrait", name: "Portrait", action: "Get to know Scout" },
+  { id: "pollen", name: "Pollen", action: "Start a new session" },
+  { id: "signal", name: "Signal", action: "Explore a session" },
+  { id: "airmail", name: "Airmail", action: "Try a remote sign-in" },
+  { id: "index", name: "Index", action: "Choose a task" },
+  { id: "wallet", name: "Wallet", action: "Bring a subscription" },
+] as const
+
+export type Hero = typeof heroes[number]["id"]
+export type Intro = Opening | "passage"
+export type Selection = { kind: "opening"; id: Opening } | { kind: "hero"; id: Hero; intro?: Intro }
+export const heroGallery = "/preview/heroes"
+export const heroPath = (id: Hero, intro?: Intro) => heroGallery + "/" + id + (intro ? "/" + intro : "")
+
+export function collection(selection: Selection) {
+  const group = selection.kind === "hero"
+    ? { gallery: heroGallery, items: heroes.map(item => ({ ...item, path: heroPath(item.id, selection.intro) })) }
+    : { gallery: galleryPath, items: openings.map(item => ({ ...item, path: openingPath(item.id) })) }
+  const index = group.items.findIndex(item => item.id === selection.id)
+  return {
+    ...group, index, current: group.items[index],
+    previous: group.items.at(index - 1)!, next: group.items[(index + 1) % group.items.length],
+  }
+}
