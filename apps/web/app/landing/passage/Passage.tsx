@@ -1,7 +1,7 @@
 import { Fragment, type CSSProperties, type ReactNode } from "react"
 import { ButtonLink } from "@teamofsilicons/silicon-ui/button-link"
 import { ArrowRight } from "@phosphor-icons/react/dist/ssr"
-import { Models, Terminal, Thoughts, Token } from "./Minis"
+import { Brain, Models, Subscriptions, Token } from "./Minis"
 import { Reading } from "./Reading"
 import { Annotation } from "./Annotation"
 import { Session } from "./Session"
@@ -47,17 +47,18 @@ export function Passage({ children, hero }: { children?: ReactNode; hero?: React
     <Reading>
       {children ?? <div className="passage-text">
         <p>
-          Your <Annotation lead accent text="agent"><img className="mini scout" src="/prints/scout.webp" width="432" height="432" alt="" /></Annotation>{" "}
-          has spent the last hour tracking down a bug in your <Annotation lead text="code"><Terminal /></Annotation>.{" "}
-          <Ink>It finds the problem, writes a fix and starts running the tests. With one test left, your account hits its limit. Can you switch to another subscription in the middle of a</Ink>{" "}
-          <Annotation text="conversation"><Thoughts /></Annotation>{" "}
-          <Ink>and let your agent finish without explaining the problem all over again?</Ink>
+          As the <Annotation lead text="models"><Models /></Annotation>{" "}
+          that power our <span className="accent">agents</span> grow <Annotation lead text="smarter"><Brain /></Annotation>{" "}
+          and more capable, so do our agents.{" "}
+          <Ink>Each model brings with it a distinct set of capabilities, and we believe our</Ink>{" "}
+          <Annotation text="Silicons"><img className="mini scout" src="/prints/scout.webp" width="432" height="432" alt="" /></Annotation>{" "}
+          <Ink>should be able to draw on the collective strengths of many such models.</Ink>
         </p>
         <p>
           <Annotation accent text="Silicon Omni"><Token /></Annotation>{" "}
-          <Ink>powers your agent with the</Ink>{" "}
-          <Annotation text="models"><Models /></Annotation>{" "}
-          <Ink>and subscriptions you choose. It can switch accounts automatically when one hits its limit. You can change models, too. Omni passes along the relevant history so your agent can get back to that last test.</Ink>
+          <Ink>is a part of the Silicon Ecosystem that allows us to choose what powers our agents, bring together the</Ink>{" "}
+          <Annotation text="subscriptions"><Subscriptions /></Annotation>{" "}
+          <Ink>we already have and make them available to our Silicons wherever they live.</Ink>
         </p>
       </div>}
       {hero ?? <div className="passage-reveal">

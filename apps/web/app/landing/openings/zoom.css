@@ -36,15 +36,11 @@
 }
 .zoom-story .mini svg { display: block; width: 100%; height: auto; overflow: visible; }
 .zoom-story .mini.scout { transform: rotate(-6deg); }
-.zoom-story .little-brain { width: 1.37em; transform: rotate(7deg); filter: drop-shadow(0 .06em .08em #324bfe30); }
-.little-brain .lobe { transition: translate .5s var(--ease-spring); }
-.little-brain .sparkle { transform-origin: center; }
 .little-usage, .little-limit { width: 1.22em; filter: drop-shadow(0 .05em .05em #20204020); }
 .little-limit .needle { transform-origin: center; transition: transform .6s var(--ease-spring); }
 .little-usage rect { transform-box: fill-box; transform-origin: bottom; transition: transform .3s; }
 @media (hover: hover) {
   .zoom-story button.passage-link:hover .mini { transform: scale(1.09) rotate(5deg); }
-  .passage-link:hover .lobe { translate: -5px 0; }
   .passage-link:hover .needle { transform: rotate(-38deg); }
   .passage-link:hover .little-usage rect:nth-child(even) { transform: scaleY(.72); }
 }
@@ -64,8 +60,6 @@
 .little-usage rect:nth-child(3) { --delay: .12s; }
 .little-usage rect:nth-child(4) { --delay: .18s; }
 @keyframes graph-hop { 25% { transform: scaleY(.15); } 60% { transform: scaleY(1.28); } }
-.passage-link[data-playing] .sparkle { animation: spark-thought .72s; }
-@keyframes spark-thought { 40% { scale: 1.55; rotate: 180deg; } to { rotate: 360deg; } }
 
 /* Use Silicon UI’s one-to-one drag and rolling readout. */
 .zoom-track { width: min(360px,100%); }

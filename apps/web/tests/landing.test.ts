@@ -223,22 +223,29 @@ test("the interactive stories have meaningful first states and real destinations
 
 test("the homepage opens with a continuous story and reveals the two models without a dial", () => {
   const html = render(HomePage)
-  const [story, scene] = html.split('class="passage-text"')[1].split('class="passage-reveal"')
-  assert.equal(story.match(/<p>/g)?.length, 2)
-  const lead = story.split('data-ink=""')[0]
-  assert.ok(lead.includes(">agent<") && lead.includes(">code<"))
+  const [story, scene] = html.split('class="passage-reveal"')
   assert.ok((story.match(/data-ink=""/g)?.length ?? 0) > 30)
-  assert.match(story.replace(/<[^>]*>/g, ""), /Silicon Omni powers your agent with the models and subscriptions you choose/)
   assert.equal(scene.match(/href="#omni-opening"/g)?.length, 8)
   assert.doesNotMatch(html, /data-dial=|word count|role="slider"|type="range"|class="sample-tools"|preview\/(dials|finishes)/i)
   assert.match(html, /href="#omni-question"/)
   assert.ok(html.includes(question + " " + guide))
 })
 
+test("the opening presents Omni’s philosophy in two selectable paragraphs", () => {
+  const story = render(HomePage).split('class="passage-text">')[1].split("</div>")[0]
+  const paragraphs = Array.from(story.matchAll(/<p>(.*?)<\/p>/g), m => m[1].replace(/<[^>]*>/g, ""))
+  assert.deepEqual(paragraphs, [
+    "As the models that power our agents grow smarter and more capable, so do our agents. Each model brings with it a distinct set of capabilities, and we believe our Silicons should be able to draw on the collective strengths of many such models.",
+    "Silicon Omni is a part of the Silicon Ecosystem that allows us to choose what powers our agents, bring together the subscriptions we already have and make them available to our Silicons wherever they live.",
+  ])
+  const lead = story.split('<span data-ink=""')[0].replace(/<[^>]*>/g, "").trim()
+  assert.equal(lead, paragraphs[0].split(". ")[0] + ".")
+})
+
 test("Passage illustrations leave the original words in selectable text without extra prompts", () => {
   const intro = render(HomePage).split('class="passage-reveal"')[0]
   assert.equal(intro.match(/class="mini-holder"/g)?.length, 5)
-  for (const term of ["agent", "code", "conversation", "Silicon Omni", "models"]) {
+  for (const term of ["models", "smarter", "Silicons", "Silicon Omni", "subscriptions"]) {
     assert.ok(intro.includes('>' + term + '<span class="passage-link">'), term)
   }
   assert.doesNotMatch(intro, /restore the sentence|show an example|data-example|aria-pressed/)
