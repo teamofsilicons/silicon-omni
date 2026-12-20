@@ -7,6 +7,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@teamofsilicons/silicon
 import {
   Spiral, Heart, Tree, Palette, Bug, Microscope, Yarn, Checkerboard, Waves, Intersect,
   Fish, Bird, Butterfly, Drop, Wind, WaveSine, DotsThree, Feather, Leaf, Diamond, ArrowClockwise,
+  FishSimple, PawPrint, Hexagon, StarFour,
   ArrowLeft, ArrowRight, ArrowUp, ArrowDown, BookOpen, CaretUpDown, Clock, EnvelopeSimple, Flower, FlowerLotus,
   GitBranch, MoonStars, Path, PencilLine, SquaresFour, TextColumns, TextT, VinylRecord, Balloon, House, Train,
   Plugs, Robot, FlowerTulip, Waveform, PaperPlaneTilt, ListNumbers, Wallet, Images, Stack, SunHorizon, CircleDashed, Aperture, Radio, CircleNotch, Sliders, Article, MagnifyingGlass, Gauge, Pulse, Chats,
@@ -14,12 +15,14 @@ import {
 import { finishes, finishGallery, type Finish } from "../finishes"
 import { dialGallery } from "../dials"
 import { readingGallery } from "../readings"
-import { isIllustration, isNewPrint } from "../illustrations"
+import { printSetFor } from "../illustrations"
 import { galleryPath, openingNumber, openings } from "./index"
 import { collection, heroGallery, heroPath, type Intro, type Selection } from "../heroes"
 import "./picker.css"
 
 const symbols = {
+  "flying-fish": FishSimple, "silk-panther": PawPrint, "leafy-dragon": Leaf, glasswing: Butterfly, "mosaic-turtle": Hexagon,
+  "sugar-glider": Wind, "silk-betta": WaveSine, quetzal: Feather, nautilus: Spiral, "star-whale": StarFour,
   "pilot-fish": Fish, "silk-swifts": Bird, wingbeat: Butterfly, "jelly-bells": Drop, "flying-loom": Wind,
   cuttlefish: WaveSine, "lens-diver": DotsThree, bower: Feather, "flying-dragon": Leaf, encounter: Diamond,
   "hermit-crab": Spiral, "mechanical-heart": Heart, "grafted-tree": Tree, chameleon: Palette, "firefly-lantern": Bug,
@@ -131,8 +134,8 @@ export function Picker({ selected, search }: Props) {
   const { items, current, index, previous, next, gallery } = collection(selected)
   const isHero = selected.kind === "hero"
   const paired = isHero && selected.intro
-  const print = isHero && isIllustration(selected.id)
-  const overview = gallery + search + (print && !isNewPrint(selected.id) ? "#originals" : "")
+  const print = isHero && printSetFor(selected.id)
+  const overview = gallery + search + (print && print.anchor !== "top" ? "#" + print.anchor : "")
   const reading = selected.kind === "reading"
   const dial = selected.kind === "dial"
   const label = isHero ? "hero" : reading ? "reading" : dial ? "dial" : "opening"

@@ -13,7 +13,7 @@ export function smooth(v: number, start: number, end: number) {
   return p * p * (3 - 2 * p)
 }
 
-function sample(image: HTMLImageElement) {
+function sample(image: HTMLImageElement, origin?: [number, number]) {
   const stencil = document.createElement("canvas")
   stencil.width = 240
   stencil.height = 96
@@ -24,6 +24,8 @@ function sample(image: HTMLImageElement) {
   let seed = 37
   const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296
   const cells = []
+  // Normalize the wave to the furthest corner so it clears the print before repeating.
+  const extent = origin ? Math.hypot(Math.max(origin[0], width - origin[0]), Math.max(origin[1], height - origin[1])) : 1
   for (let i = 0; i < data.length; i += 4) {
     const r = data[i], g = data[i + 1], b = data[i + 2]
     if (Math.min(r, g, b) > 234) continue
@@ -31,6 +33,7 @@ function sample(image: HTMLImageElement) {
     const y = (Math.floor(i / 960) + .5) * pitch
     const round = x + random() * 150 < 575
     const radius = Math.hypot(x - width / 2, y - height / 2)
+    const sweep = origin ? Math.hypot(x - origin[0], y - origin[1]) * width / extent : x + (y - 200) * .35
     const phase = random()
     const grain = random()
     const strength = Math.min(1, (255 - Math.min(r, g, b)) / 160)
@@ -39,6 +42,7 @@ function sample(image: HTMLImageElement) {
       ink: "rgb(" + r + " " + g + " " + b + ")",
       dark: r * .3 + g * .59 + b * .11 < 140,
       when: radius / 915 + grain * .095 - .19,
+      sweep: sweep + 16 * phase,
       heat: 0,
     })
   }
@@ -49,7 +53,7 @@ export function createInk(canvas: HTMLCanvasElement, image: HTMLImageElement, id
   const ctx = canvas.getContext("2d", { alpha: false })
   if (!ctx) return
   const scene = scenes[id] ?? {}
-  const cells = sample(image)
+  const cells = sample(image, scene.ripple)
   const active = cells.filter(p => p.grain < (scene.scales ? .48 : .24))
   const threads = scene.threads?.map(trace)
   const ground = document.createElement("canvas")
@@ -150,7 +154,7 @@ export function createInk(canvas: HTMLCanvasElement, image: HTMLImageElement, id
         }
       }
       // A band of changing pigment on scales, a narrow glint on the woven pieces.
-      const dist = x + (y - 200) * .35 - band + 16 * p.phase
+      const dist = p.sweep - band
       const span = scene.scales ? 103 : 48
       if (Math.abs(dist) < span) {
         ctx.globalAlpha = (1 - Math.abs(dist) / span) * p.strength * (scene.scales ? .83 : .61)
@@ -179,7 +183,10 @@ export function createInk(canvas: HTMLCanvasElement, image: HTMLImageElement, id
       const cycle = id === "mechanical-diver" ? (t / 2.3 + 3 - i) % 3 : (t / 2.8 + i * .31) % 1
       if (cycle < 1) stitch(ctx, path, cycle)
     })
-    scene.glints?.forEach((pos, i) => reflection(ctx, pos, (t * .32 + i * .33) % 1))
+    scene.glints?.forEach((pos, i, points) => {
+      const offset = points.length > 4 ? 1 - i / points.length : i * .33
+      reflection(ctx, pos, (t * .32 + offset) % 1)
+    })
     if (scene.flying) {
       for (let i = 0; i < 18; i++) {
         const u = (t * .16 + i * .317) % 1

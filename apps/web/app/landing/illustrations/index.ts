@@ -1,6 +1,29 @@
 export const illustrationGallery = "/preview/illustrations"
 
-export const newPrints = [
+const flight = [
+  { id: "flying-fish", name: "Skim", title: "The Flying Fish", action: "Open the fins",
+    alt: "A flying fish glides on two spotted fins that shade from scarlet to deep blue." },
+  { id: "silk-panther", name: "Silk", title: "The Silk Leopard", action: "Trace the weave",
+    alt: "A leaping leopard wears woven diamonds that become blue rosettes. Three silk threads trail from its tail." },
+  { id: "leafy-dragon", name: "Frond", title: "The Leafy Seadragon", action: "Follow the fronds",
+    alt: "A leafy seadragon swims to the right, its fronds turning from red to gold, green and cobalt." },
+  { id: "glasswing", name: "Prism", title: "The Glass Dragonfly", action: "Catch the light",
+    alt: "Four translucent wings catch patches of orange, emerald and sapphire light above a dragonfly’s red tail." },
+  { id: "mosaic-turtle", name: "Mosaic", title: "The Mosaic Turtle", action: "Light the tiles",
+    alt: "A sea turtle glides with its flippers spread. Each tile of its shell holds a different pattern." },
+  { id: "sugar-glider", name: "Canopy", title: "The Canopy Leap", action: "Cross the gap",
+    alt: "A flying squirrel spreads its golden and blue flanks between a maple leaf and a sprig of acorns." },
+  { id: "silk-betta", name: "Veil", title: "The Veiltail", action: "Follow the folds",
+    alt: "A sapphire betta trails sweeping folds of pink and orange fins like silk in a current." },
+  { id: "quetzal", name: "Plume", title: "The Quetzal", action: "Trace the feathers",
+    alt: "Three red and gold embroidered ribbons merge into the green tail feathers of a soaring quetzal." },
+  { id: "nautilus", name: "Spiral", title: "The Nautilus", action: "Trace the spiral",
+    alt: "A nautilus unfurls fine blue tentacles from a spiral of brightly colored shell chambers." },
+  { id: "star-whale", name: "Atlas", title: "The Star Whale", action: "Join the stars",
+    alt: "Gold constellations sparkle along a blue humpback whale with a tail of flowing coral threads." },
+] as const
+
+const motion = [
   { id: "pilot-fish", name: "Fish", title: "The Pilot Fish", action: "Follow the school",
     alt: "A diver in a copper helmet reaches out to a blue fish swimming between two smaller gold and coral fish." },
   { id: "silk-swifts", name: "Braid", title: "The Silk Braid", action: "Tie the threads",
@@ -23,7 +46,7 @@ export const newPrints = [
     alt: "An orange chameleon and a deep blue diver touch opposite points of a faceted gem." },
 ] as const
 
-export const illustrations = [
+const originals = [
   { id: "hermit-crab", name: "Crab", title: "The Hermit Crab", action: "Choose a shell",
     alt: "A hermit crab in a sunset-orange spiral shell reaches for one of two blue shells." },
   { id: "mechanical-heart", name: "Heart", title: "The Mechanical Heart", action: "Change the clockwork",
@@ -46,8 +69,13 @@ export const illustrations = [
     alt: "A paper crane, a golden knot and a cluster of crystals cast a single shadow shaped like a running fox." },
 ] as const
 
-export const allPrints = [...newPrints, ...illustrations]
+export const printSets = [
+  { anchor: "top", title: "In flight", prints: flight },
+  { anchor: "motion", title: "The second ten", prints: motion },
+  { anchor: "originals", title: "The original ten", prints: originals },
+] as const
+export const allPrints = [...flight, ...motion, ...originals]
 export type Illustration = typeof allPrints[number]["id"]
-export const isIllustration = (id: string): id is Illustration => allPrints.some(art => art.id === id)
-export const isNewPrint = (id: string) => newPrints.some(art => art.id === id)
+export const printSetFor = (id: string) => printSets.find(set => set.prints.some(art => art.id === id))
+export const isIllustration = (id: string): id is Illustration => Boolean(printSetFor(id))
 export const imagePath = (id: Illustration) => "/illustrations/" + id + ".webp"

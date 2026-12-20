@@ -9,11 +9,52 @@ type Scene = {
   weight?: number
   threads?: string[]
   glints?: Point[]
+  ripple?: Point
   scales?: boolean
   flying?: boolean
 }
 
 export const scenes: Partial<Record<Illustration, Scene>> = {
+  "flying-fish": {
+    ripple: [700, 172], flying: true, scales: true,
+    threads: ["M219 218Q480 200 771 165L852 145"],
+    glints: [[876, 141]],
+  },
+  "silk-panther": {
+    threads: [
+      "M36 72C103 12 112 111 182 69Q276 5 351 98",
+      "M32 100C86 45 128 137 178 88Q234 24 323 68",
+      "M39 123C97 72 121 165 180 99Q242 28 329 74",
+    ],
+    glints: [[845, 94]],
+  },
+  "leafy-dragon": { scales: true, ripple: [118, 206], glints: [[832, 139]] },
+  glasswing: { flying: true, ripple: [636, 156], glints: [[734, 118]] },
+  "mosaic-turtle": {
+    ripple: [523, 166],
+    glints: [[523, 166], [500, 88], [398, 103], [318, 164], [355, 229], [446, 236], [590, 227], [641, 163]],
+  },
+  "sugar-glider": { scales: true, flying: true, glints: [[750, 117]] },
+  "silk-betta": { scales: true, ripple: [610, 170], glints: [[847, 163]] },
+  quetzal: {
+    flying: true, glints: [[869, 112]],
+    threads: [
+      "M123 102C116 62 20 103 76 142S183 108 299 170S474 278 641 207",
+      "M88 300C49 347 5 272 76 247C225 160 275 259 409 269S562 228 638 211",
+      "M169 337C143 355 117 290 216 294S277 364 458 274",
+    ],
+  },
+  nautilus: {
+    ripple: [257, 195], glints: [[440, 176]],
+    threads: ["M257 195C241 170 221 219 270 225C327 230 315 127 246 121C114 115 125 321 290 318C332 317 360 300 381 261"],
+  },
+  "star-whale": {
+    threads: [
+      "M314 220L351 194L428 180L451 166L477 188L494 154L550 169L591 164L610 141L635 112L669 111L695 131L718 94L758 78L781 60L818 44",
+      "M346 379L389 369L419 344L471 318L496 292L532 271L568 264L602 230L631 210",
+    ],
+    glints: [[314, 220], [351, 194], [428, 180], [477, 188], [511, 199], [550, 169], [610, 141], [669, 111], [718, 94], [781, 60], [818, 44]],
+  },
   "pilot-fish": {
     air: { origin: [394, 140], drift: 51, mask: "M375 0H474V137H388Z" },
     seam: "M0 0H474L480 140L526 181V230L460 400H0Z",
