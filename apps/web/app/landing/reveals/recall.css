@@ -1,0 +1,27 @@
+.reveal[data-hero=recall] { background: #fff; }
+.reveal .recall-layout .hero-lede { max-width: 20em; }
+.recall-chat { display: grid; gap: 1.22em; font-size: min(2.25vw,4.1svh,36px); font-weight: 490; letter-spacing: -.027em; line-height: 1.25; text-align: left; }
+.recall-you, .recall-scout [role=status] > div { border-radius: 1.13em; padding: .75em 1.08em .82em; }
+.recall-you { justify-self: end; color: white; background: var(--blue); max-width: 82%; border-bottom-right-radius: .31em; translate: calc(32% * var(--fold)) 0; }
+.recall-you label { display: flex; align-items: center; gap: .45em; width: 100%; margin-top: .24em; border-bottom: 1px solid #fffa; }
+.recall-you input { background: transparent; border: 0; width: 100%; min-width: 0; color: #fff; padding: .09em 0; font: inherit; }
+.recall-you label:focus-within { box-shadow: 0 2px 0 white; }
+.recall-you input:focus { outline: 0; }
+.recall-you label svg { width: .72em; height: .72em; flex: none; }
+.recall-scout { display: flex; align-items: flex-end; gap: .4em; justify-self: start; max-width: 100%; translate: calc(-20% * var(--fold)) 0; }
+.recall-scout img { width: 19%; height: auto; rotate: -9deg; animation: recall-nod 4s ease-in-out infinite alternate; }
+@keyframes recall-nod { to { rotate: 3deg; transform: translateY(-6%); } }
+.recall-scout [role=status] { display: grid; gap: .26em; }
+.recall-scout [role=status] > div { border-bottom-left-radius: .31em; background: #f2f2f4; overflow-wrap: anywhere; text-wrap: pretty; }
+.recall-scout strong { color: var(--blue); }
+.recall-scout span { padding-left: 1.1em; font-size: max(.54em,14px); color: #636365; letter-spacing: -.01em; }
+.recall-action { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: .8em 1.2em; font-size: var(--small); letter-spacing: -.01em; color: var(--muted); }
+.reveal .recall-action .rv-action { margin-top: 0; border-radius: 99px; font-size: 1em; }
+.recall-action button:disabled { cursor: default; opacity: .45; }
+@media (max-width:820px) {
+  .reveal .recall-layout { gap: calc(2 * var(--gap)); }
+  .recall-chat { font-size: min(5.6vw,3.3svh); max-width: 480px; gap: 1em; }
+  .recall-you { max-width: 86%; }
+  .recall-scout img { width: 16%; }
+  .recall-action { flex-direction: column; }
+}

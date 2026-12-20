@@ -1,0 +1,58 @@
+/* Above 820px the headline can share a line, split a spread or frame a scene. */
+.omni-hero.reveal {
+  --fold: 0;
+  --open: calc(1 - var(--fold));
+  --lift: calc(44px * var(--fold));
+  --gap: calc(clamp(18px,3.1svh,36px) * var(--spacing));
+  --headline: min(var(--size), 7.32vw);
+  --body: max(17px, min(var(--copy), 1.7vw));
+  --pad: calc(clamp(26px, 4.2svh, 54px) * var(--spacing));
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+}
+.reveal h1 {
+  font-size: var(--headline); font-weight: 540; line-height: 1; letter-spacing: -.05em;
+}
+.reveal h1 :is(span,em) { display: block; white-space: nowrap; translate: 0 var(--lift); }
+.reveal h1 em { translate: 0 calc(2.25 * var(--lift)); }
+.reveal .hero-lede {
+  margin: var(--gap) 0 0; font-size: var(--body); max-width: 22em;
+  font-weight: 415; line-height: 1.39; text-wrap: pretty;
+}
+.rv-spread {
+  width: min(1320px, 100% - 2 * var(--gutter)); margin: auto; padding-block: var(--pad);
+  display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); align-items: center;
+}
+.rv-copy { position: relative; z-index: 2; }
+.rv-copy > :not(h1) { opacity: clamp(.2, 1 - var(--fold) * 1.6, 1); translate: 0 calc(2 * var(--lift)); }
+.reveal .rv-action {
+  display: inline-flex; align-items: center; justify-content: center; gap: .65em; white-space: nowrap;
+  border-radius: 12px; font-weight: 510; background: var(--ink); color: white; font-size: clamp(15px,1.2vw,18px);
+  min-height: 44px; margin-top: var(--gap); padding: .76em 1.14em; transition: transform .32s var(--ease-out), box-shadow .32s;
+}
+.reveal .rv-action:hover { transform: translateY(-2px); box-shadow: 0 6px 16px #09134029; }
+.reveal .rv-action:active { transform: translateY(1px); }
+.reveal .rv-action svg { width: 1.22em; height: 1.22em; }
+@media (min-width: 821px) {
+  .reveal .rv-inline h1 :is(span,em) { display: inline-block; }
+}
+@media (max-width: 820px) {
+  .omni-hero.reveal {
+    --body: clamp(16px, min(var(--copy), 2.6svh), 20px);
+    --headline: min(calc(var(--size) * 1.16), 12vw, 8.1svh);
+    --gap: calc(clamp(15px,2.35svh,25px) * var(--spacing));
+  }
+  .rv-spread { grid-template-columns: minmax(0,1fr); justify-items: center; gap: var(--gap); text-align: center; }
+  .reveal .hero-lede { margin-inline: auto; text-wrap: balance; }
+  .rv-copy { width: 100%; }
+  .reveal .rv-action { padding-block: .6em; }
+}
+@media (max-width:820px) and (max-height:760px) {
+  .omni-hero.reveal { --pad: calc(2.5svh * var(--spacing)); --gap: calc(2svh * var(--spacing)); }
+}
+@media (max-height:640px) {
+  .omni-hero.reveal { --body: 16px; --gap: calc(15px * var(--spacing)); }
+}
+@media (max-width:820px) and (max-height:640px) {
+  .omni-hero.reveal { --headline: min(11vw, 42px); }
+}

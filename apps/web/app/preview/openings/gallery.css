@@ -10,6 +10,9 @@
 .opening-gallery nav { color: var(--text); font-size: 14px; gap: 20px; font-weight: 460; }
 .opening-gallery header a { min-height: 36px; }
 .opening-gallery .gallery-other { color: var(--blue); }
+.gallery-accent { color: var(--blue); }
+[data-gallery="reveals"] .gallery-intro { margin-block: clamp(32px,6svh,68px) clamp(26px,4svh,46px); }
+[data-gallery="reveals"] .gallery-intro h1 { font-size: clamp(38px,4.6vw,76px); }
 @media (max-width: 380px) { .opening-gallery header nav a:last-child { display: none; } }
 .gallery-intro { margin: clamp(36px, 6.6vw, 96px) 0 clamp(27px, 3vw, 45px); }
 .gallery-intro h1 {
@@ -65,3 +68,7 @@
   [data-gallery="readings"] li:nth-child(4) { grid-column: 2 / span 2; }
   :is([data-gallery="readings"],[data-gallery="dials"]) .opening-preview div { gap: 9px; }
 }
+.reveal-start { display: inline-flex; margin-top: 18px; padding: 3px; border-radius: 12px; background: var(--fill-1); border: 1px solid var(--line-1); }
+.reveal-start button { background: none; padding: 8px 13px; font: 510 14px var(--sans); border-radius: 9px; border: 0; color: var(--text); cursor: pointer; }
+.reveal-start button:hover { color: var(--ink); }
+.reveal-start button[aria-pressed=true] { color: white; background: var(--ink); }

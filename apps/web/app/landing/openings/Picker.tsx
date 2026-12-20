@@ -5,17 +5,21 @@ import { useRouter } from "next/navigation"
 import { useEffect, useLayoutEffect, useState } from "react"
 import { Popover, PopoverContent, PopoverTrigger } from "@teamofsilicons/silicon-ui/popover"
 import {
+  Fish, Triangle, Pencil, Bird, GameController, Sailboat, CirclesThree, Planet, FilmStrip, ChatCircle,
   ArrowLeft, ArrowRight, ArrowUp, ArrowDown, BookOpen, CaretUpDown, Clock, EnvelopeSimple, Flower, FlowerLotus,
   GitBranch, MoonStars, Path, PencilLine, SquaresFour, TextColumns, TextT, VinylRecord, Balloon, House, Train,
   Plugs, Robot, FlowerTulip, Waveform, PaperPlaneTilt, ListNumbers, Wallet, Images, Stack, SunHorizon, CircleDashed, Aperture, Radio, CircleNotch, Sliders, Article, MagnifyingGlass, Gauge, Pulse, Chats,
 } from "@phosphor-icons/react"
-import { dialGallery } from "../dials"
-import { readingGallery } from "../readings"
+import { dials, dialGallery } from "../dials"
+import { readings, readingGallery } from "../readings"
+import { isReveal } from "../reveals"
 import { galleryPath, openingNumber, openings } from "./index"
 import { collection, heroGallery, heroPath, type Intro, type Selection } from "../heroes"
 import "./picker.css"
 
 const symbols = {
+  koi: Fish, prism: Triangle, pencil: Pencil, flock: Bird, console: GameController,
+  tide: Sailboat, overprint: CirclesThree, orbit: Planet, frames: FilmStrip, recall: ChatCircle,
   studio: Radio, halo: CircleDashed, sunrise: SunHorizon, drum: Sliders, iris: Aperture, pocket: CircleNotch,
   inline: Article, lens: MagnifyingGlass, dial: Gauge, current: Pulse, ask: Chats,
   bloom: FlowerLotus, letter: EnvelopeSimple, verse: MoonStars, compose: PencilLine, hours: Clock,
@@ -85,7 +89,8 @@ export function OpeningKeys({ selected, search, hidden }: Props & { hidden: bool
 function Pair({ selected, search }: { selected: Extract<Selection, { kind: "hero" }>; search: string }) {
   const [open, show] = useState(false)
   const id = selected.intro
-  const name = id === "passage" ? "Passage" : openings.find(item => item.id === id)?.name
+  const choices = isReveal(selected.id) ? [...dials, ...readings, ...openings] : openings
+  const name = id === "passage" ? "Passage" : choices.find(item => item.id === id)?.name
   function link(intro: Intro | undefined, label: string) {
     const Symbol = intro === "passage" ? BookOpen : intro ? symbols[intro] : Images
     return <Link key={label} href={heroPath(selected.id, intro) + search} onClick={() => show(false)}
@@ -99,7 +104,7 @@ function Pair({ selected, search }: { selected: Extract<Selection, { kind: "hero
       <div className="picker-title">Show before this hero</div>
       <div className="picker-options">
         {link(undefined, "Hero only")}{link("passage", "Passage")}
-        {openings.map(({ id, name }) => link(id, name))}
+        {choices.map(({ id, name }) => link(id, name))}
       </div>
       <div className="picker-originals"><Link href={galleryPath + search}><TextT size={16} aria-hidden />Compare openings</Link></div>
     </PopoverContent>

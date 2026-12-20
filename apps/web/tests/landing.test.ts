@@ -12,6 +12,9 @@ import { Landing } from "../app/landing/Landing"
 import { defaults, designs, isDesign, previewURL, readSettings } from "../app/landing/designs"
 import { openingNumber, openingPath, openings } from "../app/landing/openings"
 import { collection, heroes, heroPath } from "../app/landing/heroes"
+import { reveals, revealGallery } from "../app/landing/reveals"
+import RevealGallery from "../app/preview/reveals/page"
+import RevealPage, { generateStaticParams as revealParams, generateMetadata as revealMetadata } from "../app/preview/reveals/[...variant]/page"
 import { dials, dialPath, placementFor, placements } from "../app/landing/dials"
 import DialGallery from "../app/preview/dials/page"
 import DialPage, { generateStaticParams as dialParams, generateMetadata as dialMetadata } from "../app/preview/dials/[dial]/page"
@@ -282,6 +285,57 @@ test("only the opening changes, with one readable first state and the same Passa
 })
 
 const heroProps = (...variant: string[]) => ({ params: Promise.resolve({ variant }) })
+
+test("each reveal opens on the same headline, with its own interactive art and the original session below", async () => {
+  const gallery = render(RevealGallery)
+  const after = (html: string) => html.split('class="passage-session"')[1].split("</footer>")[0]
+  const tail = after(render(HomePage))
+  assert.equal(reveals.length, 10)
+  assert.equal(new Set(reveals.map(item => item.id)).size, 10)
+  assert.deepEqual(revealParams(), reveals.map(({ id }) => ({ variant: [id, "passage"] })))
+  for (const [i,{ id, name, action }] of reveals.entries()) {
+    const props = heroProps(id, "passage")
+    const href = heroPath(id, "passage")
+    const card = gallery.split('href="' + href + '#hero"')[1]?.split("</a>")[0]
+    const thumbnail = "/reveals/" + id + ".webp"
+    assert.ok(existsSync("public" + thumbnail))
+    for (const part of [thumbnail, name, action, openingNumber(i)]) assert.ok(card?.includes(part), part)
+    assert.deepEqual((await revealMetadata(props)).robots, { index: false, follow: false })
+    const page = await RevealPage(props)
+    const html = render(() => page)
+    const [before, body] = html.split('data-hero="' + id + '"')
+    assert.ok(before.includes('class="passage-text"'))
+    assert.equal(html.match(/<h1>/g)?.length, 1)
+    const scene = body.split('class="passage-session"')[0]
+    assert.match(scene, /<h1><span>One Silicon\.<\/span> <em>Many models\.<\/em><\/h1>/)
+    assert.match(scene, /<button/)
+    for (const [, src] of scene.matchAll(/<img[^>]* src="(\/[^"]+)"/g)) assert.ok(existsSync("public" + src), src)
+    assert.ok(after(html) === tail, id)
+    const nav = collection({ kind: "hero", id, intro: "passage" })
+    assert.equal(nav.gallery, revealGallery)
+    assert.equal(nav.current.path, href)
+    assert.equal(nav.previous.path, heroPath(reveals.at(i - 1)!.id, "passage"))
+    assert.equal(nav.next.path, heroPath(reveals[(i + 1) % reveals.length].id, "passage"))
+  }
+  for (const variant of [["missing"], ["koi","missing"], ["prism","passage","extra"]]) {
+    await assert.rejects(RevealPage(heroProps(...variant)), /404/)
+  }
+})
+
+test("reveals can stand alone or follow any opening, reading or dial", async () => {
+  const single = await RevealPage(heroProps("koi"))
+  assert.doesNotMatch(render(() => single), /class="passage-text"|data-opening=/)
+  for (const { id } of [...openings, ...readings, ...dials]) {
+    const page = await RevealPage(heroProps("koi", id))
+    const html = render(() => page)
+    const before = html.split('data-hero="koi"')[0]
+    assert.ok(before.includes('class="opening"'))
+    assert.ok(["data-dial", "data-reading-style", "data-opening"].some(key => before.includes(key+'="'+id+'"')), id)
+    const nav = collection({ kind: "hero", id:"koi", intro:id })
+    assert.ok(nav.items.every(item => item.path.endsWith("/" + id)))
+    if (dials.some(item => item.id === id)) assert.equal((html.match(/id="dial-request"/g) ?? []).length,1)
+  }
+})
 
 test("ten different interactive heroes have previews and wrap in both directions", async () => {
   const gallery = render(HeroGallery)

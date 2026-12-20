@@ -1,0 +1,28 @@
+.reveal[data-hero=flock] { background: #fafaf6; }
+.reveal .flock-layout h1 em { color: inherit; }
+.reveal .flock-layout .hero-lede { max-width: 19.4em; }
+.flock-inks { display: flex; gap: 1.6em; margin-top: var(--gap); }
+.flock-inks button {
+  display: flex; align-items: center; gap: .52em; font-weight: 515; font-size: clamp(16px,1.36vw,22px);
+  min-height: 46px; border-bottom: 2px solid transparent; transition: border-color .25s;
+}
+.flock-inks button:hover { border-color: #b7b7b6; }
+.flock-inks button[aria-pressed=true] { border-color: currentColor; }
+.flock-inks i { width: .72em; height: .72em; border-radius: 50%; corner-shape: round; }
+.flock-art { width: min(119%, calc(min(50vw, 77svh) * var(--scale))); justify-self: center; }
+.flock-art svg { width: 100%; height: auto; display: block; overflow: visible; animation: flock-hover 6s ease-in-out infinite alternate; }
+.flock-art svg > g > * {
+  transform-box: fill-box; transform-origin: center;
+  translate: calc(var(--dx) * var(--fold)) calc(var(--dy) * var(--fold));
+  rotate: calc(var(--spin) * var(--fold)); scale: calc(.96 * var(--open) + .04);
+  animation: flock-gather 1s var(--ease-out) var(--lag) both;
+}
+@keyframes flock-gather {
+  from { transform: translate(var(--dx),var(--dy)) rotate(var(--spin)) scale(.15); opacity: .16; }
+  to { transform: none; opacity: 1; }
+}
+@keyframes flock-hover { from { transform: translateY(-1%); } to { transform: translateY(1%) rotate(-2deg); } }
+@media (max-width: 820px) {
+  .flock-art { width: min(96%, calc(45svh * var(--scale))); }
+  .flock-inks { justify-content: center; gap: 1.15em; }
+}

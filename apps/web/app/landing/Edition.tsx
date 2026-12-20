@@ -11,7 +11,7 @@ import { MobileMenu } from "../components/MobileMenu"
 import { Mark } from "../mark"
 import { defaults, designs, dimensions, previewURL, readSettings, type Design, type Settings } from "./designs"
 import { repository } from "./product"
-import { placementFor, placements } from "./dials"
+import { dials, placementFor, placements } from "./dials"
 import { AskPlacement, AskAction } from "./dials/AskAction"
 import { galleryPath } from "./openings"
 import type { Selection } from "./heroes"
@@ -103,13 +103,15 @@ export function Edition({ design, preview, children }: { design: Design; preview
     setUrl(changed)
   }
   const enabled = prefs.motion && !reduce
+  const dial = preview?.kind === "dial" ? preview.id
+    : preview?.kind === "hero" ? dials.find(item => item.id === preview.intro)?.id : undefined
   const search = new URLSearchParams(url?.search)
   search.delete("controls")
   const query = search.size ? "?" + search : ""
   const style = { "--text-scale": prefs.type / 100, "--picture-scale": prefs.art / 100, "--spacing": prefs.space / 100 } as CSSProperties
   return <div className="edition" data-design={design} data-motion={enabled ? "on" : "off"} style={style}>
     <Motion.Provider value={Boolean(enabled && url)}>
-      <AskPlacement.Provider value={preview?.kind === "dial" ? placementFor(preview.id, search.get("ask")) : null}>
+      <AskPlacement.Provider value={dial ? placementFor(dial, search.get("ask")) : null}>
         {preview ? <div className="reading-window">{children}</div> : children}
       </AskPlacement.Provider>
     </Motion.Provider>
@@ -137,7 +139,7 @@ export function Edition({ design, preview, children }: { design: Design; preview
         <Button size="sm" variant="ghost" title="Hide controls (Shift + H)" aria-label="Hide controls (Shift + H)" aria-keyshortcuts="Shift+H"
           onClick={() => { setOpen(false); show("small") }}><EyeSlash aria-hidden size={17} /></Button>
         {open && <section id="sample-settings" aria-label="Design settings">
-          {preview?.kind === "dial" && <label className="ask-position">
+          {dial && <label className="ask-position">
             Ask your agent
             <select value={search.get("ask") ?? ""} onChange={e => apply(prefs, e.target.value)}>
               {placements.map(([value, title]) => <option key={value} value={value}>{title}</option>)}

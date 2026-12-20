@@ -1,0 +1,48 @@
+.reveal[data-hero=tide] { background: #c4e6f5; }
+.tide-scene { color: #0c2551; text-align: center; padding: var(--pad) var(--gutter) max(35svh,225px); transition: color .42s; }
+.tide-scene[data-sky="1"] { color: #501730; }
+.tide-scene[data-sky="2"] { color: #fffbe2; }
+.tide-copy { position: relative; }
+.reveal .tide-copy h1 { font-size: min(calc(.91 * var(--headline)), 9.5svh); }
+.reveal .tide-copy h1 em { color: inherit; }
+.reveal .tide-copy .hero-lede { color: inherit; text-wrap: balance; max-width: min(26.5em,51vw); margin: calc(.84 * var(--gap)) auto 0; font-size: calc(.96 * var(--body)); }
+.reveal .tide-copy .rv-action { margin-top: calc(.85 * var(--gap)); color: white; background: #0c2551; font-size: clamp(14px,1.15vw,17px); }
+.tide-scene[data-sky="2"] .tide-copy .rv-action { color: #0c2551; background: #fffbe2; }
+.tide-status { font-weight: 485; margin: 1em auto 0; max-width: min(45vw,26em); min-height: 2.8em; text-wrap: balance; }
+.tide-status span { display: block; animation: hero-in .58s var(--ease-out) both; }
+.tide-water { position: absolute; z-index: -1; inset: 0; scale: calc(1 + .18 * var(--fold)); transform-origin: 50% 100%; background: #eca590; }
+.tide-view {
+  --top-sky: #a8def8; --horizon: #fff1bd; --sun: #ffcf42; --level: 41.5%; --rise: 0%;
+  --radius: min(5.6vw,11svh);
+  position: absolute; inset: 0; transition: opacity 1.15s ease-in-out;
+  background: radial-gradient(circle at 79.4% calc(var(--rise) + var(--level)), var(--sun) var(--radius), transparent calc(var(--radius) + 1px)),
+    linear-gradient(var(--top-sky) var(--rise),var(--horizon) 80%);
+}
+.tide-view:nth-child(2) { --top-sky: #fea391; --horizon: #ffe18f; --sun: #ffea92; --level: 47%; }
+.tide-view:nth-child(3) { --top-sky: #0c1542; --horizon: #5177ab; --sun: #fff7d3; --level: 52%; }
+.tide-view img { position: absolute; inset: 0; width: 100%; height: 100%; }
+.tide-boat {
+  position: absolute; left: 35%; bottom: 4%; width: calc(min(13.4vw,22svh) * var(--scale)); translate: calc(-50% - 250% * var(--fold)) 0;
+  transition: left 1.65s cubic-bezier(.26,.44,.26,1);
+}
+.tide-boat svg { display: block; width: 100%; height: auto; animation: tide-rock 3.2s ease-in-out infinite alternate; overflow: visible; }
+@keyframes tide-rock { from { transform: rotate(-3deg) translateY(-1%); } to { transform: rotate(3deg) translateY(2%); } }
+[data-sky="1"] .tide-boat { left: 52%; }
+[data-sky="2"] .tide-boat { left: 73%; }
+@media (max-width: 1000px) { .tide-status { max-width: 39vw; } }
+@media (max-width:820px) {
+  .tide-scene { padding-block: max(var(--pad),6svh) max(36svh,240px); }
+  .reveal .tide-copy h1 { font-size: var(--headline); }
+  .reveal .tide-copy .hero-lede { max-width: 23em; font-size: var(--body); }
+  .tide-status { max-width: 75vw; }
+  .tide-view { --rise: 43%; --radius: min(8vw,6svh); --level: 22%; }
+  .tide-view:nth-child(2) { --level: 24%; }
+  .tide-view:nth-child(3) { --level: 26%; }
+  .tide-view img { height: 55%; width: 115%; top: auto; left: 50%; translate: -50% 0; mask-image: linear-gradient(transparent,black 30%); }
+  .tide-boat { width: min(30vw,calc(16svh * var(--scale))); left: 22%; }
+}
+@media (max-height:730px) and (min-width:821px) {
+  .reveal .tide-copy h1 { font-size: min(calc(.86 * var(--headline)), 8svh); }
+  .tide-scene { padding-bottom: 28svh; }
+  .reveal .tide-copy .hero-lede { max-width: 29em; }
+}
