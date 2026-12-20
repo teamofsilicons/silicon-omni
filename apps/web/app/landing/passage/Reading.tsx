@@ -9,6 +9,33 @@ function smooth(x: number, start: number, end: number) {
   return t * t * (3 - 2 * t)
 }
 
+// Fade a white veil one cell at a time from the pearl towards each tail.
+// Its pixels follow the print's grid. Reversing the scroll retraces the same cells.
+function bloom(canvas: HTMLCanvasElement) {
+  const ctx = canvas.getContext("2d")
+  if (!ctx) return
+  const { width, height } = canvas
+  const mask = ctx.createImageData(width, height)
+  mask.data.fill(255)
+  const cells = Float32Array.from({ length: width * height }, (_, i) => {
+    const x = i % width + .5 - width / 2
+    const y = Math.floor(i / width) + .5 - height / 2
+    const grain = Math.sin(i * 377.3) * 43758.5453
+    return Math.hypot(x, y) / width + (grain - Math.floor(grain) - .5) * .09
+  })
+  return (t: number) => {
+    if (t >= .8) {
+      ctx.clearRect(0, 0, width, height)
+      return
+    }
+    const radius = .015 + .6 * smooth(t, .085, .8)
+    for (let i = 0; i < cells.length; i++) {
+      mask.data[4 * i + 3] = 255 * smooth(cells[i], radius - .04, radius + .04)
+    }
+    ctx.putImageData(mask, 0, 0)
+  }
+}
+
 export function Reading({ children }: { children: ReactNode }) {
   const root = useRef<HTMLDivElement>(null)
   const animate = useMotion()
@@ -24,8 +51,9 @@ export function Reading({ children }: { children: ReactNode }) {
     const track = area.querySelector<HTMLElement>(".passage-reveal")
     const stage = area.querySelector<HTMLElement>(".passage-stage")
     const pond = stage?.querySelector<HTMLElement>(".pond")
-    const copy = essay.querySelector(".zoom-words")
-    let words: HTMLElement[] = []
+    const veil = pond?.querySelector<HTMLCanvasElement>(".pond-bloom")
+    const reveal = veil && bloom(veil)
+    const words = essay.querySelectorAll<HTMLElement>("[data-ink]")
     let frame = 0
     let distance = 0
     let top = 0
@@ -36,13 +64,7 @@ export function Reading({ children }: { children: ReactNode }) {
     let previous = -1
     let entry = -1
 
-    // Preserve the dial's chosen length. Only the words after the lead take
-    // part in the four-word fade, and an outgoing animation never counts twice.
-    const text = () => {
-      words = Array.from((copy ?? essay).querySelectorAll<HTMLElement>("[data-ink]"))
-      previous = -1
-      paintText(scrollY())
-    }
+    // Leave the lead in full colour and blend the next four words as the reader scrolls.
     function paintText(y: number) {
       const blend = 4
       const cursor = (distance <= 0 ? 1 : unit(y / distance)) * (words.length + blend)
@@ -64,7 +86,7 @@ export function Reading({ children }: { children: ReactNode }) {
       if (track && stage && pond) {
         extent = Math.max(1, track.offsetHeight - stage.offsetHeight)
         small = Math.min(stage.clientWidth * .58, height * .5)
-        large = Math.hypot(stage.clientWidth, stage.offsetHeight) * 1.65
+        large = Math.max(stage.clientWidth, height) * 2.05
         lift = pond.offsetTop + pond.offsetHeight / 2 - stage.offsetHeight / 2
       }
       entry = -1
@@ -77,16 +99,19 @@ export function Reading({ children }: { children: ReactNode }) {
       if (!stage) return
       const t = unit((y - top) / extent)
       if (t === entry) return
+      if (t < .8 || entry < .8) reveal?.(t)
       entry = t
       const diameter = small + (large - small) * unit(t * 1.2) ** 2
       const raised = 1 - smooth(t, .375, .818)
-      stage.style.setProperty("--rim-scale", String(diameter / 400))
+      stage.style.setProperty("--rim-scale", String(diameter / 1000))
       stage.style.setProperty("--opening-radius", diameter * .32 + 1 + "px")
       stage.style.setProperty("--raise", -lift * raised + "px")
       stage.style.setProperty("--magnify", String(1 + .19 * raised))
-      stage.style.setProperty("--headline", String(smooth(t, .56, .81)))
+      stage.style.setProperty("--pearl", String(1 + 1.32 * (1 - smooth(t, .11, .42))))
+      stage.style.setProperty("--headline", String(smooth(t, .561, .813)))
       stage.style.setProperty("--subtitle", String(smooth(t, .605, .853)))
       stage.style.setProperty("--caption", String(smooth(t, .78, .95)))
+      stage.style.setProperty("--cover", String(1 - smooth(t, .834, .974)))
       stage.dataset.clear = String(t >= .974)
     }
     function schedule() { if (!frame) frame = requestAnimationFrame(paint) }
@@ -95,14 +120,10 @@ export function Reading({ children }: { children: ReactNode }) {
     if (track) observer.observe(track)
     if (viewport) observer.observe(viewport)
     if (pond) observer.observe(pond)
-    const sentence = new MutationObserver(text)
-    if (copy) sentence.observe(copy, { childList: true, subtree: true })
     measure()
-    text()
     container.addEventListener("scroll", schedule, { passive: true })
     window.addEventListener("resize", measure)
     return () => {
-      sentence.disconnect()
       observer.disconnect()
       container.removeEventListener("scroll", schedule)
       window.removeEventListener("resize", measure)

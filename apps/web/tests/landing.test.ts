@@ -12,11 +12,6 @@ import { Landing } from "../app/landing/Landing"
 import { defaults, designs, isDesign, previewURL, readSettings } from "../app/landing/designs"
 import { openingNumber, openingPath, openings } from "../app/landing/openings"
 import { collection, heroes, heroPath } from "../app/landing/heroes"
-import { dials, dialPath, placementFor, placements } from "../app/landing/dials"
-import FinishesPage from "../app/preview/finishes/page"
-import { finishPath, finishes, getFinish } from "../app/landing/finishes"
-import DialGallery from "../app/preview/dials/page"
-import DialPage, { generateStaticParams as dialParams, generateMetadata as dialMetadata } from "../app/preview/dials/[dial]/page"
 import { readings, readingPath } from "../app/landing/readings"
 import { guide, initial, question, storyFor } from "../app/landing/readings/stories"
 import ReadingGallery from "../app/preview/readings/page"
@@ -226,10 +221,24 @@ test("the interactive stories have meaningful first states and real destinations
   assert.match(cards, /noon\.webp.*dusk\.webp.*night\.webp/)
 })
 
+test("the homepage opens with a continuous story and reveals the two models without a dial", () => {
+  const html = render(HomePage)
+  const [story, scene] = html.split('class="passage-text"')[1].split('class="passage-reveal"')
+  assert.equal(story.match(/<p>/g)?.length, 2)
+  const lead = story.split('data-ink=""')[0]
+  assert.ok(lead.includes(">agent<") && lead.includes(">code<"))
+  assert.ok((story.match(/data-ink=""/g)?.length ?? 0) > 30)
+  assert.match(story.replace(/<[^>]*>/g, ""), /Silicon Omni powers your agent with the models and subscriptions you choose/)
+  assert.equal(scene.match(/href="#omni-opening"/g)?.length, 8)
+  assert.doesNotMatch(html, /data-dial=|word count|role="slider"|type="range"|class="sample-tools"|preview\/(dials|finishes)/i)
+  assert.match(html, /href="#omni-question"/)
+  assert.ok(html.includes(question + " " + guide))
+})
+
 test("Passage illustrations leave the original words in selectable text without extra prompts", () => {
   const intro = render(HomePage).split('class="passage-reveal"')[0]
   assert.equal(intro.match(/class="mini-holder"/g)?.length, 5)
-  for (const term of ["Scout", "idea", "conversation", "code", "Silicon Omni"]) {
+  for (const term of ["agent", "code", "conversation", "Silicon Omni", "models"]) {
     assert.ok(intro.includes('>' + term + '<span class="passage-link">'), term)
   }
   assert.doesNotMatch(intro, /restore the sentence|show an example|data-example|aria-pressed/)
@@ -334,9 +343,9 @@ test("each opening can precede each hero without changing the session, setup or 
   }
 })
 
-test("the five adjustable openings have direct links, a circular picker and working first states", async () => {
+test("the four adjustable openings have direct links, a circular picker and working first states", async () => {
   const gallery = render(ReadingGallery)
-  assert.equal(readings.length, 5)
+  assert.equal(readings.length, 4)
   assert.deepEqual(readingParams(), readings.map(({ id }) => ({ reading: id })))
   for (const [i, { id, name, action }] of readings.entries()) {
     const href = readingPath(id)
@@ -388,59 +397,5 @@ test("every length keeps all previous words, counts the actual copy and ends at 
       assert.equal(visible.flatMap(s => s.words.map(w => w.token)).join(" "), text)
       prefix = text
     }
-  }
-})
-
-test("six dials use the same story and each offers one copy action in its own position", async () => {
-  const gallery = render(DialGallery)
-  assert.equal(dials.length, 6)
-  assert.equal(new Set(dials.map(({ place }) => place)).size, 6)
-  assert.deepEqual(dialParams(), dials.map(({ id }) => ({ dial: id })))
-  const { counts } = storyFor("dial")
-  for (const [i, { id, name, action, place }] of dials.entries()) {
-    const href = dialPath(id)
-    const card = gallery.split('href="' + href + '"')[1]?.split("</a>")[0]
-    const thumbnail = "/dials/" + id + ".webp"
-    assert.ok(existsSync("public" + thumbnail))
-    for (const part of [thumbnail, name, action, openingNumber(i)]) assert.ok(card?.includes(part), part)
-    const nav = collection({ kind: "dial", id })
-    assert.equal(nav.current.path, href)
-    assert.equal(nav.previous.id, dials.at(i - 1)!.id)
-    assert.equal(nav.next.id, dials[(i + 1) % dials.length].id)
-    const props = { params: Promise.resolve({ dial: id }) }
-    assert.deepEqual((await dialMetadata(props)).robots, { index: false, follow: false })
-    const page = await DialPage(props)
-    const html = render(() => page)
-    const opening = html.split('data-dial="' + id + '"')[1].split("</section>")[0]
-    assert.ok(opening.includes('data-length="' + counts[initial.dial] + '"'))
-    assert.ok(opening.includes('aria-valuetext="' + counts[initial.dial] + ' words"'))
-    assert.match(opening, /role="slider"/)
-    assert.equal(opening.match(/mini-holder/g)?.length, 2)
-    assert.doesNotMatch(opening, /aria-haspopup="dialog"|role="dialog"|show an example|data-example|restore the sentence/)
-    assert.equal(opening.match(/data-ink=""/g)?.length, counts[initial.dial] - counts[0])
-    assert.equal(html.match(/id="dial-request"/g)?.length, 1)
-    assert.equal(html.match(/href="#dial-request"/g)?.length, 1)
-    assert.ok(html.includes('data-place="' + place + '"'))
-    assert.ok(html.includes(question) && html.includes(guide))
-    assert.equal(placementFor(id, "unknown"), place)
-    for (const [override] of placements) assert.equal(placementFor(id, override), override || place)
-  }
-  await assert.rejects(DialPage({ params: Promise.resolve({ dial: "other" }) }), /404/)
-})
-
-test("Studio compares five working finishes on one count and keeps the original dial", () => {
-  const gallery = render(FinishesPage)
-  assert.equal(finishes.length, 5)
-  assert.equal(new Set(finishes.map(f => f.id)).size, 5)
-  assert.ok(gallery.includes('href="' + dialPath("studio") + '"'))
-  assert.equal(gallery.match(/role="slider"/g)?.length, 5)
-  assert.equal(gallery.match(/aria-valuetext="31 words"/g)?.length, 5)
-  assert.equal(getFinish("unknown"), undefined)
-  for (const { id, name } of finishes) {
-    assert.ok(gallery.includes('href="' + finishPath(id) + '"'))
-    assert.ok(gallery.includes('data-finish="' + id + '"'))
-    assert.ok(gallery.includes(name))
-    assert.equal(getFinish(id), id)
-    assert.equal(finishPath(id, "?ask=under"), "/preview/dials/studio?ask=under&finish=" + id)
   }
 })

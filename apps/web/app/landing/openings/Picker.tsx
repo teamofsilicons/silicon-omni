@@ -7,18 +7,15 @@ import { Popover, PopoverContent, PopoverTrigger } from "@teamofsilicons/silicon
 import {
   ArrowLeft, ArrowRight, ArrowUp, ArrowDown, BookOpen, CaretUpDown, Clock, EnvelopeSimple, Flower, FlowerLotus,
   GitBranch, MoonStars, Path, PencilLine, SquaresFour, TextColumns, TextT, VinylRecord, Balloon, House, Train,
-  Plugs, Robot, FlowerTulip, Waveform, PaperPlaneTilt, ListNumbers, Wallet, Images, Stack, SunHorizon, CircleDashed, Aperture, Radio, CircleNotch, Sliders, Article, MagnifyingGlass, Gauge, Pulse, Chats,
+  Plugs, Robot, FlowerTulip, Waveform, PaperPlaneTilt, ListNumbers, Wallet, Images, Stack, Article, MagnifyingGlass, Pulse, Chats,
 } from "@phosphor-icons/react"
-import { finishes, finishGallery, type Finish } from "../finishes"
-import { dialGallery } from "../dials"
 import { readingGallery } from "../readings"
 import { galleryPath, openingNumber, openings } from "./index"
 import { collection, heroGallery, heroPath, type Intro, type Selection } from "../heroes"
 import "./picker.css"
 
 const symbols = {
-  studio: Radio, halo: CircleDashed, sunrise: SunHorizon, drum: Sliders, iris: Aperture, pocket: CircleNotch,
-  inline: Article, lens: MagnifyingGlass, dial: Gauge, current: Pulse, ask: Chats,
+  inline: Article, lens: MagnifyingGlass, current: Pulse, ask: Chats,
   bloom: FlowerLotus, letter: EnvelopeSimple, verse: MoonStars, compose: PencilLine, hours: Clock,
   margins: TextColumns, fork: GitBranch, reel: VinylRecord, thread: Path, zoom: TextT,
   kites: Balloon, cabin: House, express: Train, patch: Plugs, portrait: Robot,
@@ -33,7 +30,7 @@ const atHero = () => {
 
 // Keep comparison available when Shift + H hides the controls. Place a paired
 // preview at the same section the reader was comparing.
-export function OpeningKeys({ selected, search, hidden, changeFinish }: Props & { hidden: boolean; changeFinish?: (id: Finish) => void }) {
+export function OpeningKeys({ selected, search, hidden }: Props & { hidden: boolean }) {
   const router = useRouter()
   const paired = selected.kind === "hero" && selected.intro
   useLayoutEffect(() => {
@@ -71,13 +68,6 @@ export function OpeningKeys({ selected, search, hidden, changeFinish }: Props & 
       if (e.target instanceof HTMLElement && (e.target.isContentEditable ||
         e.target.closest('input, textarea, select, [role=slider], [role=listbox], [role=tablist], [role=radiogroup]'))) return
       e.preventDefault()
-      if (changeFinish) {
-        const id = new URLSearchParams(search).get("finish")
-        const index = finishes.findIndex(item => item.id === id)
-        const step = e.key === "ArrowLeft" ? -1 : 1
-        changeFinish(finishes[(index + step + finishes.length) % finishes.length].id)
-        return
-      }
       const { previous, next } = collection(selected)
       const target = e.key === "ArrowLeft" ? previous : next
       const hide = hidden ? (search ? "&" : "?") + "controls=off" : ""
@@ -86,7 +76,7 @@ export function OpeningKeys({ selected, search, hidden, changeFinish }: Props & 
     }
     window.addEventListener("keydown", move)
     return () => window.removeEventListener("keydown", move)
-  }, [router, selected, search, hidden, changeFinish])
+  }, [router, selected, search, hidden])
   return null
 }
 
@@ -121,9 +111,8 @@ export function Picker({ selected, search }: Props) {
   const isHero = selected.kind === "hero"
   const paired = isHero && selected.intro
   const reading = selected.kind === "reading"
-  const dial = selected.kind === "dial"
-  const label = isHero ? "hero" : reading ? "reading" : dial ? "dial" : "opening"
-  const all = dial ? "all six" : reading ? "all five" : "all ten"
+  const label = isHero ? "hero" : reading ? "reading" : "opening"
+  const all = reading ? "all four" : "all ten"
   const number = openingNumber(index) + " / " + String(items.length).padStart(2, "0")
   useEffect(() => {
     if (!paired) return
@@ -138,7 +127,7 @@ export function Picker({ selected, search }: Props) {
     }
   }, [paired])
   const suffix = search + (paired && lower ? "#hero" : "")
-  return <nav className="opening-picker" data-collection={selected.kind} aria-label={isHero ? "Hero styles" : reading ? "Reading styles" : dial ? "Dial styles" : "Opening styles"}>
+  return <nav className="opening-picker" data-collection={selected.kind} aria-label={isHero ? "Hero styles" : reading ? "Reading styles" : "Opening styles"}>
     <Link className="opening-overview" aria-label={"View " + all + " " + (isHero ? "heroes" : label + "s")}
       title={"View " + all} href={gallery + search}><SquaresFour aria-hidden size={17} /></Link>
     <Link href={previous.path + suffix} aria-label={"Previous " + label + ", " + previous.name} title={previous.name + " (←)"} aria-keyshortcuts="ArrowLeft">
@@ -148,7 +137,7 @@ export function Picker({ selected, search }: Props) {
       <PopoverTrigger className="opening-switch" title={"See " + all} aria-label={number + " " + current.name + ", choose " + label}>
         <span>{number}</span> {current.name} <CaretUpDown aria-hidden size={14} />
       </PopoverTrigger>
-      <PopoverContent className="opening-list" aria-label={isHero ? "Choose a hero" : reading ? "Choose a reading" : dial ? "Choose a dial" : "Choose an opening"} side="top" align="center" sideOffset={12} collisionPadding={10}>
+      <PopoverContent className="opening-list" aria-label={isHero ? "Choose a hero" : reading ? "Choose a reading" : "Choose an opening"} side="top" align="center" sideOffset={12} collisionPadding={10}>
         <div className="picker-title">
           <Link href={gallery + search}><SquaresFour aria-hidden size={16} /> View {all}</Link>
           <span>Use ← → to compare</span>
@@ -163,9 +152,7 @@ export function Picker({ selected, search }: Props) {
           })}
         </div>
         <div className="picker-originals">
-          {dial ? <Link href={finishGallery + search}><Radio aria-hidden /> Studio finishes</Link>
-            : reading ? <Link href={dialGallery + search}><Gauge aria-hidden /> Six dials</Link>
-            : <Link href={"/preview/passage" + search}><BookOpen aria-hidden /> Original Passage</Link>}
+          <Link href={"/preview/passage" + search}><BookOpen aria-hidden /> Passage</Link>
           {isHero ? <Link href={"/preview/garden" + search}><Flower aria-hidden /> Garden</Link>
             : reading ? <Link href={galleryPath + search}><TextT aria-hidden /> Openings</Link>
             : <Link href={readingGallery + search}><MagnifyingGlass aria-hidden /> Zoom styles</Link>}

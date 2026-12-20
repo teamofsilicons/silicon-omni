@@ -4,10 +4,11 @@ import { ButtonLink } from "@teamofsilicons/silicon-ui/button-link"
 import { Check, CopySimple } from "@phosphor-icons/react"
 import { useEffect, useRef, useState } from "react"
 
-export function Copy({ text, label = "Copy", name, target, title }: {
+export function Copy({ text, label = "Copy", name, target, title, compact }: {
   text: string
   label?: string
   name?: string
+  compact?: boolean
   title?: string
   target: string
 }) {
@@ -18,6 +19,8 @@ export function Copy({ text, label = "Copy", name, target, title }: {
   async function copy(event: React.MouseEvent<HTMLAnchorElement>) {
     if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return
     event.preventDefault()
+    // Keep the copy confirmation visible inside a navigation menu.
+    if (compact) event.stopPropagation()
     clearTimeout(timer.current)
     try {
       await navigator.clipboard.writeText(text)
@@ -40,8 +43,8 @@ export function Copy({ text, label = "Copy", name, target, title }: {
   // With scripts disabled the link goes directly to the selectable text.
   return <ButtonLink
     className="omni-copy"
-    variant={name ? "ghost" : "primary"}
-    size={name ? "sm" : "lg"}
+    variant={compact ? "secondary" : name ? "ghost" : "primary"}
+    size={name || compact ? "sm" : "lg"}
     href={"#" + target}
     onClick={copy}
     aria-label={name}

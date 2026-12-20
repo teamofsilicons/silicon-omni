@@ -28,16 +28,6 @@ const stories: Record<ReadingStyle, Phrase[]> = {
     { text: "You can see which model handled each turn." },
     { text: "Open that turn to see its tool calls and any thinking summary the harness shared.", picture: "usage", word: "turn" },
   ],
-  dial: [
-    { text: "Silicon Omni powers your agent with the models you connect.", picture: "models", word: "models", accent: "your agent" },
-    { text: "Your agent starts a code review." },
-    { text: "Halfway through, one account hits its limit.", picture: "limit", word: "limit" },
-    { text: "Omni tries another account for the same model." },
-    { text: "If needed, Omni tries your backup model next." },
-    { text: "A match keeps the review in the same session." },
-    { text: "New sessions rotate across equally ranked accounts." },
-    { text: "Your dashboard shows the limits each provider reports.", picture: "usage", word: "dashboard" },
-  ],
   current: [
     { text: "You build the agent.", accent: "agent." },
     { text: "Silicon Omni connects it to your models.", accent: "models." },
@@ -60,7 +50,7 @@ const stories: Record<ReadingStyle, Phrase[]> = {
   ],
 }
 
-export const initial = { inline: 2, lens: 0, dial: 3, current: 1, ask: 1 }
+export const initial = { inline: 2, lens: 0, current: 1, ask: 1 }
 export const guide = "https://omni.teamofsilicons.com/docs"
 export const question = "How could we use Silicon Omni with my subscriptions?"
 

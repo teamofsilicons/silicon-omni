@@ -1,27 +1,17 @@
 import { Mark } from "../../mark"
 
 /** The pictures sit on the type baseline and are part of the sentence. */
-export function Idea() {
-  return <span className="mini filament" aria-hidden>
-    <svg viewBox="0 0 52 60" fill="none" focusable="false">
-      <defs>
-        <radialGradient id="glass" cx="38%" cy="29%" r="70%">
-          <stop stopColor="#fff9dc" /><stop offset=".42" stopColor="#ffe054" /><stop offset=".74" stopColor="#ffae17" /><stop offset="1" stopColor="#fd7714" />
-        </radialGradient>
-        <linearGradient id="chrome">
-          <stop stopColor="#646879" /><stop offset=".45" stopColor="#f5f4f0" /><stop offset=".74" stopColor="#bcbec7" /><stop offset="1" stopColor="#596079" />
-        </linearGradient>
-      </defs>
-      <g className="lit">
-        <path fill="#343342" d="M19 49h14c0 11-14 11-14 0Z" />
-        <path d="M16 40c-1-8-10-9-10-20a20 20 0 1 1 40 0c0 11-9 13-10 20l-2 5H18Z" fill="url(#glass)" />
-        <path d="m22 42-3-17q3-4 7 3 4-7 7-3l-3 17" stroke="#a55e13" strokeWidth="2" />
-        <path d="M11 21q0-12 12-15" stroke="white" strokeOpacity=".9" strokeWidth="4.2" strokeLinecap="round" />
-        {[0, 1, 2].map(i => <rect key={i} x={15.5 + i} y={39 + i*4} width={21 - i*2} height={5.5} rx={2.5} stroke="#85550e" strokeOpacity=".36" fill="url(#chrome)" />)}
-      </g>
-      <g className="spark" stroke="#ffac0a" strokeWidth="3" strokeLinecap="round">
-        <path d="m-5 1-5-4m34-6v-7m32 20 6-3M-4 20h-8m68 4 7 2" />
-      </g>
+export function Models() {
+  return <span className="mini little-models" aria-hidden>
+    <svg viewBox="0 0 70 64">
+      {["#4733de","#097dff","#fa6128"].map((ink, i) => <g key={ink} transform={"translate(0 " + (26 - i * 12) + ")"}>
+        <defs><linearGradient id={"deck" + i} x1=".24" y1="0" x2=".75" y2=".9">
+          <stop stopColor={["#8379ff","#6ce1ff","#ffd362"][i]} /><stop offset="1" stopColor={ink} />
+        </linearGradient></defs>
+        <path fill={ink} d="M3 16h64v5q0 2-5 5L42 36q-7 3-14 0L8 26q-5-2-5-5Z" />
+        <path fill={"url(#deck" + i + ")"} stroke="#fffb" strokeWidth="1.3" d="M8 12 28 2q7-3 14 0l20 10q11 5 0 10L42 32q-7 3-14 0L8 22q-11-5 0-10" />
+        <ellipse cx="35" cy="16" rx="8" ry="4" fill="#fff" />
+      </g>)}
     </svg>
   </span>
 }
@@ -62,7 +52,8 @@ export function Terminal() {
         </linearGradient>
       </defs>
       <rect x="1.5" y="2" width="69" height="51" rx="11" fill="url(#term)" stroke="url(#term-stroke)" strokeWidth="3" />
-      <path d="m17 17 12 10-12 10" stroke="white" strokeWidth="4.5" strokeLinejoin="round" strokeLinecap="round" />
+      <path className="prompt" d="m17 17 12 10-12 10" stroke="white" strokeWidth="4.5" strokeLinejoin="round" strokeLinecap="round" />
+      <path className="check" d="m21 28 9 9 20-21" pathLength="1" stroke="#91ffb5" strokeWidth="5" strokeLinecap="round" strokeLinejoin="round" />
       <path className="cursor" d="M36 38h17" stroke="#8dffa9" strokeWidth="4" strokeLinecap="round" />
     </svg>
   </span>

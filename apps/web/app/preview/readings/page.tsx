@@ -3,7 +3,7 @@ import { Gallery } from "../openings/Gallery"
 import "../openings/gallery.css"
 
 export const metadata: Metadata = {
-  title: "Five ways to read Omni · Silicon Omni",
+  title: "Four ways to read Omni · Silicon Omni",
   robots: { index: false, follow: false },
 }
 

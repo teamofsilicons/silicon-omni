@@ -1,7 +1,7 @@
-import { Fragment, type ReactNode } from "react"
+import { Fragment, type CSSProperties, type ReactNode } from "react"
 import { ButtonLink } from "@teamofsilicons/silicon-ui/button-link"
 import { ArrowRight } from "@phosphor-icons/react/dist/ssr"
-import { Idea, Terminal, Thoughts, Token } from "./Minis"
+import { Models, Terminal, Thoughts, Token } from "./Minis"
 import { Reading } from "./Reading"
 import { Annotation } from "./Annotation"
 import { Session } from "./Session"
@@ -9,6 +9,24 @@ import "./passage.css"
 
 function Ink({ children }: { children: string }) {
   return children.split(" ").map((word, i) => <Fragment key={i}>{i ? " " : ""}<span data-ink="">{word}</span></Fragment>)
+}
+
+// The 640px opening has the same smoothed corners as the Accounts artwork.
+// Clip the inner half of each stroke so all eight bands grow outwards.
+const opening = "M640 180c84.85 0 127.28 0 153.64 26.36c26.36 26.36 26.36 68.79 26.36 153.64L820 640c0 84.85 0 127.28 -26.36 153.64c-26.36 26.36 -68.79 26.36 -153.64 26.36L360 820c-84.85 0 -127.28 0 -153.64 -26.36c-26.36 -26.36 -26.36 -68.79 -26.36 -153.64L180 360c0 -84.85 0 -127.28 26.36 -153.64c26.36 -26.36 68.79 -26.36 153.64 -26.36Z"
+const bands = 8
+
+function Portal() {
+  return <svg className="passage-rings" width="1000" height="1000" viewBox="0 0 1000 1000" aria-hidden>
+    <defs>
+      <path id="omni-opening" d={opening} />
+      <clipPath id="omni-rim"><path clipRule="evenodd" d={"M0 0H1000V1000H0Z" + opening} /></clipPath>
+    </defs>
+    <g clipPath="url(#omni-rim)" fill="none">
+      {Array.from({ length: bands }, (_, i) =>
+        <use key={i} href="#omni-opening" strokeWidth={360 * (1 - i / bands)} style={{ "--i": i } as CSSProperties} />)}
+    </g>
+  </svg>
 }
 
 const notes = [
@@ -29,32 +47,25 @@ export function Passage({ children, hero }: { children?: ReactNode; hero?: React
     <Reading>
       {children ?? <div className="passage-text">
         <p>
-          The name we give an <span className="accent">agent</span> can outlast the model that powers it.{" "}
-          <Ink>When we ask</Ink>{" "}
-          <Annotation text="Scout"><img className="mini scout" src="/prints/scout.webp" width="432" height="432" alt="" /></Annotation>{" "}
-          <Ink>to revisit an</Ink>{" "}
-          <Annotation text="idea"><Idea /></Annotation>,{" "}
-          <Ink>we expect to pick up the</Ink>{" "}
+          Your <Annotation lead accent text="agent"><img className="mini scout" src="/prints/scout.webp" width="432" height="432" alt="" /></Annotation>{" "}
+          has spent the last hour tracking down a bug in your <Annotation lead text="code"><Terminal /></Annotation>.{" "}
+          <Ink>It finds the problem, writes a fix and starts running the tests. With one test left, your account hits its limit. Can you switch to another subscription in the middle of a</Ink>{" "}
           <Annotation text="conversation"><Thoughts /></Annotation>{" "}
-          <Ink>where we left it, even if the model has changed.</Ink>
+          <Ink>and let your agent finish without explaining the problem all over again?</Ink>
         </p>
         <p>
-          <Ink>We call an agent like Scout a</Ink> <span data-ink="" className="accent">Silicon.</span>{" "}
-          <Ink>Over the life of a project, Scout might use one model to read through our</Ink>{" "}
-          <Annotation text="code"><Terminal /></Annotation>{" "}
-          <Ink>and another to help us decide what to build next.</Ink>
-        </p>
-        <p>
-          <Ink>We built</Ink> <Annotation accent text="Silicon Omni"><Token /></Annotation>{" "}
-          <Ink>to give our agents that freedom. We choose which models and accounts they can use. Omni carries our conversation from one to the next.</Ink>
+          <Annotation accent text="Silicon Omni"><Token /></Annotation>{" "}
+          <Ink>powers your agent with the</Ink>{" "}
+          <Annotation text="models"><Models /></Annotation>{" "}
+          <Ink>and subscriptions you choose. It can switch accounts automatically when one hits its limit. You can change models, too. Omni passes along the relevant history so your agent can get back to that last test.</Ink>
         </p>
       </div>}
       {hero ?? <div className="passage-reveal">
         <div className="passage-stage">
           <div className="passage-scene">
             <div className="passage-title">
-              <h1><span>One Silicon.</span><br /><span className="accent">Many models.</span></h1>
-              <p className="intro">When one account reaches its limit, Omni can switch to the next and keep your agent working in the same session.</p>
+              <h1><span>One agent.</span><br /><span className="accent">Many models.</span></h1>
+              <p className="intro">Switch models mid-conversation. See which tools your agent called and how many tokens it used on each turn.</p>
             </div>
             <div className="pond" aria-hidden>
               <img className="koi warm" src="/prints/saffron.webp" alt="" width="1208" height="768" />
@@ -64,12 +75,10 @@ export function Passage({ children, hero }: { children?: ReactNode; hero?: React
                 {[[380,103,7],[363,70,10],[409,133,4],[540,105,5],[554,74,11],[543,48,3],[437,270,4],[481,292,9],[469,317,4]].map(([cx,cy,r],i) =>
                   <circle key={i} cx={cx} cy={cy} r={r} stroke={i < 3 ? "#ff934c" : "#478aff"} strokeWidth="1.8" />)}
               </svg>
+              <canvas className="pond-bloom" width="264" height="116" />
             </div>
           </div>
-          <svg className="passage-rings" viewBox="0 0 400 400" fill="none" aria-hidden>
-            {["#3460f0","#557bec","#7389f8","#9985ef","#d981c3","#ff8e85","#ffb880","#ffdfb5"].map((color, i) =>
-              <circle key={color} cx="200" cy="200" r={195.5 - i * 9} stroke={color} strokeWidth="9.5" />)}
-          </svg>
+          <Portal />
         </div>
       </div>}
     </Reading>

@@ -18,10 +18,10 @@ export function Illustration({ label, children }: { label: string; children: Rea
   </button>
 }
 
-export function Annotation({ accent, text, children }: {
-  accent?: boolean; text: string; children: ReactNode
+export function Annotation({ accent, lead, text, children }: {
+  accent?: boolean; lead?: boolean; text: string; children: ReactNode
 }) {
-  return <span className={"with-mini" + (accent ? " accent" : "")} data-ink="">
+  return <span className={"with-mini" + (accent ? " accent" : "")} data-ink={lead ? undefined : ""}>
     {text}<Illustration label={text}>{children}</Illustration>
   </span>
 }

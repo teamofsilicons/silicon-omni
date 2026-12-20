@@ -6,6 +6,9 @@ export default {
   turbopack: { root: fileURLToPath(new URL(".", import.meta.url)) },
   async redirects() {
     return [
+      { source: "/preview/dials/:path*", destination: "/", permanent: false },
+      { source: "/preview/finishes/:path*", destination: "/", permanent: false },
+      { source: "/preview/readings/dial", destination: "/", permanent: false },
       { source: "/preview/:id(studio|orbit|camp|glow|relay|keys)", destination: "/preview/passage", permanent: false },
     ]
   },

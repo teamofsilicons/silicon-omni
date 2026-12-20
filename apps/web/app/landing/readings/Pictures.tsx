@@ -1,5 +1,5 @@
 import { Illustration } from "../passage/Annotation"
-import { Terminal, Thoughts, Token } from "../passage/Minis"
+import { Models, Terminal, Thoughts, Token } from "../passage/Minis"
 import type { Picture } from "./stories"
 
 // A split glass brain. The two halves open slightly around the spark on hover.
@@ -28,21 +28,6 @@ function Brain() {
         </g>
       </g>)}
       <path className="sparkle" fill="#ffc739" stroke="#ff8720" strokeWidth=".7" d="m40 16 3 13 8 4-8 3-3 14-3-14-8-3 8-4Z" />
-    </svg>
-  </span>
-}
-
-function Models() {
-  return <span className="mini little-models" aria-hidden>
-    <svg viewBox="0 0 70 64">
-      {["#4733de","#097dff","#fa6128"].map((ink, i) => <g key={ink} transform={"translate(0 " + (26 - i * 12) + ")"}>
-        <defs><linearGradient id={"deck" + i} x1=".24" y1="0" x2=".75" y2=".9">
-          <stop stopColor={["#8379ff","#6ce1ff","#ffd362"][i]} /><stop offset="1" stopColor={ink} />
-        </linearGradient></defs>
-        <path fill={ink} d="M3 16h64v5q0 2-5 5L42 36q-7 3-14 0L8 26q-5-2-5-5Z" />
-        <path fill={"url(#deck" + i + ")"} stroke="#fffb" strokeWidth="1.3" d="M8 12 28 2q7-3 14 0l20 10q11 5 0 10L42 32q-7 3-14 0L8 22q-11-5 0-10" />
-        <ellipse cx="35" cy="16" rx="8" ry="4" fill="#fff" />
-      </g>)}
     </svg>
   </span>
 }
