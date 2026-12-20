@@ -7,14 +7,16 @@ import { Popover, PopoverContent, PopoverTrigger } from "@teamofsilicons/silicon
 import {
   ArrowLeft, ArrowRight, ArrowUp, ArrowDown, BookOpen, CaretUpDown, Clock, EnvelopeSimple, Flower, FlowerLotus,
   GitBranch, MoonStars, Path, PencilLine, SquaresFour, TextColumns, TextT, VinylRecord, Balloon, House, Train,
-  Plugs, Robot, FlowerTulip, Waveform, PaperPlaneTilt, ListNumbers, Wallet, Images, Stack, Article, MagnifyingGlass, Gauge, Pulse, Chats,
+  Plugs, Robot, FlowerTulip, Waveform, PaperPlaneTilt, ListNumbers, Wallet, Images, Stack, SunHorizon, CircleDashed, Aperture, Radio, CircleNotch, Sliders, Article, MagnifyingGlass, Gauge, Pulse, Chats,
 } from "@phosphor-icons/react"
+import { dialGallery } from "../dials"
 import { readingGallery } from "../readings"
 import { galleryPath, openingNumber, openings } from "./index"
 import { collection, heroGallery, heroPath, type Intro, type Selection } from "../heroes"
 import "./picker.css"
 
 const symbols = {
+  studio: Radio, halo: CircleDashed, sunrise: SunHorizon, drum: Sliders, iris: Aperture, pocket: CircleNotch,
   inline: Article, lens: MagnifyingGlass, dial: Gauge, current: Pulse, ask: Chats,
   bloom: FlowerLotus, letter: EnvelopeSimple, verse: MoonStars, compose: PencilLine, hours: Clock,
   margins: TextColumns, fork: GitBranch, reel: VinylRecord, thread: Path, zoom: TextT,
@@ -111,8 +113,9 @@ export function Picker({ selected, search }: Props) {
   const isHero = selected.kind === "hero"
   const paired = isHero && selected.intro
   const reading = selected.kind === "reading"
-  const label = isHero ? "hero" : reading ? "reading" : "opening"
-  const all = reading ? "all five" : "all ten"
+  const dial = selected.kind === "dial"
+  const label = isHero ? "hero" : reading ? "reading" : dial ? "dial" : "opening"
+  const all = dial ? "all six" : reading ? "all five" : "all ten"
   const number = openingNumber(index) + " / " + String(items.length).padStart(2, "0")
   useEffect(() => {
     if (!paired) return
@@ -127,7 +130,7 @@ export function Picker({ selected, search }: Props) {
     }
   }, [paired])
   const suffix = search + (paired && lower ? "#hero" : "")
-  return <nav className="opening-picker" data-collection={selected.kind} aria-label={isHero ? "Hero styles" : reading ? "Reading styles" : "Opening styles"}>
+  return <nav className="opening-picker" data-collection={selected.kind} aria-label={isHero ? "Hero styles" : reading ? "Reading styles" : dial ? "Dial styles" : "Opening styles"}>
     <Link className="opening-overview" aria-label={"View " + all + " " + (isHero ? "heroes" : label + "s")}
       title={"View " + all} href={gallery + search}><SquaresFour aria-hidden size={17} /></Link>
     <Link href={previous.path + suffix} aria-label={"Previous " + label + ", " + previous.name} title={previous.name + " (←)"} aria-keyshortcuts="ArrowLeft">
@@ -137,7 +140,7 @@ export function Picker({ selected, search }: Props) {
       <PopoverTrigger className="opening-switch" title={"See " + all} aria-label={number + " " + current.name + ", choose " + label}>
         <span>{number}</span> {current.name} <CaretUpDown aria-hidden size={14} />
       </PopoverTrigger>
-      <PopoverContent className="opening-list" aria-label={isHero ? "Choose a hero" : reading ? "Choose a reading" : "Choose an opening"} side="top" align="center" sideOffset={12} collisionPadding={10}>
+      <PopoverContent className="opening-list" aria-label={isHero ? "Choose a hero" : reading ? "Choose a reading" : dial ? "Choose a dial" : "Choose an opening"} side="top" align="center" sideOffset={12} collisionPadding={10}>
         <div className="picker-title">
           <Link href={gallery + search}><SquaresFour aria-hidden size={16} /> View {all}</Link>
           <span>Use ← → to compare</span>
@@ -152,7 +155,8 @@ export function Picker({ selected, search }: Props) {
           })}
         </div>
         <div className="picker-originals">
-          <Link href={"/preview/passage" + search}><BookOpen aria-hidden /> Original Passage</Link>
+          {reading ? <Link href={dialGallery + search}><Gauge aria-hidden /> Six dials</Link>
+            : <Link href={"/preview/passage" + search}><BookOpen aria-hidden /> Original Passage</Link>}
           {isHero ? <Link href={"/preview/garden" + search}><Flower aria-hidden /> Garden</Link>
             : reading ? <Link href={galleryPath + search}><TextT aria-hidden /> Openings</Link>
             : <Link href={readingGallery + search}><MagnifyingGlass aria-hidden /> Zoom styles</Link>}

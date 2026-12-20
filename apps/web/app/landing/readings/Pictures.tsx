@@ -1,4 +1,4 @@
-import { Annotation } from "../passage/Annotation"
+import { useState } from "react"
 import { Terminal, Thoughts, Token } from "../passage/Minis"
 import type { Picture } from "./stories"
 
@@ -81,10 +81,19 @@ const icons = {
   agent: Agent, brain: Brain, models: Models, limit: Limit, context: Thoughts,
   harness: Terminal, usage: Usage, remote: Terminal, omni: Token,
 }
-const notes = { limit: "omni", context: "models" } as const
-
-export function PictureWord({ picture, word }: { picture: Picture; word: string }) {
+export function PictureWord({ picture, word, active, toggle }: {
+  picture: Picture; word: string; active: boolean; toggle: () => void
+}) {
   const Icon = icons[picture]
-  const note = picture === "limit" || picture === "context" ? notes[picture] : picture
-  return <Annotation kind={note} text={word} reading><Icon /></Annotation>
+  const label = word.replace(/[.,?]$/, "")
+  return <><button type="button" className="with-mini passage-link" aria-pressed={active}
+    aria-label={label + (active ? " — restore the sentence" : " — show an example")}
+    onClick={toggle} onKeyDown={e => { if (active && e.key === "Escape") toggle() }}>
+    {label}<span className="mini-holder"><Icon /></span>
+  </button>{word.slice(label.length)}</>
+}
+
+export function Endpoint({ picture, word, alternate }: { picture: Picture; word: string; alternate: string }) {
+  const [active, set] = useState(false)
+  return <PictureWord picture={picture} word={active ? alternate : word} active={active} toggle={() => set(!active)} />
 }

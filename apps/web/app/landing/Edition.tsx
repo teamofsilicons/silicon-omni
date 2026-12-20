@@ -11,6 +11,8 @@ import { MobileMenu } from "../components/MobileMenu"
 import { Mark } from "../mark"
 import { defaults, designs, dimensions, previewURL, readSettings, type Design, type Settings } from "./designs"
 import { repository } from "./product"
+import { placementFor, placements } from "./dials"
+import { AskPlacement, AskAction } from "./dials/AskAction"
 import { galleryPath } from "./openings"
 import type { Selection } from "./heroes"
 import { OpeningKeys, Picker } from "./openings/Picker"
@@ -22,6 +24,7 @@ const Motion = createContext(false)
 export const useMotion = () => useContext(Motion)
 
 export function Navigation() {
+  const inHeader = useContext(AskPlacement) === "header"
   const menu = links.map(([href, label]) => <Link key={href} href={href}>{label}</Link>)
   const github = <a href={repository} aria-label="Silicon Omni on GitHub" title="GitHub"><GithubLogo size={18} weight="fill" aria-hidden /></a>
   return <header className="edition-top">
@@ -29,8 +32,8 @@ export function Navigation() {
     <nav className="edition-mid" aria-label="Primary"><div>{menu}</div>{github}</nav>
     <div className="edition-actions">
       <ButtonLink href="#get-started" size="sm">Get started</ButtonLink>
-      <ButtonLink href="#for-agents" size="sm" variant="secondary">For agents</ButtonLink>
-      <MobileMenu>{menu}<a href="#for-agents">For agents</a>{github}</MobileMenu>
+      {inHeader ? <AskAction /> : <ButtonLink href="#for-agents" size="sm" variant="secondary">For agents</ButtonLink>}
+      <MobileMenu>{menu}{inHeader && <a href="#get-started">Get started</a>}<a href="#for-agents">For agents</a>{github}</MobileMenu>
     </div>
   </header>
 }
@@ -89,10 +92,12 @@ export function Edition({ design, preview, children }: { design: Design; preview
     }
   }, [])
 
-  function apply(next: Settings) {
+  function apply(next: Settings, place?: string) {
     setPrefs(next)
     const changed = previewURL(new URL(location.href), design, next)
     changed.pathname = location.pathname
+    if (place) changed.searchParams.set("ask", place)
+    else if (place === "") changed.searchParams.delete("ask")
     if (state !== "hidden") changed.searchParams.delete("controls")
     window.history.replaceState(null, "", changed)
     setUrl(changed)
@@ -104,7 +109,9 @@ export function Edition({ design, preview, children }: { design: Design; preview
   const style = { "--text-scale": prefs.type / 100, "--picture-scale": prefs.art / 100, "--spacing": prefs.space / 100 } as CSSProperties
   return <div className="edition" data-design={design} data-motion={enabled ? "on" : "off"} style={style}>
     <Motion.Provider value={Boolean(enabled && url)}>
-      {preview ? <div className="reading-window">{children}</div> : children}
+      <AskPlacement.Provider value={preview?.kind === "dial" ? placementFor(preview.id, search.get("ask")) : null}>
+        {preview ? <div className="reading-window">{children}</div> : children}
+      </AskPlacement.Provider>
     </Motion.Provider>
     {url && preview && <OpeningKeys selected={preview} search={query} hidden={state === "hidden"} />}
     {url && state !== "hidden" && <div ref={dock} className="sample-tools" data-state={state}>
@@ -130,12 +137,18 @@ export function Edition({ design, preview, children }: { design: Design; preview
         <Button size="sm" variant="ghost" title="Hide controls (Shift + H)" aria-label="Hide controls (Shift + H)" aria-keyshortcuts="Shift+H"
           onClick={() => { setOpen(false); show("small") }}><EyeSlash aria-hidden size={17} /></Button>
         {open && <section id="sample-settings" aria-label="Design settings">
+          {preview?.kind === "dial" && <label className="ask-position">
+            Ask your agent
+            <select value={search.get("ask") ?? ""} onChange={e => apply(prefs, e.target.value)}>
+              {placements.map(([value, title]) => <option key={value} value={value}>{title}</option>)}
+            </select>
+          </label>}
           {dimensions.map(({ key, label, min, max }) => <Slider key={key} min={min} max={max} label={preview && preview.kind !== "hero" && key === "type" ? "Text size" : label}
             format={percent} step={5} value={prefs[key]} onValueChange={v => apply({ ...prefs, [key]: v })} />)}
           <Switch checked={enabled} label={reduce ? "Reduced motion on this device" : "Motion"} disabled={reduce}
             onCheckedChange={motion => apply({ ...prefs, motion })} />
           <div className="sample-shortcut">
-            <Button size="sm" variant="ghost" onClick={() => apply(defaults)}><ArrowCounterClockwise aria-hidden /> Reset</Button>
+            <Button size="sm" variant="ghost" onClick={() => apply(defaults, "")}><ArrowCounterClockwise aria-hidden /> Reset</Button>
             <span>Show or hide <kbd>Shift + H</kbd></span>
           </div>
         </section>}

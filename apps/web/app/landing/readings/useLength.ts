@@ -81,6 +81,7 @@ export function useLength(start: number, counts: number[]) {
     size.observe(edition)
     const settings = new MutationObserver(fit)
     settings.observe(edition, { attributes: true, attributeFilter: ["style"] })
+    settings.observe(layout, { subtree: true, attributes: true, attributeFilter: ["data-example", "data-ask"] })
     document.fonts.addEventListener("loadingdone", fit)
     return () => {
       size.disconnect()

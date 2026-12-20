@@ -58,10 +58,10 @@
 
 /* Show all five adjustable openings together on a wide display. */
 @media (min-width: 1120px) {
-  [data-gallery="readings"] .gallery-intro { margin-block: clamp(32px,6svh,68px) clamp(26px,4svh,46px); }
-  [data-gallery="readings"] .gallery-intro h1 { font-size: clamp(48px,4vw,68px); }
-  [data-gallery="readings"] ol { grid-template-columns: repeat(6,minmax(0,1fr)); gap: 32px 22px; }
-  [data-gallery="readings"] li { grid-column: span 2; }
+  :is([data-gallery="readings"],[data-gallery="dials"]) .gallery-intro { margin-block: clamp(32px,6svh,68px) clamp(26px,4svh,46px); }
+  :is([data-gallery="readings"],[data-gallery="dials"]) .gallery-intro h1 { font-size: clamp(48px,4vw,68px); }
+  :is([data-gallery="readings"],[data-gallery="dials"]) ol { grid-template-columns: repeat(6,minmax(0,1fr)); gap: 32px 22px; }
+  :is([data-gallery="readings"],[data-gallery="dials"]) li { grid-column: span 2; }
   [data-gallery="readings"] li:nth-child(4) { grid-column: 2 / span 2; }
-  [data-gallery="readings"] .opening-preview div { gap: 9px; }
+  :is([data-gallery="readings"],[data-gallery="dials"]) .opening-preview div { gap: 9px; }
 }

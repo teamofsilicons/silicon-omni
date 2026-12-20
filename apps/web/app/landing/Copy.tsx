@@ -4,10 +4,11 @@ import { ButtonLink } from "@teamofsilicons/silicon-ui/button-link"
 import { Check, CopySimple } from "@phosphor-icons/react"
 import { useEffect, useRef, useState } from "react"
 
-export function Copy({ text, label = "Copy", name, target }: {
+export function Copy({ text, label = "Copy", name, target, title }: {
   text: string
   label?: string
   name?: string
+  title?: string
   target: string
 }) {
   const [result, setResult] = useState("")
@@ -44,6 +45,7 @@ export function Copy({ text, label = "Copy", name, target }: {
     href={"#" + target}
     onClick={copy}
     aria-label={name}
+    title={title}
   >
     {result === "Copied" ? <Check size={16} weight="bold" aria-hidden /> : <CopySimple size={16} aria-hidden />}
     <span className="copy-label" data-label={label}><span aria-live="polite">{result || label}</span></span>

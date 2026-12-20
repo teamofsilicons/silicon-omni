@@ -12,6 +12,9 @@ import { Landing } from "../app/landing/Landing"
 import { defaults, designs, isDesign, previewURL, readSettings } from "../app/landing/designs"
 import { openingNumber, openingPath, openings } from "../app/landing/openings"
 import { collection, heroes, heroPath } from "../app/landing/heroes"
+import { dials, dialPath, placementFor, placements } from "../app/landing/dials"
+import DialGallery from "../app/preview/dials/page"
+import DialPage, { generateStaticParams as dialParams, generateMetadata as dialMetadata } from "../app/preview/dials/[dial]/page"
 import { readings, readingPath } from "../app/landing/readings"
 import { guide, initial, question, storyFor } from "../app/landing/readings/stories"
 import ReadingGallery from "../app/preview/readings/page"
@@ -228,8 +231,8 @@ test("all five inline illustrations in Passage have named, keyboard-operable tri
   for (const [index, term] of ["Scout", "idea", "conversation", "code", "Silicon Omni"].entries()) {
     const button = buttons[index]
     assert.ok(button.includes('aria-label="' + term + ' '), term)
-    assert.match(button, /aria-haspopup="dialog"/)
-    assert.match(button, /aria-expanded="false"/)
+    assert.doesNotMatch(button, /aria-haspopup/)
+    assert.match(button, /aria-pressed="false"/)
     assert.match(button, /class="mini-holder"/)
   }
 })
@@ -369,6 +372,11 @@ test("the five adjustable openings have direct links, a circular picker and work
 test("every length keeps all previous words, counts the actual copy and ends at a complete sentence", () => {
   for (const { id } of readings) {
     const { sentences, lead, counts } = storyFor(id)
+    for (const { example, words } of sentences) {
+      if (!example) continue
+      assert.equal(words.filter(word => word.picture).length, 1)
+      assert.equal(words.map(word => word.alternate).join(" "), example, "an inline example must keep the word count")
+    }
     const shortest = sentences.slice(0, lead).map(s => s.text).join(" ")
     assert.match(shortest, /Silicon Omni/)
     assert.match(shortest, /agent/)
@@ -384,4 +392,40 @@ test("every length keeps all previous words, counts the actual copy and ends at 
       prefix = text
     }
   }
+})
+
+test("six dials use the same story and each offers one copy action in its own position", async () => {
+  const gallery = render(DialGallery)
+  assert.equal(dials.length, 6)
+  assert.equal(new Set(dials.map(({ place }) => place)).size, 6)
+  assert.deepEqual(dialParams(), dials.map(({ id }) => ({ dial: id })))
+  const { counts } = storyFor("dial")
+  for (const [i, { id, name, action, place }] of dials.entries()) {
+    const href = dialPath(id)
+    const card = gallery.split('href="' + href + '"')[1]?.split("</a>")[0]
+    const thumbnail = "/dials/" + id + ".webp"
+    assert.ok(existsSync("public" + thumbnail))
+    for (const part of [thumbnail, name, action, openingNumber(i)]) assert.ok(card?.includes(part), part)
+    const nav = collection({ kind: "dial", id })
+    assert.equal(nav.current.path, href)
+    assert.equal(nav.previous.id, dials.at(i - 1)!.id)
+    assert.equal(nav.next.id, dials[(i + 1) % dials.length].id)
+    const props = { params: Promise.resolve({ dial: id }) }
+    assert.deepEqual((await dialMetadata(props)).robots, { index: false, follow: false })
+    const page = await DialPage(props)
+    const html = render(() => page)
+    const opening = html.split('data-dial="' + id + '"')[1].split("</section>")[0]
+    assert.ok(opening.includes('data-length="' + counts[initial.dial] + '"'))
+    assert.ok(opening.includes('aria-valuetext="' + counts[initial.dial] + ' words"'))
+    assert.match(opening, /role="slider"/)
+    assert.equal(opening.match(/mini-holder/g)?.length, 2)
+    assert.doesNotMatch(opening, /aria-haspopup="dialog"|role="dialog"/)
+    assert.equal(html.match(/id="dial-request"/g)?.length, 1)
+    assert.equal(html.match(/href="#dial-request"/g)?.length, 1)
+    assert.ok(html.includes('data-place="' + place + '"'))
+    assert.ok(html.includes(question) && html.includes(guide))
+    assert.equal(placementFor(id, "unknown"), place)
+    for (const [override] of placements) assert.equal(placementFor(id, override), override || place)
+  }
+  await assert.rejects(DialPage({ params: Promise.resolve({ dial: "other" }) }), /404/)
 })
