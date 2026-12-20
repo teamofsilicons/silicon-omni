@@ -25,7 +25,15 @@ export function Reading({ children }: { children: ReactNode }) {
     const stage = area.querySelector<HTMLElement>(".passage-stage")
     const pond = stage?.querySelector<HTMLElement>(".pond")
     const copy = essay.querySelector(".zoom-words")
-    let words: HTMLElement[] = []
+    const inkWords = () => Array.from((copy ?? essay).querySelectorAll<HTMLElement>("[data-ink]"))
+    let words = inkWords()
+    const blend = 4
+    // The first sentence is already inked. Give its pictures the first two
+    // beats of the scroll, then follow the ink on each illustrated word.
+    const cues = Array.from(essay.querySelectorAll<HTMLButtonElement>(".passage-text button.passage-link"), (button, order) => {
+      const index = words.indexOf(button.closest<HTMLElement>(".with-mini")!)
+      return { button, at: index < 0 ? order * blend : index + blend - 1, timer: 0 }
+    })
     let frame = 0
     let distance = 0
     let top = 0
@@ -39,18 +47,28 @@ export function Reading({ children }: { children: ReactNode }) {
     // Preserve the dial's chosen length. Only the words after the lead take
     // part in the four-word fade, and an outgoing animation never counts twice.
     const text = () => {
-      words = Array.from((copy ?? essay).querySelectorAll<HTMLElement>("[data-ink]"))
+      words = inkWords()
       previous = -1
       paintText(scrollY())
     }
     function paintText(y: number) {
-      const blend = 4
       const cursor = (distance <= 0 ? 1 : unit(y / distance)) * (words.length + blend)
       if (cursor === previous) return
       const from = Math.max(0, Math.floor(Math.min(cursor, previous)) - blend)
       const to = previous < 0 ? words.length : Math.min(words.length, Math.max(cursor, previous))
       for (let i = from; i < to; i++) {
         words[i].style.setProperty("--inked", smooth(cursor, i, i + blend).toFixed(3))
+      }
+      if (previous >= 0) {
+        for (const cue of cues) {
+          const reached = cursor > cue.at
+          if (reached === (previous > cue.at)) continue
+          clearTimeout(cue.timer)
+          cue.button.toggleAttribute("data-revealing", reached)
+          if (reached) {
+            cue.timer = window.setTimeout(() => cue.button.removeAttribute("data-revealing"), 740)
+          }
+        }
       }
       previous = cursor
     }
@@ -98,7 +116,7 @@ export function Reading({ children }: { children: ReactNode }) {
     const sentence = new MutationObserver(text)
     if (copy) sentence.observe(copy, { childList: true, subtree: true })
     measure()
-    text()
+    paintText(scrollY())
     container.addEventListener("scroll", schedule, { passive: true })
     window.addEventListener("resize", measure)
     return () => {
@@ -107,6 +125,10 @@ export function Reading({ children }: { children: ReactNode }) {
       container.removeEventListener("scroll", schedule)
       window.removeEventListener("resize", measure)
       cancelAnimationFrame(frame)
+      for (const cue of cues) {
+        clearTimeout(cue.timer)
+        cue.button.removeAttribute("data-revealing")
+      }
       words.forEach(w => w.style.removeProperty("--inked"))
     }
   }, [animate])

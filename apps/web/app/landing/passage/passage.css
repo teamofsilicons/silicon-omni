@@ -8,6 +8,7 @@
 .zoom-sentence [data-ink] { color: var(--ink); }
 .with-mini { white-space: nowrap; }
 .passage-link {
+  --engaged: 0;
   display: inline-block; position: relative; vertical-align: baseline; font: inherit; color: inherit;
   background: none; border: 0; padding: 0; margin: 0; line-height: 1; border-radius: .2em;
   user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
@@ -37,10 +38,9 @@
 @media (hover: hover) {
   .passage-link:hover { --engaged: 1; }
 }
-.passage-link:is(:active,:focus-visible,[data-playing]) { --engaged: 1; }
+.passage-link:is(:active,:focus-visible,[data-playing],[data-revealing]) { --engaged: 1; }
 .passage-link[data-playing] .mini.scout, .passage-link[data-playing] .token { animation: nod .71s; }
 .passage-link[data-playing] .lit { animation: glow .69s; }
-.passage-link[data-playing] .spark { opacity: 1; transform: scale(1); }
 .passage-link[data-playing] .thoughts g:first-of-type { animation: reply .66s; }
 .passage-link[data-playing] .thoughts g:last-of-type { animation: reply .62s .1s; }
 .passage-link[data-playing] .terminal .cursor { animation: type-command .59s ease; }
@@ -56,11 +56,60 @@
 .passage-text .mini svg { width: 100%; height: auto; overflow: visible; }
 .mini.scout { width: 1.35em; height: 1.35em; transform: rotate(8deg); }
 button.passage-link:hover .mini.scout { transform: scale(1.16) rotate(-12deg); }
-.mini.filament { width: .96em; transform: rotate(12deg); }
+.passage-text .mini.filament {
+  width: 1em; margin-inline: .32em .15em;
+  transform: scale(calc(1 + .1 * var(--engaged))) rotate(calc(12deg - 22deg * var(--engaged)));
+}
 .filament .lit { filter: drop-shadow(0 2px 2px #e98c153d); }
-.filament .spark { opacity: 0; transform-origin: center; transition: .35s; transform: scale(.6); }
-button.passage-link:hover .filament { transform: scale(1.2) rotate(-10deg); }
-button.passage-link:hover .filament .spark { opacity: 1; transform: scale(1); }
+.filament .spark {
+  opacity: var(--engaged); transform-origin: center; transition: opacity .24s, transform .4s var(--ease-spring);
+  transform: scale(calc(.6 + .4 * var(--engaged)));
+}
+
+/* Claude stays in the sentence. The two tiles behind it lift into the margin
+   above the first line without changing the width of the word. */
+.model-stack { width: 1.38em; height: 1.17em; isolation: isolate; --spread: var(--engaged); }
+.model-stack img {
+  position: absolute; width: 1.02em; height: 1.02em; padding: .135em; border-radius: 26%;
+  box-shadow: inset 0 0 0 1px #18183114, inset 0 .04em .04em #fff5, 0 .035em .025em #18183b20, 0 .075em .14em #18183b20;
+  transition: transform .46s var(--ease-spring);
+}
+.model-stack .gemini { --side: -1; background: linear-gradient(#fff, #eef2ff); }
+.model-stack .chatgpt { --side: 1; background: linear-gradient(#3b3b3e, #111); transition-delay: 35ms; }
+@media (hover: hover) {
+  .with-mini:hover .model-stack { --engaged: 1; }
+  /* Keep the fan open as the pointer crosses the gap between the tiles. */
+  .with-mini:hover .model-stack::after {
+    content: ""; pointer-events: auto; position: absolute; inset: -1.8em -.65em 80%;
+  }
+}
+.model-stack img:not(.claude) {
+  transform:
+    translate(calc(var(--side) * (.23em + .45em * var(--spread))), calc(-.07em - 1.12em * var(--spread)))
+    rotate(calc(var(--side) * (16deg - 6deg * var(--spread))));
+}
+.model-stack .claude {
+  background: linear-gradient(160deg, #ef956d, var(--claude) 55%, #c75d3c);
+  transform: translateY(calc(.07em - .1em * var(--spread))) rotate(calc(-5deg + 5deg * var(--spread))) scale(calc(1 + .06 * var(--spread)));
+}
+.passage-link[data-playing] .mini-holder:has(.model-stack) { animation: model-tap 2s; }
+@keyframes model-tap { 0%, 32% { scale: 1; } 4% { scale: .92; } 12% { scale: 1.05; } }
+@media (prefers-reduced-motion: reduce) and (hover: none) {
+  .model-stack { --spread: 1; }
+}
+
+.mini.little-silicon {
+  width: 1.35em; height: 1.35em;
+  transform: translateY(calc(-.07em * var(--engaged))) rotate(calc(9deg * var(--engaged))) scale(calc(1 + .1 * var(--engaged)));
+}
+.little-silicon img { width: 100%; height: auto; scale: 1.15; }
+.passage-link[data-playing] .little-silicon img { animation: sprout-hop .67s; }
+@keyframes sprout-hop {
+  12% { transform: translateY(7%) scale(1.1,.84); }
+  39% { transform: translateY(-18%) scale(.95,1.08) rotate(-15deg); }
+  68% { transform: translateY(4%) scale(1.04,.96); }
+}
+
 .little-models { width: 1.22em; filter: drop-shadow(0 .05em .05em #20204020); transform: rotate(-8deg); }
 .little-models g { transition: translate .5s var(--ease-spring); transform-box: fill-box; transform-origin: center; }
 @media (hover: hover) {
@@ -78,10 +127,10 @@ button.passage-link:hover .filament .spark { opacity: 1; transform: scale(1); }
 .little-brain .sparkle { transform-origin: center; }
 .mini.passes { width: 1.44em; filter: drop-shadow(0 .05em .05em #20204020); }
 .mini.passes g { transform-box: fill-box; transform-origin: bottom center; transition: rotate .4s var(--ease-spring); }
+.passes g:first-of-type { rotate: calc(-8deg * var(--engaged)); }
+.passes g:last-of-type { rotate: calc(7deg * var(--engaged)); }
 @media (hover: hover) {
   .passage-link:hover .little-brain .lobe { translate: -5px 0; }
-  .passage-link:hover .passes g:first-of-type { rotate: -8deg; }
-  .passage-link:hover .passes g:last-of-type { rotate: 7deg; }
 }
 .passage-link[data-playing] .little-brain .sparkle { animation: spark-thought .72s; }
 .passage-link[data-playing] .passes g:first-of-type { animation: pass-back .72s; }
@@ -100,11 +149,11 @@ button.passage-link:hover .thoughts g:last-of-type { transform: translate(2px,4p
 button.passage-link:hover .terminal { transform: rotate(4deg) scale(1.1); }
 .terminal .cursor { animation: prompt-blink 1.2s steps(2, jump-none) infinite; }
 .mini.token {
-  background: white; padding: .28em .16em; width: 1.5em; border-radius: .35em; transform: rotate(8deg);
+  background: white; padding: .28em .16em; width: 1.5em; border-radius: .35em;
+  transform: rotate(calc(8deg - 16deg * var(--engaged))) scale(calc(1 + .12 * var(--engaged)));
   border: 1px solid #0001; box-shadow: 0 .06em .01em #eee, 0 .12em .2em #0002;
 }
 .token svg circle { mix-blend-mode: multiply; }
-button.passage-link:hover .token { transform: rotate(-8deg) scale(1.12); }
 @keyframes prompt-blink { to { opacity: 0; } }
 @keyframes waiting-dot { 12% { transform: translateY(-4px); } 0%, 25%, 100% { transform: translateY(0); } }
 
@@ -222,7 +271,7 @@ button.passage-link:hover .token { transform: rotate(-8deg) scale(1.12); }
 .passage-notes p { max-width: 36em; margin: 16px 0; font-size: 18px; line-height: 1.5; }
 .passage-notes > div { padding-top: 36px; display: flex; flex-wrap: wrap; align-items: center; gap: 20px; border-top: 1px solid var(--border); }
 @media (max-width: 720px) {
-  .passage-text { padding-top: calc(12svh * var(--spacing)); }
+  .passage-text { padding-top: max(1.85em, 12svh * var(--spacing)); }
   .passage-scene { grid-template-columns: 100%; padding-inline: 12px; }
   .passage-title h1 { font-size: calc(clamp(30px, 9.85vw, 56px) * min(var(--text-scale), 1.04)); }
   .pond { width: calc(111vw * min(var(--picture-scale),1.03)); margin-top: 7svh; }

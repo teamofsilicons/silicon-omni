@@ -9,8 +9,8 @@ export const metadata: Metadata = { alternates: { types: { "text/plain": "/llms.
 
 export default function HomePage() {
   return <HomeEdition>
-    <PageContent>
-      <Passage hero={<PrintHero art={silkBraid} paired />} />
+    <PageContent footer={false}>
+      <Passage hero={<PrintHero art={silkBraid} paired />} endAtHero />
     </PageContent>
   </HomeEdition>
 }

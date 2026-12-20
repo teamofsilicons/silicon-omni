@@ -9,10 +9,6 @@
   min-height: var(--height); text-align: center; background: #fff;
   padding-block: calc(4svh * var(--spacing)) calc(3svh * var(--spacing));
 }
-/* Balance the weight of the desktop navigation above the birds. */
-@media (min-width: 941px) and (min-height: 680px) {
-  .edition[data-home] .print-sheet { padding-bottom: calc(3svh * var(--spacing) + min(7svh, 70px)); }
-}
 .omni-hero .print-copy h1 {
   font-size: var(--large); font-weight: 500; line-height: 1.04; letter-spacing: -.035em;
 }
@@ -77,6 +73,8 @@
   .print-picture { width: min(94vw, 80svh); margin-top: 3svh; }
   .print-sheet { padding-block: 2svh; }
 }
+/* Let the final scene settle a little below centre, clear of the sticky navigation. */
+.edition[data-home] .print-sheet { padding-block: min(7svh, 76px) 3svh; }
 @media (prefers-reduced-motion: reduce), print {
   .print-track[data-scroll]::after, .print-rim, .print-picture canvas { display: none !important; }
   .print-picture img { opacity: 1 !important; }

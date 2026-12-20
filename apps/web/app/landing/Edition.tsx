@@ -26,7 +26,7 @@ export function Navigation() {
     <div className="edition-actions">
       <ButtonLink href="#get-started" size="sm">Get started</ButtonLink>
       {inHeader ? <AskAction /> : <ButtonLink href="#for-agents" size="sm" variant="secondary">For agents</ButtonLink>}
-      <MobileMenu>{menu}{inHeader && <a href="#get-started">Get started</a>}<a href="#for-agents">For agents</a>{github}</MobileMenu>
+      <MobileMenu>{menu}{inHeader ? <a href="#get-started">Get started</a> : <a href="#for-agents">For agents</a>}{github}</MobileMenu>
     </div>
   </header>
 }
@@ -56,5 +56,7 @@ export function Edition({ design, settings, children, preview = false }: Props) 
 export function HomeEdition({ children }: { children: ReactNode }) {
   const reduce = useReducedMotion()
   const settings = { art: 120, type: 105, space: 70, motion: reduce === false }
-  return <Edition design="passage" settings={settings}>{children}</Edition>
+  return <Edition design="passage" settings={settings}>
+    <AskPlacement.Provider value="header">{children}</AskPlacement.Provider>
+  </Edition>
 }

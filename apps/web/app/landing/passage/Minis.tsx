@@ -46,6 +46,20 @@ export function Models() {
   </span>
 }
 
+export function ModelStack() {
+  return <span className="mini model-stack" aria-hidden>
+    <img className="gemini" src="/landing/gemini.svg" alt="" draggable={false} />
+    <img className="chatgpt" src="/landing/chatgpt.svg" alt="" draggable={false} />
+    <img className="claude" src="/landing/claude.svg" alt="" draggable={false} />
+  </span>
+}
+
+export function Silicon() {
+  return <span className="mini little-silicon" aria-hidden>
+    <img src="/landing/silicon.svg" width="240" height="240" alt="" draggable={false} />
+  </span>
+}
+
 export function Subscriptions() {
   return <span className="mini passes" aria-hidden>
     <svg viewBox="0 0 80 64" fill="none">
@@ -90,7 +104,7 @@ export function Idea() {
         {[0, 1, 2].map(i => <rect key={i} x={15.5 + i} y={39 + i*4} width={21 - i*2} height={5.5} rx={2.5} stroke="#85550e" strokeOpacity=".36" fill="url(#chrome)" />)}
       </g>
       <g className="spark" stroke="#ffac0a" strokeWidth="3" strokeLinecap="round">
-        <path d="m-5 1-5-4m34-6v-7m32 20 6-3M-4 20h-8m68 4 7 2" />
+        <path d="M2 5l-5-4M26-6v-7M50 5l5-4M-1 20h-5m59 0h5" />
       </g>
     </svg>
   </span>

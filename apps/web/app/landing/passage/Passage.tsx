@@ -1,7 +1,7 @@
 import { Fragment, type ReactNode } from "react"
 import { ButtonLink } from "@teamofsilicons/silicon-ui/button-link"
 import { ArrowRight } from "@phosphor-icons/react/dist/ssr"
-import { Brain, Models, Subscriptions, Token } from "./Minis"
+import { Idea, ModelStack, Silicon, Subscriptions, Token } from "./Minis"
 import { Reading } from "./Reading"
 import { Annotation } from "./Annotation"
 import { Session } from "./Session"
@@ -24,16 +24,16 @@ const notes = [
   ["forks", "Can we take an idea in two directions?", "Fork a session where you want to try something different. Both sessions start from the same history. You and your Silicon can follow each approach independently.", "/power-users#fork", "Try a session fork"],
 ] as const
 
-export function Passage({ children, hero }: { children?: ReactNode; hero?: ReactNode }) {
+export function Passage({ children, hero, endAtHero }: { children?: ReactNode; hero?: ReactNode; endAtHero?: boolean }) {
   return <article className="passage">
     <Reading>
       {children ?? <div className="passage-text">
         <p>
-          As the <Annotation lead text="models"><Models /></Annotation>{" "}
-          that power our <span className="accent">agents</span> grow <Annotation lead text="smarter"><Brain /></Annotation>{" "}
+          As the <Annotation lead text="models" description="Claude, Gemini and ChatGPT"><ModelStack /></Annotation>{" "}
+          that power our <span className="accent">agents</span> grow <Annotation lead text="smarter"><Idea /></Annotation>{" "}
           and more capable, so do our agents.{" "}
           <Ink>Each model brings with it a distinct set of capabilities, and we believe our</Ink>{" "}
-          <Annotation text="Silicons"><img className="mini scout" src="/prints/scout.webp" width="432" height="432" alt="" /></Annotation>{" "}
+          <Annotation text="Silicons"><Silicon /></Annotation>{" "}
           <Ink>should be able to draw on the collective strengths of many such models.</Ink>
         </p>
         <p>
@@ -67,6 +67,12 @@ export function Passage({ children, hero }: { children?: ReactNode; hero?: React
         </div>
       </div>}
     </Reading>
+    {!endAtHero && <Details />}
+  </article>
+}
+
+function Details() {
+  return <>
     <Session />
     <section className="passage-notes">
       <h2>A few questions.</h2>
@@ -79,5 +85,5 @@ export function Passage({ children, hero }: { children?: ReactNode; hero?: React
       <div><ButtonLink href="#get-started">Connect your agent</ButtonLink>
         <a href="#for-agents" className="read-on">Ask your agent <ArrowRight size={16} aria-hidden /></a></div>
     </section>
-  </article>
+  </>
 }

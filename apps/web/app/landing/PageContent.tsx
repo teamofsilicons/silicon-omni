@@ -5,7 +5,7 @@ import { repository } from "./product"
 import { Navigation } from "./Edition"
 import { Start } from "./Start"
 
-export function PageContent({ children }: { children: ReactNode }) {
+export function PageContent({ children, footer = true }: { children: ReactNode; footer?: boolean }) {
   return <>
     <a className="skip" href="#start">Skip to content</a>
     <Navigation />
@@ -13,7 +13,7 @@ export function PageContent({ children }: { children: ReactNode }) {
       {children}
       <Start />
     </main>
-    <footer className="edition-end">
+    {footer && <footer className="edition-end">
       <a href="https://teamofsilicons.com"><Mark h={12} /> Team of Silicons</a>
       <nav aria-label="Resources">
         <a href="/plugins">Marketplace</a>
@@ -22,6 +22,6 @@ export function PageContent({ children }: { children: ReactNode }) {
         <a href={repository}>GitHub <ArrowUpRight aria-hidden size={14} /></a>
       </nav>
       <a href="#get-started">Get started</a>
-    </footer>
+    </footer>}
   </>
 }

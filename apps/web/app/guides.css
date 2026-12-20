@@ -39,9 +39,9 @@
 .omni-footer strong { font: var(--label); margin-bottom: var(--space-tight); }
 
 /* Keep the adjacent setup link stationary while the clipboard state changes. */
-.omni-copy[data-variant="primary"] .copy-label { display: grid; }
-.omni-copy[data-variant="primary"] .copy-label::before { content: attr(data-label); visibility: hidden; grid-area: 1/1; }
-.omni-copy[data-variant="primary"] .copy-label > span { grid-area: 1/1; }
+.omni-copy:is([data-variant="primary"],[data-variant="secondary"]) .copy-label { display: grid; }
+.omni-copy:is([data-variant="primary"],[data-variant="secondary"]) .copy-label::before { content: attr(data-label); visibility: hidden; grid-area: 1/1; }
+.omni-copy:is([data-variant="primary"],[data-variant="secondary"]) .copy-label > span { grid-area: 1/1; }
 .selector::before {
   content: ""; position: absolute; inset: -4% 0; background: radial-gradient(#a2b3d6 .8px, transparent 1px) center / 12px 12px;
   mask-image: radial-gradient(ellipse, #0009 20%, #0005 56%, transparent 75%);

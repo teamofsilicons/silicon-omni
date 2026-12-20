@@ -60,12 +60,16 @@ test("the setup prompt and a fresh installation path are available in the origin
 
 test("remote login and workflows link to practical instructions without scripts", () => {
   const home = render(HomePage)
+  const preview = render(() => React.createElement(Landing, { design: "passage" }))
   const power = render(PowerUsersPage)
-  for (const id of ["create", "remote-login", "accounts", "categories", "fork", "integrations"]) {
+  for (const id of ["remote-login", "fallback", "integrations"]) {
     assert.ok(home.includes(`href="/power-users#${id}"`))
+  }
+  for (const id of ["create", "remote-login", "accounts", "categories", "fork", "integrations"]) {
+    assert.ok(preview.includes(`href="/power-users#${id}"`))
     assert.ok(power.includes(`id="${id}"`))
   }
-  for (const html of [home, power]) assert.ok(html.includes("omni auth login devbox --slot openai --method device_code"))
+  for (const html of [preview, power]) assert.ok(html.includes("omni auth login devbox --slot openai --method device_code"))
   for (const example of ["omni auth status devbox", "omni route resolve research", "omni limits studio", "omni.listModels()", "/docs#remote-auth"]) {
     assert.ok(power.includes(example), example)
   }
@@ -154,16 +158,25 @@ test("the homepage pairs Passage with the approved Silk Braid and works before h
   assert.match(home, /data-home="true"/)
   assert.match(home, /--text-scale:1\.05;--picture-scale:1\.2;--spacing:0\.7/)
   assert.equal(home.match(/<h1>/g)?.length, 1)
-  assert.match(home, /class="passage-text".*data-hero="silk-swifts".*class="passage-session"/)
+  assert.match(home, /class="passage-text".*data-hero="silk-swifts"/)
+  assert.doesNotMatch(home, /passage-session|passage-notes|<footer/)
   assert.match(home, /One Silicon\..*Many models\..*Silicon Omni lets your agent switch models and carry on the same conversation\./)
   assert.match(home, /src="\/illustrations\/silk-swifts.webp".*alt="Two swallows in flight/)
   assert.doesNotMatch(home, /sample-tools|reading-window|opening-picker|passage-reveal|href="\/preview\//)
   const chosen = await IllustrationPage({ params: Promise.resolve({ variant: ["silk-swifts", "passage"] }) })
   const preview = render(() => chosen)
   const story = (html: string) => html.split('<article class="passage">')[1].split("</article>")[0]
-  assert.equal(story(home), story(preview))
+  assert.equal(story(home), story(preview).split('<section class="passage-session"')[0])
   assert.match(preview, /class="reading-window"/)
   assert.doesNotMatch(preview, /data-home=/)
+})
+
+test("the homepage header offers the agent prompt directly with a selectable fallback", () => {
+  const header = render(HomePage).split("</header>")[0]
+  assert.match(header, /href="#get-started"/)
+  assert.match(header, /href="#dial-request".*Ask your agent/)
+  assert.doesNotMatch(header, />For agents</)
+  assert.ok(header.includes(question + " <span>" + guide + "</span>"))
 })
 
 test("the gallery plays three independent sets of ten prints after Passage", async () => {
@@ -250,7 +263,7 @@ test("the plain-text path works without the website and points to real recipes",
 })
 
 test("the interactive stories have meaningful first states and real destinations", () => {
-  const passage = render(HomePage)
+  const passage = render(() => React.createElement(Landing, { design: "passage" }))
   assert.match(passage, /class="model-path".*Scout.*Omni.*Opus.*via Claude Code/)
   assert.match(passage, /Thinking summary.*Read Footer.tsx.*Switch to Astra/)
   const garden = render(() => React.createElement(Landing, { design: "garden" }))
@@ -285,6 +298,12 @@ test("Passage illustrations leave the original words in selectable text without 
   for (const term of ["models", "smarter", "Silicons", "Silicon Omni", "subscriptions"]) {
     assert.ok(intro.includes('>' + term + '<span class="passage-link">'), term)
   }
+  assert.ok(intro.includes('aria-label="Claude, Gemini and ChatGPT"'))
+  const icons = Array.from(intro.matchAll(/<img[^>]+src="(\/landing\/[^"]+)"/g), m => m[1])
+  assert.deepEqual(icons, ["/landing/gemini.svg", "/landing/chatgpt.svg", "/landing/claude.svg", "/landing/silicon.svg"])
+  for (const src of icons) assert.ok(existsSync("public" + src))
+  assert.match(intro, /smarter.*class="mini filament"/)
+  assert.doesNotMatch(intro, /little-brain|scout\.webp/)
   assert.doesNotMatch(intro, /restore the sentence|show an example|data-example|aria-pressed/)
 })
 
@@ -371,7 +390,7 @@ test("ten different interactive heroes have previews and wrap in both directions
 
 test("each opening can precede each hero without changing the session, setup or agent instructions", async () => {
   const after = (html: string) => html.split('class="passage-session"')[1].split("</footer>")[0]
-  const tail = after(render(HomePage))
+  const tail = after(render(() => React.createElement(Landing, { design: "passage" })))
   assert.ok(tail.includes('id="agent-prompt"'))
   for (const { id } of heroes) {
     for (const intro of ["passage" as const, ...openings.map(o => o.id)]) {
