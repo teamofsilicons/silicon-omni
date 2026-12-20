@@ -6,6 +6,7 @@ import { useEffect, useLayoutEffect, useState } from "react"
 import { Popover, PopoverContent, PopoverTrigger } from "@teamofsilicons/silicon-ui/popover"
 import {
   Spiral, Heart, Tree, Palette, Bug, Microscope, Yarn, Checkerboard, Waves, Intersect,
+  Fish, Bird, Butterfly, Drop, Wind, WaveSine, DotsThree, Feather, Leaf, Diamond, ArrowClockwise,
   ArrowLeft, ArrowRight, ArrowUp, ArrowDown, BookOpen, CaretUpDown, Clock, EnvelopeSimple, Flower, FlowerLotus,
   GitBranch, MoonStars, Path, PencilLine, SquaresFour, TextColumns, TextT, VinylRecord, Balloon, House, Train,
   Plugs, Robot, FlowerTulip, Waveform, PaperPlaneTilt, ListNumbers, Wallet, Images, Stack, SunHorizon, CircleDashed, Aperture, Radio, CircleNotch, Sliders, Article, MagnifyingGlass, Gauge, Pulse, Chats,
@@ -13,11 +14,14 @@ import {
 import { finishes, finishGallery, type Finish } from "../finishes"
 import { dialGallery } from "../dials"
 import { readingGallery } from "../readings"
+import { isIllustration, isNewPrint } from "../illustrations"
 import { galleryPath, openingNumber, openings } from "./index"
 import { collection, heroGallery, heroPath, type Intro, type Selection } from "../heroes"
 import "./picker.css"
 
 const symbols = {
+  "pilot-fish": Fish, "silk-swifts": Bird, wingbeat: Butterfly, "jelly-bells": Drop, "flying-loom": Wind,
+  cuttlefish: WaveSine, "lens-diver": DotsThree, bower: Feather, "flying-dragon": Leaf, encounter: Diamond,
   "hermit-crab": Spiral, "mechanical-heart": Heart, "grafted-tree": Tree, chameleon: Palette, "firefly-lantern": Bug,
   microscope: Microscope, weaver: Yarn, chessboard: Checkerboard, "mechanical-diver": Waves, "shared-shadow": Intersect,
   studio: Radio, halo: CircleDashed, sunrise: SunHorizon, drum: Sliders, iris: Aperture, pocket: CircleNotch,
@@ -45,12 +49,15 @@ export function OpeningKeys({ selected, search, hidden, changeFinish }: Props & 
     const frame = hero.closest<HTMLElement>(".reading-window")!
     const opening = frame.querySelector(".opening, .passage-text")!
     const header = frame.querySelector(".edition-top")!
+    const print = hero.querySelector<HTMLElement>(".print-stage")
     // The control bar, type settings and web font can all change the preceding
     // section's height after the browser has already followed a #hero link.
-    let aligned = location.hash === "#hero"
+    let aligned = location.hash === "#hero" ||
+      (location.hash === "#play" && !!print && !print.closest("[data-scroll]"))
     let target = 0
     const follow = () => {
-      target = frame.scrollTop + hero.getBoundingClientRect().top - header.getBoundingClientRect().bottom
+      const travel = print ? hero.offsetHeight - print.offsetHeight : 0
+      target = frame.scrollTop + hero.getBoundingClientRect().top - header.getBoundingClientRect().bottom + travel
       if (aligned) frame.scrollTop = target
     }
     // A previous scroll event can fire between two quick slider updates. Compare
@@ -60,6 +67,7 @@ export function OpeningKeys({ selected, search, hidden, changeFinish }: Props & 
     const observer = new ResizeObserver(follow)
     observer.observe(opening)
     observer.observe(frame)
+    if (print) observer.observe(hero)
     frame.addEventListener("scroll", scroll, { passive: true })
     return () => {
       observer.disconnect()
@@ -123,6 +131,8 @@ export function Picker({ selected, search }: Props) {
   const { items, current, index, previous, next, gallery } = collection(selected)
   const isHero = selected.kind === "hero"
   const paired = isHero && selected.intro
+  const print = isHero && isIllustration(selected.id)
+  const overview = gallery + search + (print && !isNewPrint(selected.id) ? "#originals" : "")
   const reading = selected.kind === "reading"
   const dial = selected.kind === "dial"
   const label = isHero ? "hero" : reading ? "reading" : dial ? "dial" : "opening"
@@ -143,7 +153,7 @@ export function Picker({ selected, search }: Props) {
   const suffix = search + (paired && lower ? "#hero" : "")
   return <nav className="opening-picker" data-collection={selected.kind} aria-label={isHero ? "Hero styles" : reading ? "Reading styles" : dial ? "Dial styles" : "Opening styles"}>
     <Link className="opening-overview" aria-label={"View " + all + " " + (isHero ? "heroes" : label + "s")}
-      title={"View " + all} href={gallery + search}><SquaresFour aria-hidden size={17} /></Link>
+      title={"View " + all} href={overview}><SquaresFour aria-hidden size={17} /></Link>
     <Link href={previous.path + suffix} aria-label={"Previous " + label + ", " + previous.name} title={previous.name + " (←)"} aria-keyshortcuts="ArrowLeft">
       <ArrowLeft aria-hidden size={16} />
     </Link>
@@ -153,7 +163,7 @@ export function Picker({ selected, search }: Props) {
       </PopoverTrigger>
       <PopoverContent className="opening-list" aria-label={isHero ? "Choose a hero" : reading ? "Choose a reading" : dial ? "Choose a dial" : "Choose an opening"} side="top" align="center" sideOffset={12} collisionPadding={10}>
         <div className="picker-title">
-          <Link href={gallery + search}><SquaresFour aria-hidden size={16} /> View {all}</Link>
+          <Link href={overview}><SquaresFour aria-hidden size={16} /> View {all}</Link>
           <span>Use ← → to compare</span>
         </div>
         <div className="picker-options">
@@ -181,6 +191,10 @@ export function Picker({ selected, search }: Props) {
     <Link href={next.path + suffix} aria-label={"Next " + label + ", " + next.name} title={next.name + " (→)"} aria-keyshortcuts="ArrowRight">
       <ArrowRight aria-hidden size={16} />
     </Link>
+    {paired && print && <button className="print-replay" type="button" aria-label="Replay scroll reveal" title="Replay scroll reveal"
+      onClick={() => document.getElementById("hero")?.dispatchEvent(new Event("print-replay"))}>
+      <ArrowClockwise aria-hidden size={17} /><span>Replay</span>
+    </button>}
     {isHero && <Pair selected={selected} search={search} />}
     {paired && <a className="pair-jump" href={lower ? "#start" : "#hero"} aria-label={lower ? "Back to opening" : "Go to hero"}
       title={lower ? "Back to opening" : "Go to hero"}>{lower ? <ArrowUp aria-hidden /> : <ArrowDown aria-hidden />}</a>}

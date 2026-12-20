@@ -19,6 +19,20 @@ body:has(.illustration-gallery) { background: white; }
 }
 .illustration-gallery h1 span { display: inline-block; color: var(--blue); }
 .illustration-gallery p { margin-top: 16px; color: var(--text); text-wrap: balance; }
+.illustration-gallery nav {
+  display: flex; justify-content: center; align-items: center; gap: clamp(12px, 2vw, 26px);
+  font-size: 14px; margin-top: 14px;
+}
+.illustration-gallery nav a { display: inline-flex; align-items: center; gap: 3px; min-height: 36px; }
+.illustration-gallery nav a:first-child { color: var(--text); }
+.illustration-gallery nav a:not(:first-child), .illustration-gallery #originals header a { color: var(--blue); }
+.illustration-gallery nav a:hover { text-decoration: underline; text-underline-offset: 4px; }
+.illustration-gallery #originals { margin-top: 40px; padding-top: 60px; }
+.illustration-gallery #originals header h2 {
+  justify-content: center; font-size: clamp(32px, 4.5vw, 50px); letter-spacing: -.035em; margin: 0 0 18px;
+}
+.illustration-gallery .art-preview h2 svg { color: var(--blue); }
+.illustration-gallery .art-preview:hover h2 svg { transform: translateX(2px); }
 .illustration-gallery ol {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
   list-style: none; gap: 24px clamp(30px, 5vw, 84px); margin: 0; padding: 0;
@@ -46,6 +60,7 @@ body:has(.illustration-gallery) { background: white; }
   .illustration-gallery h2 { gap: 6px; }
 }
 @media print {
+  .illustration-gallery nav, .illustration-gallery #originals { display: none; }
   .illustration-gallery header p, .illustration-gallery .art-download, .illustration-gallery h2 svg { display: none; }
   .illustration-gallery li { break-inside: avoid; }
 }

@@ -1,5 +1,28 @@
 export const illustrationGallery = "/preview/illustrations"
 
+export const newPrints = [
+  { id: "pilot-fish", name: "Fish", title: "The Pilot Fish", action: "Follow the school",
+    alt: "A diver in a copper helmet reaches out to a blue fish swimming between two smaller gold and coral fish." },
+  { id: "silk-swifts", name: "Braid", title: "The Silk Braid", action: "Tie the threads",
+    alt: "Two swallows in flight pull red and blue strands into the same golden braid." },
+  { id: "wingbeat", name: "Morpho", title: "Borrowed Blue", action: "Borrow a color",
+    alt: "A chameleon reaches for a blue morpho butterfly, its crest already turning turquoise." },
+  { id: "jelly-bells", name: "Bells", title: "Jellyfish Kites", action: "Ride the current",
+    alt: "Three jellyfish in gold, coral and blue tow one tiny aquanaut through the water." },
+  { id: "flying-loom", name: "Manta", title: "The Flying Loom", action: "Follow the silk",
+    alt: "Colored threads from a wooden loom wind together into the tail of a woven manta ray." },
+  { id: "cuttlefish", name: "Ripple", title: "The Cuttlefish", action: "Change the pattern",
+    alt: "A cuttlefish changes its stripes as it passes between red coral and a blue sea fan." },
+  { id: "lens-diver", name: "Pearls", title: "The Pearl Diver", action: "Pick a pearl",
+    alt: "A blue octopus offers a diver three pearls, one red, one gold and one turquoise." },
+  { id: "bower", name: "Nest", title: "The Weaverbird", action: "Build the nest",
+    alt: "A golden weaverbird carries strands of silk to a hanging nest woven in brilliant blue." },
+  { id: "flying-dragon", name: "Glider", title: "The Flying Dragon", action: "Glide across",
+    alt: "A gliding lizard opens its colorful ribbed membranes between orange leaves and blue leaves." },
+  { id: "encounter", name: "Gem", title: "The Exchange", action: "Pass the gem",
+    alt: "An orange chameleon and a deep blue diver touch opposite points of a faceted gem." },
+] as const
+
 export const illustrations = [
   { id: "hermit-crab", name: "Crab", title: "The Hermit Crab", action: "Choose a shell",
     alt: "A hermit crab in a sunset-orange spiral shell reaches for one of two blue shells." },
@@ -23,6 +46,8 @@ export const illustrations = [
     alt: "A paper crane, a golden knot and a cluster of crystals cast a single shadow shaped like a running fox." },
 ] as const
 
-export type Illustration = typeof illustrations[number]["id"]
-export const isIllustration = (id: string): id is Illustration => illustrations.some(art => art.id === id)
+export const allPrints = [...newPrints, ...illustrations]
+export type Illustration = typeof allPrints[number]["id"]
+export const isIllustration = (id: string): id is Illustration => allPrints.some(art => art.id === id)
+export const isNewPrint = (id: string) => newPrints.some(art => art.id === id)
 export const imagePath = (id: Illustration) => "/illustrations/" + id + ".webp"
