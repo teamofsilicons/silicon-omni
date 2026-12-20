@@ -1,0 +1,33 @@
+.illustrated-hero {
+  min-height: var(--height);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+  padding-block: calc(3svh * var(--spacing));
+}
+.omni-hero .illustrated-hero h1 {
+  font-size: var(--large);
+  font-weight: 500;
+  line-height: 1.04;
+  letter-spacing: -.03em;
+}
+.illustrated-hero .intro {
+  max-width: min(25em, 89vw);
+  margin-top: calc(min(3svh, 26px) * var(--spacing));
+}
+.illustrated-hero img {
+  display: block;
+  width: min(96%, min(80vw, 101svh, 1080px) * var(--scale));
+  height: auto;
+  filter: brightness(1.012);
+  margin-top: calc(min(5svh, 50px) * var(--spacing));
+}
+@media (max-width: 720px) {
+  .omni-hero .illustrated-hero h1 {
+    font-size: min(14vw, calc(clamp(40px, 11.8vw, 64px) * var(--text-scale)));
+  }
+  .illustrated-hero .intro { max-width: min(23em, 86vw); }
+  .illustrated-hero img { width: min(98%, 96vw * var(--scale)); }
+}

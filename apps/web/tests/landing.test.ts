@@ -22,6 +22,9 @@ import { guide, initial, question, storyFor } from "../app/landing/readings/stor
 import ReadingGallery from "../app/preview/readings/page"
 import ReadingPage, { generateStaticParams as readingParams, generateMetadata as readingMetadata } from "../app/preview/readings/[reading]/page"
 import HeroGallery from "../app/preview/heroes/page"
+import { illustrationGallery, illustrations, imagePath } from "../app/landing/illustrations"
+import IllustrationGallery from "../app/preview/illustrations/page"
+import IllustrationPage from "../app/preview/illustrations/[...variant]/page"
 import HeroPage, { generateStaticParams as heroParams, generateMetadata as heroMetadata } from "../app/preview/heroes/[...variant]/page"
 import Gallery from "../app/preview/openings/page"
 import OpeningPage, { generateMetadata, generateStaticParams } from "../app/preview/openings/[opening]/page"
@@ -144,6 +147,24 @@ test("the five preview routes render distinct, complete stories", () => {
   }
   assert.ok(render(PowerUsersPage).includes('src="/landing/silicon.svg"'))
   assert.ok(existsSync("public/landing/silicon.svg"))
+})
+
+test("the illustration gallery opens ten distinct prints at the same point after Passage", async () => {
+  const gallery = render(IllustrationGallery)
+  assert.equal(new Set(illustrations.map(art => art.id)).size, 10)
+  for (const [index, { id, alt }] of illustrations.entries()) {
+    assert.ok(existsSync("public" + imagePath(id)))
+    assert.ok(gallery.includes('href="' + heroPath(id, "passage") + '#hero"'))
+    const page = await IllustrationPage({ params: Promise.resolve({ variant: [id, "passage"] }) })
+    const html = render(() => page)
+    assert.ok(html.includes('class="passage-text"'))
+    assert.ok(html.includes('data-hero="' + id + '"'))
+    assert.ok(html.includes('alt="' + alt + '"'))
+    assert.ok(html.includes("One Silicon.") && html.includes("Many models."))
+    const { gallery: path, next } = collection({ kind: "hero", id, intro: "passage" })
+    assert.equal(path, illustrationGallery)
+    assert.equal(next.path, heroPath(illustrations[(index + 1) % 10].id, "passage"))
+  }
 })
 
 test("setup and agent handoff work in the original HTML for every design", () => {

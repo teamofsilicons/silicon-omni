@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation"
 import { useEffect, useLayoutEffect, useState } from "react"
 import { Popover, PopoverContent, PopoverTrigger } from "@teamofsilicons/silicon-ui/popover"
 import {
+  Spiral, Heart, Tree, Palette, Bug, Microscope, Yarn, Checkerboard, Waves, Intersect,
   ArrowLeft, ArrowRight, ArrowUp, ArrowDown, BookOpen, CaretUpDown, Clock, EnvelopeSimple, Flower, FlowerLotus,
   GitBranch, MoonStars, Path, PencilLine, SquaresFour, TextColumns, TextT, VinylRecord, Balloon, House, Train,
   Plugs, Robot, FlowerTulip, Waveform, PaperPlaneTilt, ListNumbers, Wallet, Images, Stack, SunHorizon, CircleDashed, Aperture, Radio, CircleNotch, Sliders, Article, MagnifyingGlass, Gauge, Pulse, Chats,
@@ -17,6 +18,8 @@ import { collection, heroGallery, heroPath, type Intro, type Selection } from ".
 import "./picker.css"
 
 const symbols = {
+  "hermit-crab": Spiral, "mechanical-heart": Heart, "grafted-tree": Tree, chameleon: Palette, "firefly-lantern": Bug,
+  microscope: Microscope, weaver: Yarn, chessboard: Checkerboard, "mechanical-diver": Waves, "shared-shadow": Intersect,
   studio: Radio, halo: CircleDashed, sunrise: SunHorizon, drum: Sliders, iris: Aperture, pocket: CircleNotch,
   inline: Article, lens: MagnifyingGlass, dial: Gauge, current: Pulse, ask: Chats,
   bloom: FlowerLotus, letter: EnvelopeSimple, verse: MoonStars, compose: PencilLine, hours: Clock,

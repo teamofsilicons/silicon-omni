@@ -1,6 +1,7 @@
 import { dials, dialGallery, dialPath, type DialKind } from "../dials"
 import { readingGallery, readingPath, readings, type ReadingStyle } from "../readings"
 import { galleryPath, openings, openingPath, type Opening } from "../openings"
+import { illustrationGallery, illustrations, isIllustration, type Illustration } from "../illustrations"
 
 export const heroes = [
   { id: "kites", name: "Kites", action: "Fly a different model" },
@@ -15,17 +16,19 @@ export const heroes = [
   { id: "wallet", name: "Wallet", action: "Bring a subscription" },
 ] as const
 
-export type Hero = typeof heroes[number]["id"]
+export type Hero = typeof heroes[number]["id"] | Illustration
 export type Intro = Opening | "passage"
 export type Selection = { kind: "opening"; id: Opening } | { kind: "hero"; id: Hero; intro?: Intro }
   | { kind: "reading"; id: ReadingStyle }
   | { kind: "dial"; id: DialKind }
 export const heroGallery = "/preview/heroes"
-export const heroPath = (id: Hero, intro?: Intro) => heroGallery + "/" + id + (intro ? "/" + intro : "")
+const galleryFor = (id: Hero) => isIllustration(id) ? illustrationGallery : heroGallery
+export const heroPath = (id: Hero, intro?: Intro) => galleryFor(id) + "/" + id + (intro ? "/" + intro : "")
 
 export function collection(selection: Selection) {
   const group = selection.kind === "hero"
-    ? { gallery: heroGallery, items: heroes.map(item => ({ ...item, path: heroPath(item.id, selection.intro) })) }
+    ? { gallery: galleryFor(selection.id), items: (isIllustration(selection.id) ? illustrations : heroes)
+        .map(item => ({ ...item, path: heroPath(item.id, selection.intro) })) }
     : selection.kind === "dial" ? { gallery: dialGallery, items: dials.map(item => ({ ...item, path: dialPath(item.id) })) }
     : selection.kind === "reading" ? { gallery: readingGallery, items: readings.map(item => ({ ...item, path: readingPath(item.id) })) }
     : { gallery: galleryPath, items: openings.map(item => ({ ...item, path: openingPath(item.id) })) }

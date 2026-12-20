@@ -1,0 +1,51 @@
+body:has(.illustration-gallery) { background: white; }
+.illustration-gallery {
+  width: min(1360px, 90vw);
+  margin: auto;
+  padding-block: clamp(24px, 4vw, 64px) 56px;
+  color: var(--ink);
+  font: 400 16px/1.4 var(--sans);
+  font-variation-settings: "ROND" 20;
+  letter-spacing: -.01em;
+}
+.illustration-gallery header { text-align: center; margin-bottom: clamp(28px, 4vw, 60px); }
+.illustration-gallery header div {
+  display: flex; align-items: center; justify-content: center;
+  gap: 8px; font-weight: 550; margin-bottom: 26px;
+}
+.illustration-gallery h1 {
+  font-size: clamp(36px, 4.6vw, 70px); font-weight: 500; line-height: 1.04;
+  letter-spacing: -.035em; text-wrap: balance;
+}
+.illustration-gallery h1 span { display: inline-block; color: var(--blue); }
+.illustration-gallery p { margin-top: 16px; color: var(--text); text-wrap: balance; }
+.illustration-gallery ol {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  list-style: none; gap: 24px clamp(30px, 5vw, 84px); margin: 0; padding: 0;
+}
+.illustration-gallery li { position: relative; border-top: 1px solid #e5e5e5; }
+.illustration-gallery .art-preview { display: block; padding-top: clamp(24px, 3vw, 46px); }
+.illustration-gallery img { width: 100%; height: auto; display: block; filter: brightness(1.012); }
+.illustration-gallery h2 {
+  margin-top: clamp(18px, 2.3vw, 34px); display: flex; gap: 10px;
+  height: 44px; align-items: center; font-size: clamp(17px, 1.48vw, 22px);
+  font-weight: 500; letter-spacing: -.02em;
+}
+.illustration-gallery h2 span {
+  color: #707070; font-variant-numeric: tabular-nums;
+  font-size: 14px; padding-right: 6px;
+}
+.illustration-gallery .art-download {
+  position: absolute; right: 0; bottom: 0; display: grid;
+  place-items: center; width: 44px; height: 44px; color: var(--text);
+}
+.illustration-gallery a:is(:hover, :focus-visible) { color: var(--blue); text-decoration: none; }
+@media (max-width: 760px) {
+  .illustration-gallery ol { grid-template-columns: minmax(0, 1fr); }
+  .illustration-gallery p { font-size: 15px; }
+  .illustration-gallery h2 { gap: 6px; }
+}
+@media print {
+  .illustration-gallery header p, .illustration-gallery .art-download, .illustration-gallery h2 svg { display: none; }
+  .illustration-gallery li { break-inside: avoid; }
+}
