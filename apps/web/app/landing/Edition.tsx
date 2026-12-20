@@ -13,6 +13,8 @@ import { defaults, designs, dimensions, previewURL, readSettings, type Design, t
 import { repository } from "./product"
 import { placementFor, placements } from "./dials"
 import { AskPlacement, AskAction } from "./dials/AskAction"
+import { Surface, Swatches } from "./finishes/Swatches"
+import { getFinish, type Finish } from "./finishes"
 import { galleryPath } from "./openings"
 import type { Selection } from "./heroes"
 import { OpeningKeys, Picker } from "./openings/Picker"
@@ -42,6 +44,7 @@ const icons = { passage: BookOpen, postcards: Images, atlas: GlobeHemisphereWest
 const percent = (v: number) => v + "%"
 
 export function Edition({ design, preview, children }: { design: Design; preview?: Selection; children: ReactNode }) {
+  const [words, setWords] = useState<number>()
   const [prefs, setPrefs] = useState<Settings>(defaults)
   const [url, setUrl] = useState<URL>()
   const [reduce, setReduce] = useState(false)
@@ -106,18 +109,29 @@ export function Edition({ design, preview, children }: { design: Design; preview
   const search = new URLSearchParams(url?.search)
   search.delete("controls")
   const query = search.size ? "?" + search : ""
+  const finish = preview?.kind === "dial" && preview.id === "studio" ? getFinish(search.get("finish")) : undefined
+  function changeFinish(id: Finish) {
+    const next = new URL(location.href)
+    next.searchParams.set("finish", id)
+    if (words) next.searchParams.set("words", String(words))
+    window.history.replaceState(null, "", next)
+    setUrl(next)
+  }
   const style = { "--text-scale": prefs.type / 100, "--picture-scale": prefs.art / 100, "--spacing": prefs.space / 100 } as CSSProperties
   return <div className="edition" data-design={design} data-motion={enabled ? "on" : "off"} style={style}>
     <Motion.Provider value={Boolean(enabled && url)}>
       <AskPlacement.Provider value={preview?.kind === "dial" ? placementFor(preview.id, search.get("ask")) : null}>
-        {preview ? <div className="reading-window">{children}</div> : children}
+        <Surface.Provider value={finish ? { finish, report: setWords } : null}>
+          {preview ? <div className="reading-window">{children}</div> : children}
+        </Surface.Provider>
       </AskPlacement.Provider>
     </Motion.Provider>
-    {url && preview && <OpeningKeys selected={preview} search={query} hidden={state === "hidden"} />}
+    {url && preview && <OpeningKeys changeFinish={finish ? changeFinish : undefined} selected={preview} search={query} hidden={state === "hidden"} />}
     {url && state !== "hidden" && <div ref={dock} className="sample-tools" data-state={state}>
       {state === "small" ? <Button variant="secondary" size="sm" aria-label="Show design controls" onClick={() => show("normal")}><SlidersHorizontal aria-hidden size={18} /></Button> :
       <>
-        {preview ? <Picker selected={preview} search={query} /> : <nav className="sample-choices" aria-label="Landing page designs">
+        {finish ? <Swatches current={finish} words={words} change={changeFinish} search={query} />
+          : preview ? <Picker selected={preview} search={query} /> : <nav className="sample-choices" aria-label="Landing page designs">
           {designs.map(({ value, label }) => {
             const Icon = icons[value]
             const link = previewURL(url, value, prefs)

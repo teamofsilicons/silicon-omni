@@ -4,6 +4,10 @@ import { useEffect, useRef, type ReactNode } from "react"
 import { useMotion } from "../Edition"
 
 const unit = (x: number) => Math.min(1, Math.max(0, x))
+function smooth(x: number, start: number, end: number) {
+  const t = unit((x - start) / (end - start))
+  return t * t * (3 - 2 * t)
+}
 
 export function Reading({ children }: { children: ReactNode }) {
   const root = useRef<HTMLDivElement>(null)
@@ -15,69 +19,90 @@ export function Reading({ children }: { children: ReactNode }) {
     const viewport = area.closest<HTMLElement>(".reading-window")
     const scrollY = () => viewport?.scrollTop ?? window.scrollY
     const container = viewport ?? window
-    const words = Array.from(area.querySelectorAll<HTMLElement>("[data-ink]"))
     const essay = area.querySelector<HTMLElement>(".passage-text, .opening")
+    if (!essay) return
     const track = area.querySelector<HTMLElement>(".passage-reveal")
     const stage = area.querySelector<HTMLElement>(".passage-stage")
-    if (!essay) return
-    const rings = Array.from(stage?.querySelectorAll<HTMLElement>(".passage-rings i") ?? [])
+    const pond = stage?.querySelector<HTMLElement>(".pond")
+    const copy = essay.querySelector(".zoom-words")
+    let words: HTMLElement[] = []
     let frame = 0
-    let height = 0
+    let distance = 0
     let top = 0
-    let extent = 0
-    let start = 0
-    let steps: number[] = []
-    let last = -1
-    let size = 0
+    let extent = 1
+    let small = 0
+    let large = 0
+    let lift = 0
+    let previous = -1
+    let entry = -1
 
-    // Read positions once after the font or viewport changes. Native scrolling is
-    // never captured and only the handful of words on the reading line repaint.
-    const measure = () => {
-      height = viewport?.clientHeight ?? window.innerHeight
-      const bounds = essay.getBoundingClientRect()
-      start = bounds.top + scrollY()
-      if (track && stage) {
-        top = track.getBoundingClientRect().top + scrollY()
-        extent = Math.max(1, track.offsetHeight - stage.offsetHeight)
-        size = Math.hypot(window.innerWidth, stage.offsetHeight) / 300
+    // Preserve the dial's chosen length. Only the words after the lead take
+    // part in the four-word fade, and an outgoing animation never counts twice.
+    const text = () => {
+      words = Array.from((copy ?? essay).querySelectorAll<HTMLElement>("[data-ink]"))
+      previous = -1
+      paintText(scrollY())
+    }
+    function paintText(y: number) {
+      const blend = 4
+      const cursor = (distance <= 0 ? 1 : unit(y / distance)) * (words.length + blend)
+      if (cursor === previous) return
+      const from = Math.max(0, Math.floor(Math.min(cursor, previous)) - blend)
+      const to = previous < 0 ? words.length : Math.min(words.length, Math.max(cursor, previous))
+      for (let i = from; i < to; i++) {
+        words[i].style.setProperty("--inked", smooth(cursor, i, i + blend).toFixed(3))
       }
-      steps = words.map(w => {
-        const box = w.getBoundingClientRect()
-        return box.top - bounds.top + (box.left - bounds.left) * (box.height * 1.18 / bounds.width)
-      })
-      last = -1
+      previous = cursor
+    }
+
+    // The pond starts centred in a small opening. The rim and the artwork
+    // move together until the artwork settles beneath the headline.
+    const measure = () => {
+      const height = viewport?.clientHeight ?? window.innerHeight
+      top = (track?.getBoundingClientRect().top ?? essay.getBoundingClientRect().bottom) + scrollY()
+      distance = top - height * .62
+      if (track && stage && pond) {
+        extent = Math.max(1, track.offsetHeight - stage.offsetHeight)
+        small = Math.min(stage.clientWidth * .58, height * .5)
+        large = Math.hypot(stage.clientWidth, stage.offsetHeight) * 1.65
+        lift = pond.offsetTop + pond.offsetHeight / 2 - stage.offsetHeight / 2
+      }
+      entry = -1
       schedule()
     }
-    const paint = () => {
+    function paint() {
       frame = 0
       const y = scrollY()
-      const line = y - start + height * .405
-      if (line < essay.offsetHeight + height || last < 0) {
-        steps.forEach((pos, i) => {
-          const ink = unit((line - pos) / 72)
-          if (last < 0 || ink !== unit((last - pos) / 72)) words[i].style.setProperty("--inked", ink.toFixed(3))
-        })
-      }
-      last = line
+      paintText(y)
       if (!stage) return
-      const progress = unit((y - top + height * .74) / (extent + height * .74))
-      stage.style.setProperty("--seed", (unit(progress * 10) * unit((.58 - progress) * 7)).toFixed(3))
-      stage.style.setProperty("--appeared", unit((progress - .42) / .5).toFixed(4))
-      rings.forEach((el, i) => {
-        const r = unit((progress - .023 * i) / .80)
-        el.style.transform = "scale(" + (Math.pow(r, 2.35) * size * 1.42).toFixed(4) + ")"
-      })
-      stage.dataset.clear = String(progress >= .98)
+      const t = unit((y - top) / extent)
+      if (t === entry) return
+      entry = t
+      const diameter = small + (large - small) * unit(t * 1.2) ** 2
+      const raised = 1 - smooth(t, .375, .818)
+      stage.style.setProperty("--rim-scale", String(diameter / 400))
+      stage.style.setProperty("--opening-radius", diameter * .32 + 1 + "px")
+      stage.style.setProperty("--raise", -lift * raised + "px")
+      stage.style.setProperty("--magnify", String(1 + .19 * raised))
+      stage.style.setProperty("--headline", String(smooth(t, .56, .81)))
+      stage.style.setProperty("--subtitle", String(smooth(t, .605, .853)))
+      stage.style.setProperty("--caption", String(smooth(t, .78, .95)))
+      stage.dataset.clear = String(t >= .974)
     }
     function schedule() { if (!frame) frame = requestAnimationFrame(paint) }
     const observer = new ResizeObserver(measure)
     observer.observe(essay)
     if (track) observer.observe(track)
     if (viewport) observer.observe(viewport)
+    if (pond) observer.observe(pond)
+    const sentence = new MutationObserver(text)
+    if (copy) sentence.observe(copy, { childList: true, subtree: true })
     measure()
+    text()
     container.addEventListener("scroll", schedule, { passive: true })
     window.addEventListener("resize", measure)
     return () => {
+      sentence.disconnect()
       observer.disconnect()
       container.removeEventListener("scroll", schedule)
       window.removeEventListener("resize", measure)

@@ -13,6 +13,8 @@ import { defaults, designs, isDesign, previewURL, readSettings } from "../app/la
 import { openingNumber, openingPath, openings } from "../app/landing/openings"
 import { collection, heroes, heroPath } from "../app/landing/heroes"
 import { dials, dialPath, placementFor, placements } from "../app/landing/dials"
+import FinishesPage from "../app/preview/finishes/page"
+import { finishPath, finishes, getFinish } from "../app/landing/finishes"
 import DialGallery from "../app/preview/dials/page"
 import DialPage, { generateStaticParams as dialParams, generateMetadata as dialMetadata } from "../app/preview/dials/[dial]/page"
 import { readings, readingPath } from "../app/landing/readings"
@@ -224,17 +226,13 @@ test("the interactive stories have meaningful first states and real destinations
   assert.match(cards, /noon\.webp.*dusk\.webp.*night\.webp/)
 })
 
-test("all five inline illustrations in Passage have named, keyboard-operable triggers", () => {
+test("Passage illustrations leave the original words in selectable text without extra prompts", () => {
   const intro = render(HomePage).split('class="passage-reveal"')[0]
-  const buttons = intro.match(/<button[^>]*\bpassage-link\b[\s\S]*?<\/button>/g) ?? []
-  assert.equal(buttons.length, 5)
-  for (const [index, term] of ["Scout", "idea", "conversation", "code", "Silicon Omni"].entries()) {
-    const button = buttons[index]
-    assert.ok(button.includes('aria-label="' + term + ' '), term)
-    assert.doesNotMatch(button, /aria-haspopup/)
-    assert.match(button, /aria-pressed="false"/)
-    assert.match(button, /class="mini-holder"/)
+  assert.equal(intro.match(/class="mini-holder"/g)?.length, 5)
+  for (const term of ["Scout", "idea", "conversation", "code", "Silicon Omni"]) {
+    assert.ok(intro.includes('>' + term + '<span class="passage-link">'), term)
   }
+  assert.doesNotMatch(intro, /restore the sentence|show an example|data-example|aria-pressed/)
 })
 
 test("the gallery and circular navigator cover the same ten openings", () => {
@@ -372,10 +370,9 @@ test("the five adjustable openings have direct links, a circular picker and work
 test("every length keeps all previous words, counts the actual copy and ends at a complete sentence", () => {
   for (const { id } of readings) {
     const { sentences, lead, counts } = storyFor(id)
-    for (const { example, words } of sentences) {
-      if (!example) continue
-      assert.equal(words.filter(word => word.picture).length, 1)
-      assert.equal(words.map(word => word.alternate).join(" "), example, "an inline example must keep the word count")
+    for (const { words } of sentences) {
+      assert.ok(words.filter(word => word.picture).length <= 1)
+      assert.ok(words.every(word => !("alternate" in word)))
     }
     const shortest = sentences.slice(0, lead).map(s => s.text).join(" ")
     assert.match(shortest, /Silicon Omni/)
@@ -419,7 +416,8 @@ test("six dials use the same story and each offers one copy action in its own po
     assert.ok(opening.includes('aria-valuetext="' + counts[initial.dial] + ' words"'))
     assert.match(opening, /role="slider"/)
     assert.equal(opening.match(/mini-holder/g)?.length, 2)
-    assert.doesNotMatch(opening, /aria-haspopup="dialog"|role="dialog"/)
+    assert.doesNotMatch(opening, /aria-haspopup="dialog"|role="dialog"|show an example|data-example|restore the sentence/)
+    assert.equal(opening.match(/data-ink=""/g)?.length, counts[initial.dial] - counts[0])
     assert.equal(html.match(/id="dial-request"/g)?.length, 1)
     assert.equal(html.match(/href="#dial-request"/g)?.length, 1)
     assert.ok(html.includes('data-place="' + place + '"'))
@@ -428,4 +426,21 @@ test("six dials use the same story and each offers one copy action in its own po
     for (const [override] of placements) assert.equal(placementFor(id, override), override || place)
   }
   await assert.rejects(DialPage({ params: Promise.resolve({ dial: "other" }) }), /404/)
+})
+
+test("Studio compares five working finishes on one count and keeps the original dial", () => {
+  const gallery = render(FinishesPage)
+  assert.equal(finishes.length, 5)
+  assert.equal(new Set(finishes.map(f => f.id)).size, 5)
+  assert.ok(gallery.includes('href="' + dialPath("studio") + '"'))
+  assert.equal(gallery.match(/role="slider"/g)?.length, 5)
+  assert.equal(gallery.match(/aria-valuetext="31 words"/g)?.length, 5)
+  assert.equal(getFinish("unknown"), undefined)
+  for (const { id, name } of finishes) {
+    assert.ok(gallery.includes('href="' + finishPath(id) + '"'))
+    assert.ok(gallery.includes('data-finish="' + id + '"'))
+    assert.ok(gallery.includes(name))
+    assert.equal(getFinish(id), id)
+    assert.equal(finishPath(id, "?ask=under"), "/preview/dials/studio?ask=under&finish=" + id)
+  }
 })

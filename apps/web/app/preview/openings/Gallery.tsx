@@ -4,6 +4,7 @@ import Link from "next/link"
 import { useEffect, useState } from "react"
 import { ArrowRight, BookOpen, Flower, Gauge, Images, Stack, TextT } from "@phosphor-icons/react"
 import { Mark } from "../../mark"
+import { finishGallery } from "../../landing/finishes"
 import { dials, dialGallery, dialPath } from "../../landing/dials"
 import { readings, readingGallery, readingPath } from "../../landing/readings"
 import { galleryPath, openingNumber, openingPath, openings } from "../../landing/openings"
@@ -31,7 +32,8 @@ export function Gallery({ section = "openings" }: { section?: "openings" | "hero
       <Link href={"/" + query}><Mark h={12} />Silicon Omni</Link>
       <nav aria-label="More previews">
         <Link className="gallery-other" href={(hero || reading ? galleryPath : heroGallery) + query}>{hero || reading ? <TextT aria-hidden size={17} /> : <Images aria-hidden size={17} />}{hero || reading ? "Openings" : "Heroes"}</Link>
-        {reading ? <Link href={dialGallery + query}><Gauge aria-hidden size={17} /> Six dials</Link>
+        {dial ? <Link href={finishGallery + query}><Gauge aria-hidden size={17} /> Studio finishes</Link>
+          : reading ? <Link href={dialGallery + query}><Gauge aria-hidden size={17} /> Six dials</Link>
           : <Link href={"/preview/passage" + query}><BookOpen aria-hidden size={17} /> Passage</Link>}
         {reading ? <Link href={heroGallery + query}><Images aria-hidden size={17} /> Heroes</Link>
           : hero ? <Link href={"/preview/garden" + query}><Flower aria-hidden size={17} /> Garden</Link>
@@ -40,7 +42,7 @@ export function Gallery({ section = "openings" }: { section?: "openings" | "hero
     </header>
     <div className="gallery-intro">
       <h1>{dial ? "Turn the dial." : reading ? "Omni in a few words." : hero ? "Ten heroes for Omni." : "Ten ways to begin."}</h1>
-      <p>{dial ? "Drag to change the word count. Tap a picture for an example. Move “Ask your agent” in settings." : reading ? "Choose a version. Drag to change the length, or tap a picture to try an example." : hero ? <>Choose a hero. Use <kbd><Stack aria-hidden /> Pair</kbd> to add an opening.</> : "Choose an opening to try it."}
+      <p>{dial ? "Drag to change the word count. Move “Ask your agent” in settings." : reading ? "Drag to change the length. Tap a picture to animate it." : hero ? <>Choose a hero. Use <kbd><Stack aria-hidden /> Pair</kbd> to add an opening.</> : "Choose an opening to try it."}
         <span> Compare with <kbd>←</kbd> <kbd>→</kbd> and hide the controls with <kbd>Shift + H</kbd>.</span>
       </p>
     </div>

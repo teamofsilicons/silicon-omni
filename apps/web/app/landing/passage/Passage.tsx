@@ -31,43 +31,45 @@ export function Passage({ children, hero }: { children?: ReactNode; hero?: React
         <p>
           The name we give an <span className="accent">agent</span> can outlast the model that powers it.{" "}
           <Ink>When we ask</Ink>{" "}
-          <Annotation kind="scout" text="Scout"><img className="mini scout" src="/prints/scout.webp" width="432" height="432" alt="" /></Annotation>{" "}
+          <Annotation text="Scout"><img className="mini scout" src="/prints/scout.webp" width="432" height="432" alt="" /></Annotation>{" "}
           <Ink>to revisit an</Ink>{" "}
-          <Annotation kind="idea" text="idea"><Idea /></Annotation>,{" "}
+          <Annotation text="idea"><Idea /></Annotation>,{" "}
           <Ink>we expect to pick up the</Ink>{" "}
-          <Annotation kind="conversation" text="conversation"><Thoughts /></Annotation>{" "}
+          <Annotation text="conversation"><Thoughts /></Annotation>{" "}
           <Ink>where we left it, even if the model has changed.</Ink>
         </p>
         <p>
           <Ink>We call an agent like Scout a</Ink> <span data-ink="" className="accent">Silicon.</span>{" "}
           <Ink>Over the life of a project, Scout might use one model to read through our</Ink>{" "}
-          <Annotation kind="code" text="code"><Terminal /></Annotation>{" "}
+          <Annotation text="code"><Terminal /></Annotation>{" "}
           <Ink>and another to help us decide what to build next.</Ink>
         </p>
         <p>
-          <Ink>We built</Ink> <Annotation kind="omni" text="Silicon Omni"><Token /></Annotation>{" "}
+          <Ink>We built</Ink> <Annotation accent text="Silicon Omni"><Token /></Annotation>{" "}
           <Ink>to give our agents that freedom. We choose which models and accounts they can use. Omni carries our conversation from one to the next.</Ink>
         </p>
       </div>}
       {hero ?? <div className="passage-reveal">
         <div className="passage-stage">
-          <div className="passage-title">
-            <h1>One Silicon.<br /><span className="accent">Many models.</span></h1>
-            <p className="intro">When one account reaches its limit, Omni can switch to the next and keep your agent working in the same session.</p>
+          <div className="passage-scene">
+            <div className="passage-title">
+              <h1><span>One Silicon.</span><br /><span className="accent">Many models.</span></h1>
+              <p className="intro">When one account reaches its limit, Omni can switch to the next and keep your agent working in the same session.</p>
+            </div>
+            <div className="pond" aria-hidden>
+              <img className="koi warm" src="/prints/saffron.webp" alt="" width="1208" height="768" />
+              <img className="koi cool" src="/prints/indigo.webp" alt="" width="1208" height="768" />
+              <div className="pearl"><i /><i /><i /></div>
+              <svg className="bubbles" viewBox="0 0 900 360" fill="none">
+                {[[380,103,7],[363,70,10],[409,133,4],[540,105,5],[554,74,11],[543,48,3],[437,270,4],[481,292,9],[469,317,4]].map(([cx,cy,r],i) =>
+                  <circle key={i} cx={cx} cy={cy} r={r} stroke={i < 3 ? "#ff934c" : "#478aff"} strokeWidth="1.8" />)}
+              </svg>
+            </div>
           </div>
-          <div className="pond" aria-hidden>
-            <img className="koi warm" src="/prints/saffron.webp" alt="" width="1208" height="768" />
-            <img className="koi cool" src="/prints/indigo.webp" alt="" width="1208" height="768" />
-            <div className="pearl"><i /><i /><i /></div>
-            <svg className="bubbles" viewBox="0 0 900 360" fill="none">
-              {[[380,103,7],[363,70,10],[409,133,4],[540,105,5],[554,74,11],[543,48,3],[437,270,4],[481,292,9],[469,317,4]].map(([cx,cy,r],i) =>
-                <circle key={i} cx={cx} cy={cy} r={r} stroke={i < 3 ? "#ff934c" : "#478aff"} strokeWidth="1.8" />)}
-            </svg>
-          </div>
-          <div className="passage-rings" aria-hidden>
-            {["#3460f0","#557bec","#7389f8","#9985ef","#d981c3","#ff8e85","#ffb880","#ffdfb5"].map(color =>
-              <i key={color} style={{ borderColor: color }} />)}
-          </div>
+          <svg className="passage-rings" viewBox="0 0 400 400" fill="none" aria-hidden>
+            {["#3460f0","#557bec","#7389f8","#9985ef","#d981c3","#ff8e85","#ffb880","#ffdfb5"].map((color, i) =>
+              <circle key={color} cx="200" cy="200" r={195.5 - i * 9} stroke={color} strokeWidth="9.5" />)}
+          </svg>
         </div>
       </div>}
     </Reading>

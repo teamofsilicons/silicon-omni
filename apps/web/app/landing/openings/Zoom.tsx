@@ -17,7 +17,7 @@ export function Zoom({ style = "lens" }: { style?: ReadingStyle }) {
   return <div className="zoom-story" data-reading-style={style} data-level={length.value} data-length={story.counts[length.value]}>
     {style === "current" && <Current level={length.value} />}
     {style === "dial" && <Dial {...controls} />}
-    <Words story={story} length={length} />
+    <Words ink={style === "dial"} story={story} length={length} />
     {style !== "dial" && <Ruler {...controls} />}
     {style === "ask" && <Ask />}
   </div>

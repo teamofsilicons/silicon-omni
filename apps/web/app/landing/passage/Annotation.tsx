@@ -1,22 +1,27 @@
 "use client"
 
-import { useState, type ReactNode } from "react"
+import type { ReactNode } from "react"
+import { useMotion } from "../Edition"
 
-const examples = {
-  scout: "our coding agent",
-  idea: "idea for a garden",
-  conversation: "garden plan",
-  code: "checkout tests",
-  omni: "Silicon Omni’s routing tools",
+// Keep the hit area still. Only the picture inside it moves, and it always
+// returns to its resting pose. The adjacent word remains ordinary selectable text.
+export function Illustration({ label, children }: { label: string; children: ReactNode }) {
+  const motion = useMotion()
+  const picture = <span className="mini-holder" aria-hidden>{children}</span>
+  if (!motion) return <span className="passage-link">{picture}</span>
+  return <button type="button" className="passage-link" aria-label={"Animate " + label}
+    onClick={e => { e.currentTarget.dataset.playing = "" }}
+    onAnimationEnd={e => {
+      if (e.animationName === "picture-pop") delete e.currentTarget.dataset.playing
+    }}>
+    {picture}
+  </button>
 }
 
-export function Annotation({ kind, text, children }: {
-  kind: keyof typeof examples; text: string; children: ReactNode
+export function Annotation({ accent, text, children }: {
+  accent?: boolean; text: string; children: ReactNode
 }) {
-  const [active, set] = useState(false)
-  return <button type="button" className={"with-mini passage-link" + (kind === "omni" ? " accent" : "")}
-    data-ink="" aria-pressed={active} onClick={() => set(!active)} onKeyDown={e => { if (e.key === "Escape") set(false) }}
-    aria-label={(active ? examples[kind] : text) + (active ? " — restore the sentence" : " — show an example")}>
-    {active ? examples[kind] : text}<span className="mini-holder">{children}</span>
-  </button>
+  return <span className={"with-mini" + (accent ? " accent" : "")} data-ink="">
+    {text}<Illustration label={text}>{children}</Illustration>
+  </span>
 }

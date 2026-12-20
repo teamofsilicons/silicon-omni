@@ -9,6 +9,7 @@ import {
   GitBranch, MoonStars, Path, PencilLine, SquaresFour, TextColumns, TextT, VinylRecord, Balloon, House, Train,
   Plugs, Robot, FlowerTulip, Waveform, PaperPlaneTilt, ListNumbers, Wallet, Images, Stack, SunHorizon, CircleDashed, Aperture, Radio, CircleNotch, Sliders, Article, MagnifyingGlass, Gauge, Pulse, Chats,
 } from "@phosphor-icons/react"
+import { finishes, finishGallery, type Finish } from "../finishes"
 import { dialGallery } from "../dials"
 import { readingGallery } from "../readings"
 import { galleryPath, openingNumber, openings } from "./index"
@@ -32,7 +33,7 @@ const atHero = () => {
 
 // Keep comparison available when Shift + H hides the controls. Place a paired
 // preview at the same section the reader was comparing.
-export function OpeningKeys({ selected, search, hidden }: Props & { hidden: boolean }) {
+export function OpeningKeys({ selected, search, hidden, changeFinish }: Props & { hidden: boolean; changeFinish?: (id: Finish) => void }) {
   const router = useRouter()
   const paired = selected.kind === "hero" && selected.intro
   useLayoutEffect(() => {
@@ -70,6 +71,13 @@ export function OpeningKeys({ selected, search, hidden }: Props & { hidden: bool
       if (e.target instanceof HTMLElement && (e.target.isContentEditable ||
         e.target.closest('input, textarea, select, [role=slider], [role=listbox], [role=tablist], [role=radiogroup]'))) return
       e.preventDefault()
+      if (changeFinish) {
+        const id = new URLSearchParams(search).get("finish")
+        const index = finishes.findIndex(item => item.id === id)
+        const step = e.key === "ArrowLeft" ? -1 : 1
+        changeFinish(finishes[(index + step + finishes.length) % finishes.length].id)
+        return
+      }
       const { previous, next } = collection(selected)
       const target = e.key === "ArrowLeft" ? previous : next
       const hide = hidden ? (search ? "&" : "?") + "controls=off" : ""
@@ -78,7 +86,7 @@ export function OpeningKeys({ selected, search, hidden }: Props & { hidden: bool
     }
     window.addEventListener("keydown", move)
     return () => window.removeEventListener("keydown", move)
-  }, [router, selected, search, hidden])
+  }, [router, selected, search, hidden, changeFinish])
   return null
 }
 
@@ -155,7 +163,8 @@ export function Picker({ selected, search }: Props) {
           })}
         </div>
         <div className="picker-originals">
-          {reading ? <Link href={dialGallery + search}><Gauge aria-hidden /> Six dials</Link>
+          {dial ? <Link href={finishGallery + search}><Radio aria-hidden /> Studio finishes</Link>
+            : reading ? <Link href={dialGallery + search}><Gauge aria-hidden /> Six dials</Link>
             : <Link href={"/preview/passage" + search}><BookOpen aria-hidden /> Original Passage</Link>}
           {isHero ? <Link href={"/preview/garden" + search}><Flower aria-hidden /> Garden</Link>
             : reading ? <Link href={galleryPath + search}><TextT aria-hidden /> Openings</Link>

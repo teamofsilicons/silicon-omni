@@ -1,11 +1,13 @@
 "use client"
 
-import { useContext } from "react"
+import { useContext, useLayoutEffect } from "react"
 import { initial, storyFor } from "../readings/stories"
 import { useLength } from "../readings/useLength"
 import { Words } from "../readings/Words"
 import { Dial, Step, Turner, type LengthControl } from "../readings/Controls"
 import { AskAction, AskPlacement } from "./AskAction"
+import { FinishDial } from "../finishes/FinishDial"
+import { Surface } from "../finishes/Swatches"
 import type { DialKind } from "./index"
 import "../openings/zoom.css"
 import "./study.css"
@@ -97,7 +99,14 @@ function Iris({ value }: { value: number }) {
 }
 
 function Instrument({ kind, control }: { kind: DialKind; control: LengthControl }) {
-  if (kind === "studio") return <Dial {...control} />
+  const surface = useContext(Surface)
+  if (kind === "studio") return surface ? <FinishDial finish={surface.finish} control={{
+    ...control, change: level => {
+      if (level === control.value) return
+      surface.report(counts[level])
+      control.change(level)
+    },
+  }} /> : <Dial {...control} />
   const { value } = control
   const mode = kind === "sunrise" ? "arc" : kind === "drum" ? "drum" : "circle"
   return <div className="zoom-control dial-instrument" data-js="">
@@ -120,13 +129,20 @@ function Instrument({ kind, control }: { kind: DialKind; control: LengthControl 
 export function Study({ kind }: { kind: DialKind }) {
   const length = useLength(initial.dial, counts)
   const { value, change } = length
+  // The comparison table can open Studio at any complete sentence.
+  useLayoutEffect(() => {
+    if (kind !== "studio") return
+    const words = Number(new URLSearchParams(location.search).get("words"))
+    const level = counts.indexOf(words)
+    if (level >= 0) change(level)
+  }, [kind])
   const place = useContext(AskPlacement)
   return <div className="zoom-story dial-study" data-dial={kind} data-ask={place} data-level={value} data-length={counts[value]}>
     <div className="dial-column">
       <Instrument kind={kind} control={{ counts, value, change }} />
       {(place === "hub" || place === "under" || place === "beside") && <AskAction />}
     </div>
-    <Words story={story} length={length}>
+    <Words ink story={story} length={length}>
       {(place === "text" || place === "message") && <AskAction />}
     </Words>
   </div>

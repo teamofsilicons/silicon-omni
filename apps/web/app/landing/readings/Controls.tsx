@@ -13,7 +13,8 @@ export function Step({ counts, value, change, by }: LengthControl & { by: -1 | 1
     onKeyDown={e => {
       if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return
       e.preventDefault()
-      change(value + (e.key === "ArrowLeft" ? -1 : 1))
+      const target = value + (e.key === "ArrowLeft" ? -1 : 1)
+      if (counts[target]) change(target)
     }}
     aria-label={label + (counts[next] ? ", " + counts[next] + " words" : "")}>
     <Icon size={17} weight="bold" aria-hidden />
@@ -34,8 +35,8 @@ type Mode = "circle" | "arc" | "drum"
 // Store continuous motion outside React. Only detents change the sentence.
 // A circular gesture follows the pointer, an arc uses its horizontal position,
 // and the drum can be pulled from the centre or tapped on a visible number.
-export function Turner({ mode = "circle", children, counts, value, change, className }: LengthControl & {
-  mode?: Mode; children: ReactNode; className: string
+export function Turner({ mode = "circle", children, counts, value, change, className, label = "Word count" }: LengthControl & {
+  mode?: Mode; label?: string; children: ReactNode; className: string
 }) {
   const start = useRef({ y: 0, value: 0, moved: false })
   const last = counts.length - 1
@@ -62,7 +63,7 @@ export function Turner({ mode = "circle", children, counts, value, change, class
     e.currentTarget.style.setProperty("--drag", String(next / last))
     change(Math.round(next))
   }
-  return <div className={className} role="slider" tabIndex={0} aria-label="Word count"
+  return <div className={className} role="slider" tabIndex={0} aria-label={label}
     aria-valuemin={0} aria-valuemax={last} aria-valuenow={value} aria-valuetext={counts[value] + " words"}
     aria-orientation={mode === "drum" ? "vertical" : "horizontal"}
     style={{ "--stop": value / last } as CSSProperties}

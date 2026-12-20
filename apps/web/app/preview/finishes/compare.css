@@ -1,0 +1,39 @@
+.finishes { min-height: 100svh; --spacing: 1; --text-scale: 1; }
+.finishes header, .finishes nav, .finishes a, .shared-steps { display: flex; align-items: center; gap: 8px; }
+.finishes header .edition-logo { font-weight: 600; min-height: 36px; }
+.finishes a { color: var(--ink); }
+.finishes header { justify-content: space-between; padding: 20px var(--edge) 0; }
+.finishes nav a { padding: 0 12px; border-radius: 10px; color: var(--text); min-height: 36px; font-size: 14px; }
+.finishes nav a:last-child { background: var(--fill-1); }
+.finishes a:hover { text-decoration: none; color: var(--blue); }
+.finishes section { text-align: center; margin: 0 auto; padding: clamp(46px,10svh,135px) 3vw 42px; max-width: 1840px; }
+.finishes h1 { font-size: clamp(36px,5vw,76px); letter-spacing: -.039em; }
+.finishes p { margin: 19px auto 0; color: var(--text); font-size: clamp(16px,1.42vw,22px); text-wrap: balance; }
+.finishes ul {
+  display: flex; justify-content: center; flex-wrap: wrap; gap: 38px 2.5vw;
+  margin: clamp(44px,10svh,134px) 0 clamp(42px,9svh,98px); padding: 0; list-style: none;
+}
+.finishes li { width: calc((100% - 10vw) / 5); }
+.finishes .zoom-dial { width: 100%; }
+.finishes li a { justify-content: center; font-size: clamp(17px,1.52vw,24px); letter-spacing: -.03em; font-weight: 510; margin-top: 1vw; min-height: 42px; }
+.finishes li a svg { color: var(--muted); transition: translate .25s; }
+.finishes li a:hover svg { translate: 4px; color: inherit; }
+.shared-steps { justify-content: center; }
+.shared-steps output { min-width: 88px; font-size: 15px; font-variant-numeric: tabular-nums; }
+.shared-steps button.zoom-step { border: 0; padding: 0; background: var(--fill-1); }
+@media(max-width: 960px) {
+  .finishes section { padding-block: 46px 24px; }
+  .finishes ul { gap: 26px 5vw; margin: 48px auto 28px; }
+  .finishes li { width: min(27vw,213px); }
+}
+@media(max-width: 600px) {
+  .finishes header { padding-top: 14px; }
+  .finishes nav a { font-size: 13px; padding-inline: 7px; }
+  .finishes nav a:last-child span { position: absolute; clip-path: inset(50%); width: 1px; overflow: hidden; }
+  .finishes p { margin-top: 12px; max-width: 22em; }
+  .finishes li { width: 39vw; }
+  .finishes ul { gap: 18px 8vw; margin-block: 34px 0; }
+  .finishes li a { margin-top: 0; }
+  .finishes section { padding-top: 35px; }
+  .shared-steps { margin-top: 24px; }
+}

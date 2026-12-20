@@ -1,6 +1,6 @@
-import { Endpoint } from "./Pictures"
+import { PictureWord } from "./Pictures"
 
-// The length control opens up the two cables. Each endpoint is an in-place example.
+// The length control opens up the two cables.
 function Cable({ level }: { level: number }) {
   return <svg viewBox="0 0 240 96" preserveAspectRatio="none" fill="none" strokeLinecap="round" aria-hidden>
     {["#ff9147","#fa527c","#985bfe","#345ff5","#46b9ff"].map((color, i) => {
@@ -17,10 +17,10 @@ function Cable({ level }: { level: number }) {
 
 export function Current({ level }: { level: number }) {
   return <div className="zoom-circuit" role="group" aria-label="Follow a request">
-    <Endpoint word="Your agent" alternate="Sends work" picture="agent" />
+    <PictureWord word="Your agent" picture="agent" />
     <Cable level={level} />
-    <Endpoint word="Silicon Omni" alternate="Finds a match" picture="omni" />
+    <PictureWord word="Silicon Omni" picture="omni" />
     <Cable level={level} />
-    <Endpoint word="Your models" alternate="Reply" picture="models" />
+    <PictureWord word="Your models" picture="models" />
   </div>
 }
