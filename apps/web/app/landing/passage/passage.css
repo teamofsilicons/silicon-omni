@@ -3,7 +3,7 @@
   padding-top: calc(clamp(80px,20svh,16vw) * var(--spacing));
   font-size: calc(clamp(24px, 4.6vw, 40px) * var(--text-scale)); font-weight: 500; line-height: 1.5; letter-spacing: -.01em;
 }
-.passage-text p { color: var(--ink); text-wrap: wrap; }
+.passage-text p { color: var(--ink); text-wrap: pretty; }
 .passage-text p + p { margin-top: calc(1lh * var(--spacing)); }
 .zoom-sentence [data-ink] { color: var(--ink); }
 .with-mini { white-space: nowrap; }
@@ -61,6 +61,34 @@ button.passage-link:hover .mini.scout { transform: scale(1.16) rotate(-12deg); }
 .filament .spark { opacity: 0; transform-origin: center; transition: .35s; transform: scale(.6); }
 button.passage-link:hover .filament { transform: scale(1.2) rotate(-10deg); }
 button.passage-link:hover .filament .spark { opacity: 1; transform: scale(1); }
+.little-models { width: 1.22em; filter: drop-shadow(0 .05em .05em #20204020); transform: rotate(-8deg); }
+.little-models g { transition: translate .5s var(--ease-spring); transform-box: fill-box; transform-origin: center; }
+@media (hover: hover) {
+  .passage-link:hover .little-models g:first-child { translate: 0 5px; }
+  .passage-link:hover .little-models g:last-child { translate: 0 -5px; }
+}
+.passage-link[data-playing] .little-models g:first-child { animation: fan-down .74s; }
+.passage-link[data-playing] .little-models g:last-child { animation: fan-up .74s; }
+.passage-link[data-playing] .little-models g:nth-child(2) { animation: fan-centre .69s; }
+@keyframes fan-down { 34%,50% { translate: 7px 12px; rotate: 11deg; } }
+@keyframes fan-up { 34%,50% { translate: -8px -12px; rotate: -14deg; } }
+@keyframes fan-centre { 42% { rotate: 8deg; translate: 3px 0; } }
+.little-brain { width: 1.37em; transform: rotate(7deg); filter: drop-shadow(0 .06em .08em #324bfe30); }
+.little-brain .lobe { transition: translate .5s var(--ease-spring); }
+.little-brain .sparkle { transform-origin: center; }
+.mini.passes { width: 1.44em; filter: drop-shadow(0 .05em .05em #20204020); }
+.mini.passes g { transform-box: fill-box; transform-origin: bottom center; transition: rotate .4s var(--ease-spring); }
+@media (hover: hover) {
+  .passage-link:hover .little-brain .lobe { translate: -5px 0; }
+  .passage-link:hover .passes g:first-of-type { rotate: -8deg; }
+  .passage-link:hover .passes g:last-of-type { rotate: 7deg; }
+}
+.passage-link[data-playing] .little-brain .sparkle { animation: spark-thought .72s; }
+.passage-link[data-playing] .passes g:first-of-type { animation: pass-back .72s; }
+.passage-link[data-playing] .passes g:last-of-type { animation: pass-front .72s; }
+@keyframes spark-thought { 40% { scale: 1.55; rotate: 180deg; } to { rotate: 360deg; } }
+@keyframes pass-back { 40% { translate: -8px -8px; rotate: -18deg; } }
+@keyframes pass-front { 40% { translate: 9px 4px; rotate: 18deg; } }
 .mini.thoughts { width: 1.54em; filter: drop-shadow(0 2px 2px #0001); }
 .thoughts g { transition: transform .5s var(--ease-spring); }
 button.passage-link:hover .thoughts g:first-of-type { transform: translate(-3px,-7px); }

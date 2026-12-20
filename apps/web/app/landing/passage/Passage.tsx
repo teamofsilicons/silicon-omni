@@ -1,7 +1,7 @@
 import { Fragment, type ReactNode } from "react"
 import { ButtonLink } from "@teamofsilicons/silicon-ui/button-link"
 import { ArrowRight } from "@phosphor-icons/react/dist/ssr"
-import { Idea, Terminal, Thoughts, Token } from "./Minis"
+import { Brain, Models, Subscriptions, Token } from "./Minis"
 import { Reading } from "./Reading"
 import { Annotation } from "./Annotation"
 import { Session } from "./Session"
@@ -29,24 +29,18 @@ export function Passage({ children, hero }: { children?: ReactNode; hero?: React
     <Reading>
       {children ?? <div className="passage-text">
         <p>
-          The name we give an <span className="accent">agent</span> can outlast the model that powers it.{" "}
-          <Ink>When we ask</Ink>{" "}
-          <Annotation text="Scout"><img className="mini scout" src="/prints/scout.webp" width="432" height="432" alt="" /></Annotation>{" "}
-          <Ink>to revisit an</Ink>{" "}
-          <Annotation text="idea"><Idea /></Annotation>,{" "}
-          <Ink>we expect to pick up the</Ink>{" "}
-          <Annotation text="conversation"><Thoughts /></Annotation>{" "}
-          <Ink>where we left it, even if the model has changed.</Ink>
+          As the <Annotation lead text="models"><Models /></Annotation>{" "}
+          that power our <span className="accent">agents</span> grow <Annotation lead text="smarter"><Brain /></Annotation>{" "}
+          and more capable, so do our agents.{" "}
+          <Ink>Each model brings with it a distinct set of capabilities, and we believe our</Ink>{" "}
+          <Annotation text="Silicons"><img className="mini scout" src="/prints/scout.webp" width="432" height="432" alt="" /></Annotation>{" "}
+          <Ink>should be able to draw on the collective strengths of many such models.</Ink>
         </p>
         <p>
-          <Ink>We call an agent like Scout a</Ink> <span data-ink="" className="accent">Silicon.</span>{" "}
-          <Ink>Over the life of a project, Scout might use one model to read through our</Ink>{" "}
-          <Annotation text="code"><Terminal /></Annotation>{" "}
-          <Ink>and another to help us decide what to build next.</Ink>
-        </p>
-        <p>
-          <Ink>We built</Ink> <Annotation accent text="Silicon Omni"><Token /></Annotation>{" "}
-          <Ink>to give our agents that freedom. We choose which models and accounts they can use. Omni carries our conversation from one to the next.</Ink>
+          <Annotation accent text="Silicon Omni"><Token /></Annotation>{" "}
+          <Ink>is a part of the Silicon Ecosystem that allows us to choose what powers our agents, bring together the</Ink>{" "}
+          <Annotation text="subscriptions"><Subscriptions /></Annotation>{" "}
+          <Ink>we already have and make them available to our Silicons wherever they live.</Ink>
         </p>
       </div>}
       {hero ?? <div className="passage-reveal">

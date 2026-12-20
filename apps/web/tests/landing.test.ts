@@ -268,10 +268,21 @@ test("the interactive stories have meaningful first states and real destinations
   assert.match(cards, /noon\.webp.*dusk\.webp.*night\.webp/)
 })
 
+test("the opening presents Omni’s philosophy in two selectable paragraphs", () => {
+  const story = render(HomePage).split('class="passage-text">')[1].split("</div>")[0]
+  const paragraphs = Array.from(story.matchAll(/<p>(.*?)<\/p>/g), m => m[1].replace(/<[^>]*>/g, ""))
+  assert.deepEqual(paragraphs, [
+    "As the models that power our agents grow smarter and more capable, so do our agents. Each model brings with it a distinct set of capabilities, and we believe our Silicons should be able to draw on the collective strengths of many such models.",
+    "Silicon Omni is a part of the Silicon Ecosystem that allows us to choose what powers our agents, bring together the subscriptions we already have and make them available to our Silicons wherever they live.",
+  ])
+  const lead = story.split('<span data-ink=""')[0].replace(/<[^>]*>/g, "").trim()
+  assert.equal(lead, paragraphs[0].split(". ")[0] + ".")
+})
+
 test("Passage illustrations leave the original words in selectable text without extra prompts", () => {
   const intro = render(HomePage).split('id="hero"')[0]
   assert.equal(intro.match(/class="mini-holder"/g)?.length, 5)
-  for (const term of ["Scout", "idea", "conversation", "code", "Silicon Omni"]) {
+  for (const term of ["models", "smarter", "Silicons", "Silicon Omni", "subscriptions"]) {
     assert.ok(intro.includes('>' + term + '<span class="passage-link">'), term)
   }
   assert.doesNotMatch(intro, /restore the sentence|show an example|data-example|aria-pressed/)

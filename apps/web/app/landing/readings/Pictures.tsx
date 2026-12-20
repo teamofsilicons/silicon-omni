@@ -1,51 +1,6 @@
 import { Illustration } from "../passage/Annotation"
-import { Terminal, Thoughts, Token } from "../passage/Minis"
+import { Brain, Models, Terminal, Thoughts, Token } from "../passage/Minis"
 import type { Picture } from "./stories"
-
-// A split glass brain. The two halves open slightly around the spark on hover.
-function Brain() {
-  return <span className="mini little-brain" aria-hidden>
-    <svg viewBox="0 0 80 68" fill="none">
-      <defs>
-        <radialGradient id="cortex" cx=".32" cy=".18" r=".82">
-          <stop stopColor="#b2f2ff" /><stop offset=".36" stopColor="#629eff" /><stop offset=".73" stopColor="#4656ff" /><stop offset="1" stopColor="#4c1dc9" />
-        </radialGradient>
-        <linearGradient id="fold" x2=".5" y2="1">
-          <stop stopColor="#fff" /><stop offset="1" stopColor="#90deff" />
-        </linearGradient>
-        <pattern id="senses" width="3" height="3" patternUnits="userSpaceOnUse">
-          <circle cx="1.5" cy="1.5" r=".7" fill="#15156e" opacity=".45" />
-        </pattern>
-        <path id="side" d="M38 13C38 -1 19 -2 17 12Q6 13 7 25C-1 31 1 42 8 46Q7 57 20 58C25 69 38 67 38 55Z"/>
-      </defs>
-      {[false,true].map(flip => <g key={String(flip)} transform={flip ? "translate(80) scale(-1 1)" : undefined}>
-        <g className="lobe">
-          <use href="#side" fill="url(#cortex)" />
-          <use href="#side" fill="url(#senses)" />
-          <g stroke="url(#fold)" strokeWidth="2.55" strokeLinecap="round">
-            <path d="M32 7Q23 4 23 14Q24 21 31 21M10 27Q14 19 21 23Q29 27 24 36Q21 39 16 37M8 40Q6 34 12 31M27 50Q24 41 32 38M15 45Q10 52 20 53M33 56Q30 62 25 58" />
-          </g>
-        </g>
-      </g>)}
-      <path className="sparkle" fill="#ffc739" stroke="#ff8720" strokeWidth=".7" d="m40 16 3 13 8 4-8 3-3 14-3-14-8-3 8-4Z" />
-    </svg>
-  </span>
-}
-
-function Models() {
-  return <span className="mini little-models" aria-hidden>
-    <svg viewBox="0 0 70 64">
-      {["#4733de","#097dff","#fa6128"].map((ink, i) => <g key={ink} transform={"translate(0 " + (26 - i * 12) + ")"}>
-        <defs><linearGradient id={"deck" + i} x1=".24" y1="0" x2=".75" y2=".9">
-          <stop stopColor={["#8379ff","#6ce1ff","#ffd362"][i]} /><stop offset="1" stopColor={ink} />
-        </linearGradient></defs>
-        <path fill={ink} d="M3 16h64v5q0 2-5 5L42 36q-7 3-14 0L8 26q-5-2-5-5Z" />
-        <path fill={"url(#deck" + i + ")"} stroke="#fffb" strokeWidth="1.3" d="M8 12 28 2q7-3 14 0l20 10q11 5 0 10L42 32q-7 3-14 0L8 22q-11-5 0-10" />
-        <ellipse cx="35" cy="16" rx="8" ry="4" fill="#fff" />
-      </g>)}
-    </svg>
-  </span>
-}
 
 function Limit() {
   return <span className="mini little-limit" aria-hidden>
