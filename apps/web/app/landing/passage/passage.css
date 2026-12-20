@@ -16,6 +16,11 @@
 .passage-link .mini-holder { display: inline-block; pointer-events: none; position: relative; }
 .passage-link[data-playing] { z-index: 1; }
 .passage-link[data-playing] .mini-holder { animation: picture-pop .78s both; }
+.passage-text .passage-link[data-playing] .mini-holder { animation: mini-press .32s var(--ease-out); }
+@keyframes mini-press {
+  from { scale: .94; }
+  65%, to { scale: 1; }
+}
 @keyframes picture-pop {
   0%,100% { scale: 1; }
   9% { scale: .86; }
@@ -36,22 +41,22 @@
   }
 }
 @media (hover: hover) {
-  .passage-link:hover { --engaged: 1; }
+  .passage-link:hover:not([data-resting]),
+  .with-mini:hover .passage-link:has(.model-stack):not([data-resting]) { --engaged: 1; }
 }
-.passage-link:is(:active,:focus-visible,[data-playing],[data-revealing]) { --engaged: 1; }
-.passage-link[data-playing] .mini.scout, .passage-link[data-playing] .token { animation: nod .71s; }
-.passage-link[data-playing] .lit { animation: glow .69s; }
+.passage-link:focus-visible:not([data-resting]),
+.passage-link:is(:active,[data-playing],[data-revealing]) { --engaged: 1; }
+.passage-link[data-playing] .mini.scout, .zoom-story .passage-link[data-playing] .token { animation: nod .71s; }
 .passage-link[data-playing] .thoughts g:first-of-type { animation: reply .66s; }
 .passage-link[data-playing] .thoughts g:last-of-type { animation: reply .62s .1s; }
 .passage-link[data-playing] .terminal .cursor { animation: type-command .59s ease; }
 @keyframes nod { 28% { rotate: -22deg; translate: 0 -12%; } 65% { rotate: 9deg; } }
-@keyframes glow { 35% { filter: drop-shadow(0 0 8px #ff9a10); } }
 @keyframes reply { 35% { translate: 0 -10px; rotate: -6deg; } }
 @keyframes type-command { 28%,60% { translate: 7px 0; stroke: #fff; } }
 
 .passage-text .mini {
   display: inline-grid; place-items: center; vertical-align: middle; margin: 0 .06em 0 .2em;
-  position: relative; top: -.08em; transition: transform .45s var(--ease-spring), opacity .2s, filter .2s;
+  position: relative; top: -.08em; transition: transform .22s var(--ease-out), opacity .2s, filter .2s;
 }
 .passage-text .mini svg { width: 100%; height: auto; overflow: visible; }
 .mini.scout { width: 1.35em; height: 1.35em; transform: rotate(8deg); }
@@ -62,7 +67,7 @@ button.passage-link:hover .mini.scout { transform: scale(1.16) rotate(-12deg); }
 }
 .filament .lit { filter: drop-shadow(0 2px 2px #e98c153d); }
 .filament .spark {
-  opacity: var(--engaged); transform-origin: center; transition: opacity .24s, transform .4s var(--ease-spring);
+  opacity: var(--engaged); transform-origin: center; transition: opacity .18s, transform .22s var(--ease-out);
   transform: scale(calc(.6 + .4 * var(--engaged)));
 }
 
@@ -72,14 +77,13 @@ button.passage-link:hover .mini.scout { transform: scale(1.16) rotate(-12deg); }
 .model-stack img {
   position: absolute; width: 1.02em; height: 1.02em; padding: .135em; border-radius: 26%;
   box-shadow: inset 0 0 0 1px #18183114, inset 0 .04em .04em #fff5, 0 .035em .025em #18183b20, 0 .075em .14em #18183b20;
-  transition: transform .46s var(--ease-spring);
+  transition: transform .21s var(--ease-out);
 }
 .model-stack .gemini { --side: -1; background: linear-gradient(#fff, #eef2ff); }
-.model-stack .chatgpt { --side: 1; background: linear-gradient(#3b3b3e, #111); transition-delay: 35ms; }
+.model-stack .chatgpt { --side: 1; background: linear-gradient(#3b3b3e, #111); }
 @media (hover: hover) {
-  .with-mini:hover .model-stack { --engaged: 1; }
   /* Keep the fan open as the pointer crosses the gap between the tiles. */
-  .with-mini:hover .model-stack::after {
+  .with-mini:hover .passage-link:not([data-resting]) .model-stack::after {
     content: ""; pointer-events: auto; position: absolute; inset: -1.8em -.65em 80%;
   }
 }
@@ -92,8 +96,6 @@ button.passage-link:hover .mini.scout { transform: scale(1.16) rotate(-12deg); }
   background: linear-gradient(160deg, #ef956d, var(--claude) 55%, #c75d3c);
   transform: translateY(calc(.07em - .1em * var(--spread))) rotate(calc(-5deg + 5deg * var(--spread))) scale(calc(1 + .06 * var(--spread)));
 }
-.passage-link[data-playing] .mini-holder:has(.model-stack) { animation: model-tap 2s; }
-@keyframes model-tap { 0%, 32% { scale: 1; } 4% { scale: .92; } 12% { scale: 1.05; } }
 @media (prefers-reduced-motion: reduce) and (hover: none) {
   .model-stack { --spread: 1; }
 }
@@ -103,12 +105,6 @@ button.passage-link:hover .mini.scout { transform: scale(1.16) rotate(-12deg); }
   transform: translateY(calc(-.07em * var(--engaged))) rotate(calc(9deg * var(--engaged))) scale(calc(1 + .1 * var(--engaged)));
 }
 .little-silicon img { width: 100%; height: auto; scale: 1.15; }
-.passage-link[data-playing] .little-silicon img { animation: sprout-hop .67s; }
-@keyframes sprout-hop {
-  12% { transform: translateY(7%) scale(1.1,.84); }
-  39% { transform: translateY(-18%) scale(.95,1.08) rotate(-15deg); }
-  68% { transform: translateY(4%) scale(1.04,.96); }
-}
 
 .little-models { width: 1.22em; filter: drop-shadow(0 .05em .05em #20204020); transform: rotate(-8deg); }
 .little-models g { transition: translate .5s var(--ease-spring); transform-box: fill-box; transform-origin: center; }
@@ -126,18 +122,14 @@ button.passage-link:hover .mini.scout { transform: scale(1.16) rotate(-12deg); }
 .little-brain .lobe { transition: translate .5s var(--ease-spring); }
 .little-brain .sparkle { transform-origin: center; }
 .mini.passes { width: 1.44em; filter: drop-shadow(0 .05em .05em #20204020); }
-.mini.passes g { transform-box: fill-box; transform-origin: bottom center; transition: rotate .4s var(--ease-spring); }
+.mini.passes g { transform-box: fill-box; transform-origin: bottom center; transition: rotate .22s var(--ease-out); }
 .passes g:first-of-type { rotate: calc(-8deg * var(--engaged)); }
 .passes g:last-of-type { rotate: calc(7deg * var(--engaged)); }
 @media (hover: hover) {
   .passage-link:hover .little-brain .lobe { translate: -5px 0; }
 }
 .passage-link[data-playing] .little-brain .sparkle { animation: spark-thought .72s; }
-.passage-link[data-playing] .passes g:first-of-type { animation: pass-back .72s; }
-.passage-link[data-playing] .passes g:last-of-type { animation: pass-front .72s; }
 @keyframes spark-thought { 40% { scale: 1.55; rotate: 180deg; } to { rotate: 360deg; } }
-@keyframes pass-back { 40% { translate: -8px -8px; rotate: -18deg; } }
-@keyframes pass-front { 40% { translate: 9px 4px; rotate: 18deg; } }
 .mini.thoughts { width: 1.54em; filter: drop-shadow(0 2px 2px #0001); }
 .thoughts g { transition: transform .5s var(--ease-spring); }
 button.passage-link:hover .thoughts g:first-of-type { transform: translate(-3px,-7px); }
@@ -154,6 +146,30 @@ button.passage-link:hover .terminal { transform: rotate(4deg) scale(1.1); }
   border: 1px solid #0001; box-shadow: 0 .06em .01em #eee, 0 .12em .2em #0002;
 }
 .token svg circle { mix-blend-mode: multiply; }
+.edition .ecosystem-link {
+  vertical-align: middle; top: -.08em; margin-inline: .26em .08em;
+  width: 1.34em; height: 1.34em; text-decoration: none;
+}
+.ecosystem-link .mini-holder { width: 100%; height: 100%; }
+.ecosystem-tile {
+  display: grid; place-items: center; width: 100%; height: 100%;
+  background: linear-gradient(white 60%, var(--surface-muted));
+  border: 1px solid var(--border); border-radius: 24%;
+  box-shadow: inset 0 -2px 2px #1b1b1b12, 0 1px 1px #1b1b1b24, 0 .1em .22em #1b1b1b1f;
+  transform: translateY(calc(-6% * var(--engaged))) rotate(calc(-7deg * (1 - var(--engaged)))) scale(calc(1 + .08 * var(--engaged)));
+  transition: transform .22s var(--ease-out);
+}
+@supports (corner-shape: squircle) {
+  .ecosystem-tile { border-radius: 42%; corner-shape: squircle; }
+}
+.ecosystem-tile img { width: 100%; height: auto; }
+.ecosystem-arrow {
+  position: absolute; top: -10%; right: -16%; width: 34%; aspect-ratio: 1;
+  display: grid; place-items: center; border-radius: var(--radius-detail);
+  background: white; color: var(--ink); border: 1px solid var(--border); box-shadow: var(--shadow-raised);
+  opacity: var(--engaged); transform: scale(calc(.66 + .34 * var(--engaged)));
+  transition: opacity .15s, transform .22s var(--ease-out);
+}
 @keyframes prompt-blink { to { opacity: 0; } }
 @keyframes waiting-dot { 12% { transform: translateY(-4px); } 0%, 25%, 100% { transform: translateY(0); } }
 

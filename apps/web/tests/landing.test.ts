@@ -294,13 +294,19 @@ test("the opening presents Omni’s philosophy in two selectable paragraphs", ()
 
 test("Passage illustrations leave the original words in selectable text without extra prompts", () => {
   const intro = render(HomePage).split('id="hero"')[0]
-  assert.equal(intro.match(/class="mini-holder"/g)?.length, 5)
+  assert.equal(intro.match(/class="mini-holder"/g)?.length, 6)
   for (const term of ["models", "smarter", "Silicons", "Silicon Omni", "subscriptions"]) {
     assert.ok(intro.includes('>' + term + '<span class="passage-link">'), term)
   }
   assert.ok(intro.includes('aria-label="Claude, Gemini and ChatGPT"'))
+  const ecosystem = intro.match(/>Ecosystem(<a .*?<\/a>)/)?.[1]
+  assert.ok(ecosystem)
+  assert.match(ecosystem, /href="https:\/\/teamofsilicons\.com"/)
+  assert.match(ecosystem, /target="_blank" rel="noopener noreferrer"/)
+  assert.match(ecosystem, /aria-label="Visit Team of Silicons \(opens in a new tab\)"/)
+  assert.ok(ecosystem.includes('src="/landing/tos-mark.svg"'))
   const icons = Array.from(intro.matchAll(/<img[^>]+src="(\/landing\/[^"]+)"/g), m => m[1])
-  assert.deepEqual(icons, ["/landing/gemini.svg", "/landing/chatgpt.svg", "/landing/claude.svg", "/landing/silicon.svg"])
+  assert.deepEqual(icons, ["/landing/gemini.svg", "/landing/chatgpt.svg", "/landing/claude.svg", "/landing/silicon.svg", "/landing/tos-mark.svg"])
   for (const src of icons) assert.ok(existsSync("public" + src))
   assert.match(intro, /smarter.*class="mini filament"/)
   assert.doesNotMatch(intro, /little-brain|scout\.webp/)

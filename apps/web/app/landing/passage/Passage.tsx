@@ -1,6 +1,6 @@
 import { Fragment, type ReactNode } from "react"
 import { ButtonLink } from "@teamofsilicons/silicon-ui/button-link"
-import { ArrowRight } from "@phosphor-icons/react/dist/ssr"
+import { ArrowRight, ArrowUpRight } from "@phosphor-icons/react/dist/ssr"
 import { Idea, ModelStack, Silicon, Subscriptions, Token } from "./Minis"
 import { Reading } from "./Reading"
 import { Annotation } from "./Annotation"
@@ -9,6 +9,18 @@ import "./passage.css"
 
 function Ink({ children }: { children: string }) {
   return children.split(" ").map((word, i) => <Fragment key={i}>{i ? " " : ""}<span data-ink="">{word}</span></Fragment>)
+}
+
+function EcosystemLink() {
+  return <a className="passage-link ecosystem-link" href="https://teamofsilicons.com"
+    target="_blank" rel="noopener noreferrer" aria-label="Visit Team of Silicons (opens in a new tab)">
+    <span className="mini-holder" aria-hidden>
+      <span className="ecosystem-tile">
+        <img src="/landing/tos-mark.svg" alt="" width="284" height="284" draggable={false} />
+      </span>
+      <span className="ecosystem-arrow"><ArrowUpRight size="100%" weight="bold" /></span>
+    </span>
+  </a>
 }
 
 const notes = [
@@ -38,7 +50,9 @@ export function Passage({ children, hero, endAtHero }: { children?: ReactNode; h
         </p>
         <p>
           <Annotation accent text="Silicon Omni"><Token /></Annotation>{" "}
-          <Ink>is a part of the Silicon Ecosystem that allows us to choose what powers our agents, bring together the</Ink>{" "}
+          <Ink>is a part of the Silicon</Ink>{" "}
+          <span className="with-mini" data-ink="">Ecosystem<EcosystemLink /></span>{" "}
+          <Ink>that allows us to choose what powers our agents, bring together the</Ink>{" "}
           <Annotation text="subscriptions"><Subscriptions /></Annotation>{" "}
           <Ink>we already have and make them available to our Silicons wherever they live.</Ink>
         </p>

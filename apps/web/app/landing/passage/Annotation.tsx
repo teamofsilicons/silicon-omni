@@ -12,7 +12,15 @@ export function Illustration({ label, description, children }: { label: string; 
   </span>
   return <button type="button" className="passage-link" aria-label={"Animate " + label}
     aria-description={description}
-    onClick={e => { e.currentTarget.dataset.playing = "" }}
+    onClick={e => {
+      const icon = e.currentTarget
+      // A tap takes over from scroll and hover, even with the pointer still on the icon.
+      delete icon.dataset.revealing
+      icon.dataset.resting = ""
+      icon.toggleAttribute("data-playing")
+    }}
+    onPointerLeave={e => { delete e.currentTarget.dataset.resting }}
+    onBlur={e => { delete e.currentTarget.dataset.resting }}
     onAnimationEnd={e => {
       if (e.target === e.currentTarget.firstElementChild) delete e.currentTarget.dataset.playing
     }}>

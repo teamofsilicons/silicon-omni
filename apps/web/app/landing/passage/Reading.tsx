@@ -30,9 +30,9 @@ export function Reading({ children }: { children: ReactNode }) {
     const blend = 4
     // The first sentence is already inked. Give its pictures the first two
     // beats of the scroll, then follow the ink on each illustrated word.
-    const cues = Array.from(essay.querySelectorAll<HTMLButtonElement>(".passage-text button.passage-link"), (button, order) => {
-      const index = words.indexOf(button.closest<HTMLElement>(".with-mini")!)
-      return { button, at: index < 0 ? order * blend : index + blend - 1, timer: 0 }
+    const cues = Array.from(essay.querySelectorAll<HTMLElement>(".passage-text .passage-link"), (icon, order) => {
+      const index = words.indexOf(icon.closest<HTMLElement>(".with-mini")!)
+      return { icon, at: index < 0 ? order * blend : index + blend - 1, timer: 0 }
     })
     let frame = 0
     let distance = 0
@@ -64,9 +64,9 @@ export function Reading({ children }: { children: ReactNode }) {
           const reached = cursor > cue.at
           if (reached === (previous > cue.at)) continue
           clearTimeout(cue.timer)
-          cue.button.toggleAttribute("data-revealing", reached)
+          cue.icon.toggleAttribute("data-revealing", reached)
           if (reached) {
-            cue.timer = window.setTimeout(() => cue.button.removeAttribute("data-revealing"), 740)
+            cue.timer = window.setTimeout(() => cue.icon.removeAttribute("data-revealing"), 740)
           }
         }
       }
@@ -127,7 +127,7 @@ export function Reading({ children }: { children: ReactNode }) {
       cancelAnimationFrame(frame)
       for (const cue of cues) {
         clearTimeout(cue.timer)
-        cue.button.removeAttribute("data-revealing")
+        cue.icon.removeAttribute("data-revealing")
       }
       words.forEach(w => w.style.removeProperty("--inked"))
     }
