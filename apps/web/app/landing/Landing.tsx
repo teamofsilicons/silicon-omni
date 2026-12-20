@@ -1,9 +1,6 @@
-import { ArrowUpRight } from "@phosphor-icons/react/dist/ssr"
-import { Mark } from "../mark"
 import type { Design } from "./designs"
-import { repository } from "./product"
-import { Edition, Navigation } from "./Edition"
-import { Start } from "./Start"
+import { PreviewEdition } from "./PreviewEdition"
+import { PageContent } from "./PageContent"
 import { Passage } from "./passage/Passage"
 import { Postcards } from "./postcards/Postcards"
 import { Atlas } from "./atlas/Atlas"
@@ -31,22 +28,9 @@ export function Landing({ design, opening, dial, reading, hero, children }: Page
     : dial ? { kind: "dial", id: dial }
     : reading ? { kind: "reading", id: reading }
     : opening ? { kind: "opening", id: opening } : undefined
-  return <Edition design={design} preview={preview} key={hero ? hero.id + "/" + hero.intro : dial ?? reading ?? opening ?? design}>
-    <a className="skip" href="#start">Skip to content</a>
-    <Navigation />
-    <main id="start" tabIndex={-1}>
+  return <PreviewEdition design={design} preview={preview} key={hero ? hero.id + "/" + hero.intro : dial ?? reading ?? opening ?? design}>
+    <PageContent>
       {preview ? <Passage hero={hero?.scene}>{hero && !hero.intro ? false : children}</Passage> : <Story />}
-      <Start />
-    </main>
-    <footer className="edition-end">
-      <a href="https://teamofsilicons.com"><Mark h={12} /> Team of Silicons</a>
-      <nav aria-label="Resources">
-        <a href="/plugins">Marketplace</a>
-        <a href="/power-users#create">Create a plugin</a>
-        <a href="/docs">Docs</a>
-        <a href={repository}>GitHub <ArrowUpRight aria-hidden size={14} /></a>
-      </nav>
-      <a href="#get-started">Get started</a>
-    </footer>
-  </Edition>
+    </PageContent>
+  </PreviewEdition>
 }

@@ -23,11 +23,15 @@ const flight = [
     alt: "Gold constellations sparkle along a blue humpback whale with a tail of flowing coral threads." },
 ] as const
 
+export const silkBraid = {
+  id: "silk-swifts", name: "Braid", title: "The Silk Braid", action: "Tie the threads",
+  alt: "Two swallows in flight pull red and blue strands into the same golden braid.",
+} as const
+
 const motion = [
   { id: "pilot-fish", name: "Fish", title: "The Pilot Fish", action: "Follow the school",
     alt: "A diver in a copper helmet reaches out to a blue fish swimming between two smaller gold and coral fish." },
-  { id: "silk-swifts", name: "Braid", title: "The Silk Braid", action: "Tie the threads",
-    alt: "Two swallows in flight pull red and blue strands into the same golden braid." },
+  silkBraid,
   { id: "wingbeat", name: "Morpho", title: "Borrowed Blue", action: "Borrow a color",
     alt: "A chameleon reaches for a blue morpho butterfly, its crest already turning turquoise." },
   { id: "jelly-bells", name: "Bells", title: "Jellyfish Kites", action: "Ride the current",

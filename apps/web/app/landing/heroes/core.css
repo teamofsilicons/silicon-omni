@@ -2,14 +2,14 @@
 html:has(.reading-window) { scroll-behavior: auto; }
 .omni-hero:target { scroll-margin-block-start: 0; }
 .reading-window:has(.omni-hero) { scroll-padding-block-start: var(--top); }
-.reading-window:has(.omni-hero) .passage-text { padding-bottom: calc(12svh * var(--spacing)); }
-.reading-window:has(.omni-hero) .edition-top {
+.edition:has(.omni-hero) .passage-text { padding-bottom: calc(12svh * var(--spacing)); }
+.edition:has(.omni-hero) .edition-top {
   --nav-pad: calc((var(--top) - 38px) / 2);
   padding-block: max(var(--nav-pad), env(safe-area-inset-top)) var(--nav-pad);
 }
-.reading-window:has(.omni-hero) .edition-top::after { height: 0; }
+.edition:has(.omni-hero) .edition-top::after { height: 0; }
 .omni-hero {
-  --height: calc(100svh - var(--top) - var(--dock-height));
+  --height: calc(100svh - var(--top) - var(--dock-height, 0px));
   --measure: min(1290px, 100% - 2 * var(--gutter));
   --size: calc(clamp(52px, min(6.25vw, 10.5svh), 102px) * var(--text-scale));
   --small: clamp(14px, 1.1vw, 17px);

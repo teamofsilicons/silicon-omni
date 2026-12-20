@@ -149,6 +149,23 @@ test("the five preview routes render distinct, complete stories", () => {
   assert.ok(existsSync("public/landing/silicon.svg"))
 })
 
+test("the homepage pairs Passage with the approved Silk Braid and works before hydration", async () => {
+  const home = render(HomePage)
+  assert.match(home, /data-home="true"/)
+  assert.match(home, /--text-scale:1\.05;--picture-scale:1\.2;--spacing:0\.7/)
+  assert.equal(home.match(/<h1>/g)?.length, 1)
+  assert.match(home, /class="passage-text".*data-hero="silk-swifts".*class="passage-session"/)
+  assert.match(home, /One Silicon\..*Many models\..*Silicon Omni lets your agent switch models and carry on the same conversation\./)
+  assert.match(home, /src="\/illustrations\/silk-swifts.webp".*alt="Two swallows in flight/)
+  assert.doesNotMatch(home, /sample-tools|reading-window|opening-picker|passage-reveal|href="\/preview\//)
+  const chosen = await IllustrationPage({ params: Promise.resolve({ variant: ["silk-swifts", "passage"] }) })
+  const preview = render(() => chosen)
+  const story = (html: string) => html.split('<article class="passage">')[1].split("</article>")[0]
+  assert.equal(story(home), story(preview))
+  assert.match(preview, /class="reading-window"/)
+  assert.doesNotMatch(preview, /data-home=/)
+})
+
 test("the gallery plays three independent sets of ten prints after Passage", async () => {
   const gallery = render(IllustrationGallery)
   assert.equal(new Set(allPrints.map(art => art.id)).size, 30)
@@ -252,7 +269,7 @@ test("the interactive stories have meaningful first states and real destinations
 })
 
 test("Passage illustrations leave the original words in selectable text without extra prompts", () => {
-  const intro = render(HomePage).split('class="passage-reveal"')[0]
+  const intro = render(HomePage).split('id="hero"')[0]
   assert.equal(intro.match(/class="mini-holder"/g)?.length, 5)
   for (const term of ["Scout", "idea", "conversation", "code", "Silicon Omni"]) {
     assert.ok(intro.includes('>' + term + '<span class="passage-link">'), term)
@@ -282,7 +299,7 @@ test("only the opening changes, with one readable first state and the same Passa
     margins: "specimen-print", fork: "fork-path", reel: "reel-step", thread: "paper-fly", zoom: "zoom-control",
   }
   const after = (html: string) => html.split('class="passage-reveal"')[1].split("</article>")[0]
-  const passage = after(render(HomePage))
+  const passage = after(render(() => React.createElement(Landing, { design: "passage" })))
   for (const { id, name } of openings) {
     const props = { params: Promise.resolve({ opening: id }) }
     const page = await OpeningPage(props)

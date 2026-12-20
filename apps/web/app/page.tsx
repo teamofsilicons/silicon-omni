@@ -1,8 +1,16 @@
 import type { Metadata } from "next"
-import { Landing } from "./landing/Landing"
+import { HomeEdition } from "./landing/Edition"
+import { PageContent } from "./landing/PageContent"
+import { silkBraid } from "./landing/illustrations"
+import { PrintHero } from "./landing/illustrations/PrintHero"
+import { Passage } from "./landing/passage/Passage"
 
 export const metadata: Metadata = { alternates: { types: { "text/plain": "/llms.txt" } } }
 
 export default function HomePage() {
-  return <Landing design="passage" />
+  return <HomeEdition>
+    <PageContent>
+      <Passage hero={<PrintHero art={silkBraid} paired />} />
+    </PageContent>
+  </HomeEdition>
 }

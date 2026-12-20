@@ -9,6 +9,10 @@
   min-height: var(--height); text-align: center; background: #fff;
   padding-block: calc(4svh * var(--spacing)) calc(3svh * var(--spacing));
 }
+/* Balance the weight of the desktop navigation above the birds. */
+@media (min-width: 941px) and (min-height: 680px) {
+  .edition[data-home] .print-sheet { padding-bottom: calc(3svh * var(--spacing) + min(7svh, 70px)); }
+}
 .omni-hero .print-copy h1 {
   font-size: var(--large); font-weight: 500; line-height: 1.04; letter-spacing: -.035em;
 }

@@ -1,12 +1,10 @@
 import type { Metadata } from "next"
 import { notFound } from "next/navigation"
 import { Landing } from "../../../landing/Landing"
-import { Scene } from "../../../landing/heroes/Hero"
 import { allPrints } from "../../../landing/illustrations"
-import { MovingPrint } from "../../../landing/illustrations/MovingPrint"
+import { PrintHero } from "../../../landing/illustrations/PrintHero"
 import { openings } from "../../../landing/openings"
 import { Intro } from "../../../landing/openings/Intro"
-import "./hero.css"
 
 type Props = { params: Promise<{ variant: string[] }> }
 export const generateStaticParams = () => allPrints.map(({ id }) => ({ variant: [id, "passage"] }))
@@ -27,9 +25,7 @@ export async function generateMetadata(props: Props): Promise<Metadata> {
 
 export default async function IllustrationPage(props: Props) {
   const { art, intro } = await selected(props)
-  const scene = <Scene id={art.id}>
-    <MovingPrint id={art.id} alt={art.alt} paired={Boolean(intro)} />
-  </Scene>
+  const scene = <PrintHero art={art} paired={Boolean(intro)} />
   return <Landing design="passage" hero={{ id: art.id, intro, scene }}>
     {intro && intro !== "passage" ? <Intro opening={intro} /> : undefined}
   </Landing>

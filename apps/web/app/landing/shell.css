@@ -1,6 +1,10 @@
 /* Silicon Accounts uses Allo at 20 roundness, including compact control labels. */
 html:has(.edition), body:has(.edition) { background: white; }
-html:has(.edition) { scroll-padding: 88px 0 74px; }
+html:has(.edition) {
+  --top: calc(38px + clamp(16px, 2.75svh, 24px));
+  scroll-padding: 88px 0 74px;
+}
+html:has(.edition[data-home]) { scroll-behavior: auto; scroll-padding: var(--top) 0 0; }
 html:has(.edition[data-motion="off"]) { scroll-behavior: auto; }
 .edition {
   --font-body: var(--sans);
@@ -13,7 +17,6 @@ html:has(.edition[data-motion="off"]) { scroll-behavior: auto; }
   --large: calc(clamp(40px, min(6.35vw, 8.4svh), 80px) * var(--text-scale));
   --medium: calc(clamp(31px, 3.65vw, 55px) * var(--text-scale));
   --lede: clamp(17px, min(1.55vw, 2.6svh), 22px);
-  --top: calc(38px + clamp(16px, 2.75svh, 24px));
   --ease-out: cubic-bezier(.2,.75,.22,1);
   background: white;
   font: 400 16px/1.4 var(--sans);

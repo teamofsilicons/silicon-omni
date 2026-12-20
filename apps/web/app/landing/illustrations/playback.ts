@@ -3,11 +3,14 @@ import { createInk, smooth } from "./ink"
 
 const clamp = (n: number) => Math.min(1, Math.max(0, n))
 
-// Manual scrolling and Replay use the same distance, including when the dock is hidden.
+// The homepage scrolls with the document. Only previews have a separate scroll area.
 export function bindPrint(track: HTMLElement, id: Illustration, paired: boolean, play: boolean) {
-  const viewport = track.closest<HTMLElement>(".reading-window")!
+  const viewport = track.closest<HTMLElement>(".reading-window")
+  const scroller = viewport ?? window
+  const scrollY = () => viewport?.scrollTop ?? window.scrollY
   const hero = track.closest<HTMLElement>("#hero")!
-  const header = viewport.querySelector<HTMLElement>(".edition-top")!
+  const page = track.closest<HTMLElement>(".edition")!
+  const header = page.querySelector<HTMLElement>(".edition-top")!
   const stage = track.querySelector<HTMLElement>(".print-stage")!
   const art = stage.querySelector<HTMLElement>(".print-picture")!
   const image = art.querySelector("img")!
@@ -18,12 +21,15 @@ export function bindPrint(track: HTMLElement, id: Illustration, paired: boolean,
   let start = 0, distance = 1, lift = 0, initial = 1, full = 1
   let frame = 0, timeout = 0, last = -1, replay = false, epoch = 0
   let visible = false
+  // Keep a direct homepage link on the finished scene through hydration and font loading.
+  let anchored = !viewport && location.hash === "#hero"
   const pointer = { x: -1, y: -1, live: false, touch: 0 }
 
   function measure() {
     const height = stage.offsetHeight
-    start = viewport.scrollTop + track.getBoundingClientRect().top - header.getBoundingClientRect().bottom
+    start = scrollY() + track.getBoundingClientRect().top - header.getBoundingClientRect().bottom
     distance = Math.max(1, track.offsetHeight - height)
+    if (anchored) scroller.scrollTo(0, start + distance)
     lift = art.offsetTop + art.offsetHeight / 2 - height / 2
     initial = Math.min(stage.clientWidth * .59, height * .55)
     full = Math.max(stage.clientWidth, height) * 2.06
@@ -55,10 +61,10 @@ export function bindPrint(track: HTMLElement, id: Illustration, paired: boolean,
       if (!epoch) epoch = now
       const t = clamp((now - epoch) / 2650)
       const progress = .60 * t + .40 * t * t * (3 - 2 * t)
-      viewport.scrollTop = start + progress * distance
+      scroller.scrollTo(0, start + progress * distance)
       if (t === 1) replay = false
     }
-    const progress = paired ? clamp((viewport.scrollTop - start) / distance) : 1
+    const progress = paired ? clamp((scrollY() - start) / distance) : 1
     if (last !== progress) open(progress)
     if (ink && (visible || replay)) {
       ink.paint(now, progress, pointer)
@@ -94,7 +100,7 @@ export function bindPrint(track: HTMLElement, id: Illustration, paired: boolean,
     schedule()
   }
   const resize = new ResizeObserver(measure)
-  for (const el of [viewport, header, stage, art, viewport.querySelector(".passage-text, .opening")]) {
+  for (const el of [viewport, header, stage, art, page.querySelector(".passage-text, .opening")]) {
     if (el) resize.observe(el)
   }
   const seen = new IntersectionObserver(([entry]) => {
@@ -102,7 +108,10 @@ export function bindPrint(track: HTMLElement, id: Illustration, paired: boolean,
     schedule()
   }, { root: viewport })
   seen.observe(stage)
-  viewport.addEventListener("scroll", schedule, { signal, passive: true })
+  scroller.addEventListener("scroll", () => {
+    anchored = !viewport && Math.abs(scrollY() - start - distance) < 2
+    schedule()
+  }, { signal, passive: true })
   window.addEventListener("resize", measure, { signal })
   document.addEventListener("visibilitychange", schedule, { signal })
   hero.addEventListener("print-replay", restart, { signal })
@@ -115,7 +124,7 @@ export function bindPrint(track: HTMLElement, id: Illustration, paired: boolean,
   canvas.addEventListener("pointercancel", () => { pointer.live = false; pointer.touch = 0 }, { signal })
 
   measure()
-  open(paired ? clamp((viewport.scrollTop - start) / distance) : 1)
+  open(paired ? clamp((scrollY() - start) / distance) : 1)
   void image.decode().then(() => {
     if (!signal.aborted) ink = createInk(canvas, image, id)
   }).catch(() => {
