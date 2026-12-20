@@ -1,40 +1,40 @@
 "use client"
 
-import { useState } from "react"
-import { Minus, Plus } from "@phosphor-icons/react"
+import { Fragment, useMemo } from "react"
+import type { ReadingStyle } from "../readings"
+import { initial, storyFor } from "../readings/stories"
+import { useLength } from "../readings/useLength"
+import { Dial, Ruler } from "../readings/Controls"
+import { PictureWord } from "../readings/Pictures"
+import { Ask } from "../readings/Ask"
+import { Current } from "../readings/Current"
 import "./zoom.css"
 
-const readings = [
-  ["Your agent can", "outgrow its model."],
-  ["The agent we work with today should be able to use", "the models we discover tomorrow."],
-  ["A project can last for years. In that time, we’ll discover new models, try different tools and change the way we work.",
-    "We built Silicon Omni so our agents can grow with us."],
-  ["Imagine an agent we call Scout. In our first week together, we ask Scout to draw a floor plan. Six months later, we’re ready to build.",
-    "By then, we may have a better model for working out how much timber we need. Silicon Omni lets us change models in the same session and brings the relevant history along.",
-    "We can start with the plan we drew together."],
-]
-const counts = readings.map(text => text.join(" ").split(/\s+/).length)
-
-export function Zoom() {
-  const [level, change] = useState(0)
-  return <div className="zoom-story" data-level={level}>
-    <div className="zoom-words" aria-live="polite" aria-atomic="true">
-      <div key={level}>
-        {readings[level].map((part, i) =>
-          <p key={i} style={{ animationDelay: i * 70 + "ms" }}>{part}</p>)}
+export function Zoom({ style = "lens" }: { style?: ReadingStyle }) {
+  const { counts, sentences, lead } = useMemo(() => storyFor(style), [style])
+  const { value, change, paper, fading } = useLength(initial[style], counts)
+  const controls = { counts, value, change }
+  const end = value + lead
+  return <div className="zoom-story" data-reading-style={style} data-level={value} data-length={counts[value]}>
+    {style === "current" && <Current level={value} />}
+    {style === "dial" && <Dial {...controls} />}
+    <div className="zoom-paper">
+      <div className="zoom-words" ref={paper}>
+        <p>{sentences.slice(0, end).map(({ words }, line) =>
+          <Fragment key={line}>{line > 0 && " "}
+            <span className={"zoom-sentence" + (line < lead ? " zoom-lead" : "")}>
+              {words.map(({ token, blue, picture, label, punctuation }, i) => <Fragment key={i}>
+                {i > 0 && " "}<span className={"zoom-word" + (blue ? " accent" : "")}>
+                  {picture ? <><PictureWord word={label} picture={picture} />{punctuation}</> : token}
+                </span>
+              </Fragment>)}
+            </span>
+          </Fragment>)}</p>
+        <noscript>{sentences.slice(end).map(s => s.text).join(" ")}</noscript>
       </div>
+      <div className="zoom-fade" aria-hidden inert ref={fading} />
     </div>
-    <div className="zoom-lens" data-js="">
-      <div className="zoom-rule">
-        <button aria-label="Shorter version" disabled={level === 0} onClick={() => change(level - 1)}><Minus aria-hidden /></button>
-        <div className="zoom-ticks">
-          {counts.map((count, i) => <button key={i} aria-label={"Read " + count + " words"} aria-pressed={level === i}
-            onClick={() => change(i)}><span>{count}</span></button>)}
-        </div>
-        <button aria-label="Longer version" disabled={level === readings.length - 1} onClick={() => change(level + 1)}><Plus aria-hidden /></button>
-      </div>
-      <p>Silicon Omni in <strong>{counts[level]} words</strong></p>
-    </div>
-    <noscript>{readings[3].join(" ")}</noscript>
+    {style !== "dial" && <Ruler {...controls} />}
+    {style === "ask" && <Ask />}
   </div>
 }

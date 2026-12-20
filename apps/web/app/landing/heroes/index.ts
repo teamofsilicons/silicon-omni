@@ -1,3 +1,4 @@
+import { readingGallery, readingPath, readings, type ReadingStyle } from "../readings"
 import { galleryPath, openings, openingPath, type Opening } from "../openings"
 
 export const heroes = [
@@ -16,12 +17,14 @@ export const heroes = [
 export type Hero = typeof heroes[number]["id"]
 export type Intro = Opening | "passage"
 export type Selection = { kind: "opening"; id: Opening } | { kind: "hero"; id: Hero; intro?: Intro }
+  | { kind: "reading"; id: ReadingStyle }
 export const heroGallery = "/preview/heroes"
 export const heroPath = (id: Hero, intro?: Intro) => heroGallery + "/" + id + (intro ? "/" + intro : "")
 
 export function collection(selection: Selection) {
   const group = selection.kind === "hero"
     ? { gallery: heroGallery, items: heroes.map(item => ({ ...item, path: heroPath(item.id, selection.intro) })) }
+    : selection.kind === "reading" ? { gallery: readingGallery, items: readings.map(item => ({ ...item, path: readingPath(item.id) })) }
     : { gallery: galleryPath, items: openings.map(item => ({ ...item, path: openingPath(item.id) })) }
   const index = group.items.findIndex(item => item.id === selection.id)
   return {

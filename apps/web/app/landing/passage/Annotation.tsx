@@ -7,6 +7,42 @@ import { useMotion } from "../Edition"
 import { plugins } from "../product"
 
 const notes = {
+  agent: {
+    title: "Start with your agent", anchor: "integrations", link: "Connect your agent",
+    text: "Keep the agent you use today. It can send requests to Omni over the Agent Client Protocol or through the TypeScript SDK.",
+    steps: ["Your agent asks for a model to review a change.", "Omni finds a match among the accounts you connected.", "Your agent gets the review in the same session."],
+    actions: ["Follow the request", "See the reply", "Start again"],
+  },
+  brain: {
+    title: "What’s the brain?", anchor: "categories", link: "Choose models by task",
+    text: "A model does the thinking. Omni connects your agent to the models you choose. You can give it different options for different jobs.",
+    steps: ["Draft a proposal → Writing model", "Check the figures → Reasoning model", "Build a prototype → Coding model"],
+    actions: ["Check the figures", "Build a prototype", "Draft a proposal"],
+  },
+  models: {
+    title: "A different model for the next turn", anchor: "activity", link: "Switch models",
+    text: "Change models between turns. Omni sends the next provider the relevant conversation history so your agent can continue the work.",
+    steps: ["Model A drafts a note about a postponed launch.", "Model B checks the date in that draft against your brief."],
+    actions: ["Switch to model B", "Back to the draft"],
+  },
+  remote: {
+    title: "Sign in from your laptop", anchor: "remote-login", link: "Try remote login",
+    text: "When the plugin supports remote login, your agent can run on a machine without a browser.",
+    steps: ["Server · Start a device login", "Laptop · Open the provider’s link and confirm the code", "Server · The account is ready"],
+    actions: ["Continue on laptop", "Approve example", "Start again"],
+  },
+  usage: {
+    title: "What did that turn use?", anchor: "activity", link: "Explore the dashboard",
+    text: "Follow a session in the dashboard. You can see the model, tool calls and the usage a provider reports. Some harnesses also share a thinking summary.",
+    steps: ["Read a file · 812 tokens in, 114 out", "Edit the file · 938 tokens in, 126 out"],
+    actions: ["See the next turn", "See the first turn"],
+  },
+  harness: {
+    title: "Connect a harness", anchor: "create", link: "Create a plugin",
+    text: "A plugin tells Omni how to run a harness. Choose one in the marketplace or make a plugin for a harness you built.",
+    steps: ["Find a plugin · omni search", "Start your own · omni init my-harness"],
+    actions: ["Try your own harness", "Browse instead"],
+  },
   scout: {
     title: "Meet Scout", anchor: "integrations", link: "Connect your agent",
     text: "Scout is our AI agent, a Silicon. Change the model in this example and see who’s still working with us.",
@@ -55,12 +91,12 @@ function Example({ kind }: { kind: Note }) {
   </>
 }
 
-export function Annotation({ kind, text, children }: { kind: Note; text: string; children: ReactNode }) {
+export function Annotation({ kind, text, children, reading = false }: { kind: Note; text: string; children: ReactNode; reading?: boolean }) {
   const motion = useMotion()
   const note = notes[kind]
   return <Popover>
-    <PopoverTrigger className={"with-mini passage-link" + (kind === "omni" ? " accent" : "")}
-      data-ink="" aria-label={text + " — " + note.title}>
+    <PopoverTrigger className={"with-mini passage-link" + (!reading && kind === "omni" ? " accent" : "")}
+      data-ink={reading ? undefined : ""} aria-label={text + " — " + note.title}>
       {text}<span className="mini-holder">{children}</span>
     </PopoverTrigger>
     <PopoverContent className="passage-note" aria-label={note.title} data-animate={motion} align="center" sideOffset={8}

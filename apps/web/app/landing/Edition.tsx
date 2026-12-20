@@ -130,7 +130,7 @@ export function Edition({ design, preview, children }: { design: Design; preview
         <Button size="sm" variant="ghost" title="Hide controls (Shift + H)" aria-label="Hide controls (Shift + H)" aria-keyshortcuts="Shift+H"
           onClick={() => { setOpen(false); show("small") }}><EyeSlash aria-hidden size={17} /></Button>
         {open && <section id="sample-settings" aria-label="Design settings">
-          {dimensions.map(({ key, label, min, max }) => <Slider key={key} min={min} max={max} label={preview?.kind === "opening" && key === "type" ? "Text size" : label}
+          {dimensions.map(({ key, label, min, max }) => <Slider key={key} min={min} max={max} label={preview && preview.kind !== "hero" && key === "type" ? "Text size" : label}
             format={percent} step={5} value={prefs[key]} onValueChange={v => apply({ ...prefs, [key]: v })} />)}
           <Switch checked={enabled} label={reduce ? "Reduced motion on this device" : "Motion"} disabled={reduce}
             onCheckedChange={motion => apply({ ...prefs, motion })} />

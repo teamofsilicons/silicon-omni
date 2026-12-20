@@ -12,6 +12,10 @@ import { Landing } from "../app/landing/Landing"
 import { defaults, designs, isDesign, previewURL, readSettings } from "../app/landing/designs"
 import { openingNumber, openingPath, openings } from "../app/landing/openings"
 import { collection, heroes, heroPath } from "../app/landing/heroes"
+import { readings, readingPath } from "../app/landing/readings"
+import { guide, initial, question, storyFor } from "../app/landing/readings/stories"
+import ReadingGallery from "../app/preview/readings/page"
+import ReadingPage, { generateStaticParams as readingParams, generateMetadata as readingMetadata } from "../app/preview/readings/[reading]/page"
 import HeroGallery from "../app/preview/heroes/page"
 import HeroPage, { generateStaticParams as heroParams, generateMetadata as heroMetadata } from "../app/preview/heroes/[...variant]/page"
 import Gallery from "../app/preview/openings/page"
@@ -249,7 +253,7 @@ test("the gallery and circular navigator cover the same ten openings", () => {
 test("only the opening changes, with one readable first state and the same Passage below", async () => {
   const markers = {
     bloom: "bloom-head", letter: "letter-stamp", verse: "constellation", compose: "ink-name", hours: "hours-dial",
-    margins: "specimen-print", fork: "fork-path", reel: "reel-step", thread: "paper-fly", zoom: "zoom-ticks",
+    margins: "specimen-print", fork: "fork-path", reel: "reel-step", thread: "paper-fly", zoom: "zoom-control",
   }
   const after = (html: string) => html.split('class="passage-reveal"')[1].split("</article>")[0]
   const passage = after(render(HomePage))
@@ -325,6 +329,59 @@ test("each opening can precede each hero without changing the session, setup or 
       assert.ok(after(html) === tail, id + " after " + intro)
       const { next, previous } = collection({ kind:"hero", id, intro })
       assert.ok([previous,next].every(item => item.path.endsWith("/" + intro)))
+    }
+  }
+})
+
+test("the five adjustable openings have direct links, a circular picker and working first states", async () => {
+  const gallery = render(ReadingGallery)
+  assert.equal(readings.length, 5)
+  assert.deepEqual(readingParams(), readings.map(({ id }) => ({ reading: id })))
+  for (const [i, { id, name, action }] of readings.entries()) {
+    const href = readingPath(id)
+    const card = gallery.split('href="' + href + '"')[1]?.split("</a>")[0]
+    const thumbnail = "/readings/" + id + ".webp"
+    assert.ok(existsSync("public" + thumbnail))
+    for (const part of [thumbnail, name, action, openingNumber(i)]) assert.ok(card?.includes(part), part)
+    const nav = collection({ kind: "reading", id })
+    assert.equal(nav.current.path, href)
+    assert.equal(nav.previous.id, readings.at(i - 1)!.id)
+    assert.equal(nav.next.id, readings[(i + 1) % readings.length].id)
+    const props = { params: Promise.resolve({ reading: id }) }
+    assert.deepEqual((await readingMetadata(props)).robots, { index: false, follow: false })
+    const page = await ReadingPage(props)
+    const html = render(() => page)
+    const opening = html.split('data-reading-style="' + id + '"')[1]?.split("</section>")[0]
+    const words = storyFor(id).counts[initial[id]]
+    assert.ok(opening.includes('aria-valuetext="' + words + ' words"'))
+    assert.match(opening, /role="slider"/)
+    assert.match(opening, /mini-holder/)
+    assert.equal(opening.includes('id="zoom-question"'), id === "ask")
+    if (id === "ask") {
+      assert.ok(opening.includes(question))
+      assert.ok(opening.includes('href="' + guide + '"'))
+      assert.ok(opening.includes('href="#zoom-question"'))
+    }
+  }
+  await assert.rejects(ReadingPage({ params: Promise.resolve({ reading: "missing" }) }), /404/)
+})
+
+test("every length keeps all previous words, counts the actual copy and ends at a complete sentence", () => {
+  for (const { id } of readings) {
+    const { sentences, lead, counts } = storyFor(id)
+    const shortest = sentences.slice(0, lead).map(s => s.text).join(" ")
+    assert.match(shortest, /Silicon Omni/)
+    assert.match(shortest, /agent/)
+    assert.match(shortest, /brain|models/)
+    let prefix = ""
+    for (const [i, count] of counts.entries()) {
+      const visible = sentences.slice(0, i + lead)
+      const text = visible.map(s => s.text).join(" ")
+      assert.ok(text.startsWith(prefix) && text.length > prefix.length)
+      assert.match(text, /[.?]$/)
+      assert.equal(text.split(/\s+/).length, count)
+      assert.equal(visible.flatMap(s => s.words.map(w => w.token)).join(" "), text)
+      prefix = text
     }
   }
 })
