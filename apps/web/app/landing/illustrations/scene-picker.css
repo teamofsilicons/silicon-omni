@@ -1,0 +1,32 @@
+.scene-controls, .scene-controls > span { display: flex; align-items: center; gap: 2px; }
+.scene-controls :is(a, button) {
+  display: grid; place-items: center; width: 32px; height: 32px; color: var(--text);
+  background: none; border: 0; border-radius: 10px; padding: 0;
+}
+.scene-controls :is(a, button):hover { background: var(--fill-2); color: var(--ink); }
+.scene-controls > span {
+  border-radius: 9px; padding: 0 9px; height: 32px; color: #c7c7cd; background: var(--ink);
+  font-size: 12px; font-variant-numeric: tabular-nums; width: 137px; justify-content: space-between; white-space: nowrap;
+}
+.scene-controls b { font-size: 13px; font-weight: 500; color: white; }
+.scene-controls::after { content: ""; height: 16px; border-right: 1px solid var(--border); margin: 0 3px; }
+.edition:has(.scene-controls) .duet-content {
+  --art-height: calc(min(32vw, 36svh) * var(--picture-scale));
+  padding-bottom: calc(60px + max(12px, env(safe-area-inset-bottom)));
+}
+.edition:has(.scene-controls) .duet-copy { padding-top: clamp(88px, 12svh, 140px); }
+.duet-content:has(.silicon-art) .duet-copy { padding-bottom: calc(4svh * var(--spacing)); }
+@media (max-width: 575px) {
+  .duet-content:has(.silicon-art) { --art-height: calc(32vw * var(--picture-scale)); }
+  .duet-content:has(.silicon-art) .duet-copy h1 { font-size: calc(min(8.8vw, 6svh) * var(--text-scale)); }
+}
+@media (max-width: 410px) {
+  .scene-controls { gap: 0; }
+}
+@media (max-width: 383px) {
+  .scene-controls > span { width: auto; }
+  .scene-controls b { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+}
+@media (max-height: 425px) {
+  .edition:has(.scene-controls) .duet-content { --art-height: calc(26svh * var(--picture-scale)); }
+}

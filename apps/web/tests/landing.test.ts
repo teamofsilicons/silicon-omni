@@ -24,6 +24,9 @@ import ReadingPage, { generateStaticParams as readingParams, generateMetadata as
 import HeroGallery from "../app/preview/heroes/page"
 import { illustrationGallery, allPrints, imagePath, printSets, printSetFor } from "../app/landing/illustrations"
 import { portalFrame } from "../app/landing/illustrations/portal"
+import { scenes, scenePath, sceneSelection } from "../app/landing/illustrations/scenes"
+import SceneGallery from "../app/preview/silicons/page"
+import ScenePreview, { generateStaticParams as sceneParams } from "../app/preview/silicons/[scene]/page"
 import IllustrationGallery from "../app/preview/illustrations/page"
 import IllustrationPage from "../app/preview/illustrations/[...variant]/page"
 import HeroPage, { generateStaticParams as heroParams, generateMetadata as heroMetadata } from "../app/preview/heroes/[...variant]/page"
@@ -173,6 +176,30 @@ test("the homepage reveals a loom weaving a Silicon and keeps the original Flyin
   assert.match(preview, /src="\/illustrations\/flying-loom\.webp".*alt="Colored threads .*woven manta ray\."/)
   assert.match(preview, /class="reading-window"/)
   assert.doesNotMatch(preview, /data-home=/)
+})
+
+test("five self-contained vector scenes share the homepage and cycle in both directions", async () => {
+  const gallery = render(SceneGallery)
+  assert.equal(sceneParams().length, 5)
+  assert.equal(gallery.match(/<svg class="silicon-art"/g)?.length, 5)
+  assert.equal(gallery.match(/class="art-download"/g)?.length, 5)
+  assert.doesNotMatch(gallery, /<(img|image|canvas|foreignObject)\b|data:image|\.webp|\.png/i)
+  for (const [index, { id, alt }] of scenes.entries()) {
+    assert.ok(gallery.includes('href="' + scenePath(id) + '"'))
+    const { next, previous } = sceneSelection(id)
+    assert.equal(scenes[(index + 1) % 5], next)
+    assert.equal(scenes[(index + 4) % 5], previous)
+    const preview = await ScenePreview({ params: Promise.resolve({ scene: id }) })
+    const html = render(() => preview)
+    assert.match(html, /data-home="true".*Build with the models.*you already pay for/)
+    const svg = html.split('class="duet-art">')[1].split("</div>")[0]
+    assert.ok(svg.includes('data-scene="' + id + '"') && svg.includes(alt))
+    assert.match(svg, /class="loom-eyes"/)
+    assert.doesNotMatch(svg, /<(img|image|canvas|foreignObject)\b|data:|href="[^#]|url\([^#]/i)
+    for (const [, ref] of svg.matchAll(/(?:href="#|url\(#)([^)"]+)/g)) {
+      assert.ok(svg.includes('id="' + ref + '"'), "Missing local SVG definition " + ref)
+    }
+  }
 })
 
 test("scrolling parts the ribbons, reveals the loom and then brings the navbar back", () => {

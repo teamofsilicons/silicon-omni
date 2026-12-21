@@ -15,13 +15,18 @@ import { getFinish, type Finish } from "./finishes"
 import { galleryPath } from "./openings"
 import type { Selection } from "./heroes"
 import { OpeningKeys, Picker } from "./openings/Picker"
+import { SceneKeys, ScenePicker } from "./illustrations/ScenePicker"
+import type { SceneId } from "./illustrations/scenes"
 
 const icons = { passage: BookOpen, postcards: Images, atlas: GlobeHemisphereWest, score: Waveform, garden: Flower }
 const percent = (v: number) => v + "%"
 
-export function PreviewEdition({ design, preview, children }: { design: Design; preview?: Selection; children: ReactNode }) {
+type Props = { design: Design; preview?: Selection; scene?: SceneId; children: ReactNode }
+
+export function PreviewEdition({ design, preview, scene, children }: Props) {
+  const initial = scene ? { ...defaults, art: 120 } : defaults
   const [words, setWords] = useState<number>()
-  const [prefs, setPrefs] = useState<Settings>(defaults)
+  const [prefs, setPrefs] = useState<Settings>(initial)
   const [url, setUrl] = useState<URL>()
   const reduce = useReducedMotion()
   const [open, setOpen] = useState(false)
@@ -33,7 +38,9 @@ export function PreviewEdition({ design, preview, children }: { design: Design; 
     function load() {
       const url = new URL(location.href)
       setUrl(url)
-      setPrefs(readSettings(url.searchParams))
+      const prefs = readSettings(url.searchParams)
+      if (scene && !url.searchParams.has("art")) prefs.art = 120
+      setPrefs(prefs)
       if (url.searchParams.get("controls") === "off") show("hidden")
     }
     load()
@@ -64,12 +71,13 @@ export function PreviewEdition({ design, preview, children }: { design: Design; 
       document.removeEventListener("pointerdown", dismiss)
       document.removeEventListener("focusin", dismiss)
     }
-  }, [])
+  }, [scene])
 
   function apply(next: Settings, place?: string) {
     setPrefs(next)
     const changed = previewURL(new URL(location.href), design, next)
     changed.pathname = location.pathname
+    if (scene) changed.searchParams.set("art", String(next.art))
     if (place) changed.searchParams.set("ask", place)
     else if (place === "") changed.searchParams.delete("ask")
     if (state !== "hidden") changed.searchParams.delete("controls")
@@ -88,17 +96,19 @@ export function PreviewEdition({ design, preview, children }: { design: Design; 
     window.history.replaceState(null, "", next)
     setUrl(next)
   }
-  return <Edition design={design} settings={{ ...prefs, motion: enabled }} preview>
-    <AskPlacement.Provider value={preview?.kind === "dial" ? placementFor(preview.id, search.get("ask")) : null}>
+  return <Edition design={design} settings={{ ...prefs, motion: enabled }} preview={!scene}>
+    <AskPlacement.Provider value={scene ? "header" : preview?.kind === "dial" ? placementFor(preview.id, search.get("ask")) : null}>
       <Surface.Provider value={finish ? { finish, report: setWords } : null}>
         {preview ? <div className="reading-window">{children}</div> : children}
       </Surface.Provider>
     </AskPlacement.Provider>
     {url && preview && <OpeningKeys changeFinish={finish ? changeFinish : undefined} selected={preview} search={query} hidden={state === "hidden"} />}
+    {url && scene && <SceneKeys scene={scene} search={query} hidden={state === "hidden"} />}
     {url && state !== "hidden" && <div ref={dock} className="sample-tools" data-state={state}>
       {state === "small" ? <Button variant="secondary" size="sm" aria-label="Show design controls" onClick={() => show("normal")}><SlidersHorizontal aria-hidden size={18} /></Button> :
       <>
-        {finish ? <Swatches current={finish} words={words} change={changeFinish} search={query} />
+        {scene ? <ScenePicker scene={scene} search={query} motion={enabled} />
+          : finish ? <Swatches current={finish} words={words} change={changeFinish} search={query} />
           : preview ? <Picker selected={preview} search={query} /> : <nav className="sample-choices" aria-label="Landing page designs">
           {designs.map(({ value, label }) => {
             const Icon = icons[value]
@@ -130,7 +140,7 @@ export function PreviewEdition({ design, preview, children }: { design: Design; 
           <Switch checked={enabled} label={reduce ? "Reduced motion on this device" : "Motion"} disabled={reduce}
             onCheckedChange={motion => apply({ ...prefs, motion })} />
           <div className="sample-shortcut">
-            <Button size="sm" variant="ghost" onClick={() => apply(defaults, "")}><ArrowCounterClockwise aria-hidden /> Reset</Button>
+            <Button size="sm" variant="ghost" onClick={() => apply(initial, "")}><ArrowCounterClockwise aria-hidden /> Reset</Button>
             <span>Show or hide <kbd>Shift + H</kbd></span>
           </div>
         </section>}

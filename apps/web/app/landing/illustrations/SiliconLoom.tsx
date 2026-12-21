@@ -1,14 +1,15 @@
 import { useId } from "react"
+import { DotMask, Silicon } from "./Silicon"
 
 // The warp, the loose silk and the embroidered hem share a palette. Each loose
 // strand runs from the front beam to the point where it enters the weave.
 const threads = [
-  ["#ff9513", "M232 308C316 303 351 241 412 241S504 307 562 307C638 307 651 215 742 270"],
-  ["#ff5732", "M247 311C320 313 359 260 419 259S504 321 566 317C638 312 665 235 742 280"],
-  ["#ed1262", "M263 318C344 320 365 250 432 263S516 338 582 328S671 250 742 289"],
-  ["#b527a3", "M291 325C349 323 371 277 440 278S532 311 602 301S687 268 742 298"],
-  ["#0b88b9", "M325 327C385 289 396 274 453 276S557 302 613 305S687 277 742 308"],
-  ["#2738a6", "M361 336C414 246 492 282 560 300S666 275 742 318"],
+  ["#ff9513", "M388 318C488 141 532 338 613 269Q691 202 742 270"],
+  ["#ff5732", "M389 323C489 168 531 341 620 276Q688 225 742 280"],
+  ["#ed1262", "M391 327C495 201 545 362 627 286Q684 240 742 289"],
+  ["#b527a3", "M391 333C494 226 567 335 638 294Q697 266 742 298"],
+  ["#0b88b9", "M391 338C500 252 579 258 654 306Q689 328 742 308"],
+  ["#2738a6", "M387 344C510 256 585 267 655 317Q693 344 742 318"],
 ] as const
 
 type Parts = { id: string }
@@ -60,16 +61,16 @@ function Loom({ id }: Parts) {
   return <g className="loom-frame">
     {/* Trestle, back rail and uprights. */}
     <path d="M104 377 337 357 370 374 144 394Z" fill={bar}/>
-    <path d="M98 381 149 171H163L121 385ZM277 361 334 173H345L301 358Z" fill={post}/>
-    <path d="M97 381 149 171M277 361 334 173" stroke="#8e1822" strokeWidth="6"/>
+    <path d="M98 381 149 133H163L121 385ZM277 361 334 135H345L301 358Z" fill={post}/>
+    <path d="M97 381 149 133M277 361 334 135" stroke="#8e1822" strokeWidth="6"/>
     <use href={"#" + id + "foot"} transform="translate(327 372) scale(.8 .95)" />
     <use href={"#" + id + "foot"} x="153" y="397" />
-    {[159, 343].map((x, i) => <g key={x} transform={"translate(" + x + " " + (138 + 4 * i) + ")"}>
-      <rect x="-11" y="18" width="22" height={246 - i * 33} fill={post} rx="4" />
+    {[159, 343].map((x, i) => <g key={x} transform={"translate(" + x + " " + (100 + 4 * i) + ")"}>
+      <rect x="-11" y="18" width="22" height={284 - i * 33} fill={post} rx="4" />
       <use href={"#" + id + "knob"}/>
       <path d="M-10 45H10V61L-10 55ZM-10 106H10V115L-10 111Z" fill="#6b092f" opacity=".55"/>
     </g>)}
-    <g transform="rotate(1 244 170)">
+    <g transform="translate(0 -38) rotate(1 244 170)">
       <rect x="124" y="159" width="236" height="26" rx="10" fill={bar} />
       <path d="M150 159H338" stroke="#ffad31" strokeWidth="4"/>
     </g>
@@ -80,10 +81,17 @@ function Loom({ id }: Parts) {
     <path d="M163 180V379M345 183V352" stroke="#ffb543" strokeWidth="6"/>
     {/* The warp folds over the beam and under the heddle. */}
     {warp.map((ink, i) => <g key={i} transform={"translate(" + (184 + i * 9.5) + " 0)"}>
-      <path d="M0 176Q8 231 21 269L39 316" stroke={ink} strokeWidth="6" fill="none" />
-      <path d="M-1 188 13 241" stroke="#fff4ca" strokeWidth="2.5" strokeDasharray="5 4" opacity=".7"/>
-      <rect x="-3" y="174" width="7" height="13" rx="2" fill={ink} />
+      <path d="M0 138Q8 231 21 269L39 316" stroke={ink} strokeWidth="6" fill="none" />
+      <path d="M0 150 13 241" stroke="#fff4ca" strokeWidth="2.5" strokeDasharray="5 4" opacity=".7"/>
+      <rect x="-3" y="136" width="7" height="13" rx="2" fill={ink} />
     </g>)}
+    <g transform="translate(262 216) rotate(-4)">
+      <g className="loom-bobbin">
+        <path fill={bar} d="M-58 0Q0-36 58 0Q0 32-58 0"/>
+        <rect x="-30" y="-8" width="60" height="15" rx="7.5" fill="#781137"/>
+        <rect x="-19" y="-6" width="38" height="11" rx="4" fill="#ffb742"/>
+      </g>
+    </g>
     <path d="M199 276H341L357 324H222Z" fill={"url(#" + id + "silk)"} opacity=".3"/>
     <path d="M189 371 376 353 378 373 189 393Z" fill={bar}/>
   </g>
@@ -104,6 +112,9 @@ function Roller({ id }: Parts) {
       <rect x="-13" y="-27" width="26" height="47" rx="11" fill={post}/>
       <rect x="-5" y="-25" width="9" height="32" rx="4" fill={bar}/>
     </g>)}
+    <ellipse cx="211" rx="10" ry="20" fill={post}/>
+    <path d="M0 0-22-32H-49" fill="none" stroke="#721334" strokeWidth="12" strokeLinejoin="round"/>
+    <rect x="-55" y="-40" width="35" height="16" rx="8" fill={bar}/>
     <circle cx="0" r="11" fill={"url(#" + id + "cap)"} />
   </g>
 }
@@ -116,61 +127,6 @@ function Silk() {
       <path className="loom-stitch" d={d} pathLength="100" stroke="#fffbd4" strokeWidth="6"
         strokeDasharray="2 104" strokeDashoffset="3" style={{ animationDelay: -i * .52 + "s" }} />
     </g>)}
-  </g>
-}
-
-// Use the same 240-unit grid and stepped outline as the small agent in Passage.
-// The hem is woven from the same repeating motif as the roller.
-function Silicon({ id }: Parts) {
-  return <g transform="translate(660 10) scale(2)">
-    <defs>
-      <path id={id + "body"} d="M80 60H160V70H180V80H190V100H200V160H190V170H180V180H160V200H140V180H100V200H80V180H60V170H50V160H40V100H50V80H60V70H80Z"/>
-      <path id={id + "leaves"} d="M110 60V50H90V40H80V20H100V30H110V40H120V30H130V20H150V40H140V50H120V60Z"/>
-      <linearGradient id={id + "blue"} x1=".31" y1="0" x2=".61" y2="1">
-        <stop stopColor="#59e6ff"/><stop offset=".25" stopColor="#209cff"/>
-        <stop offset=".61" stopColor="#1645f9"/><stop offset=".86" stopColor="#3022ae"/>
-        <stop offset="1" stopColor="#733df6"/>
-      </linearGradient>
-      <linearGradient id={id + "azure"} x2=".25" y2="1">
-        <stop stopColor="#96f5ff"/><stop offset=".46" stopColor="#37c5ff"/><stop offset="1" stopColor="#2177fb"/>
-      </linearGradient>
-      <pattern id={id + "tiles"} width="5" height="5" patternUnits="userSpaceOnUse">
-        <rect x=".17" y=".17" width="4.66" height="4.66" rx=".92" fill="white"/>
-      </pattern>
-      <mask id={id + "pixel"}>
-        <rect width="240" height="240" fill={"url(#" + id + "tiles)"}/>
-      </mask>
-      <clipPath id={id + "cut"}><use href={"#" + id + "body"}/></clipPath>
-      <filter id={id + "glow"} x="-.3" y="-.3" width="1.6" height="1.6">
-        <feGaussianBlur stdDeviation="5"/>
-      </filter>
-      <g id={id + "face"}>
-        <use href={"#" + id + "body"} fill={"url(#" + id + "blue)"}/>
-        <use href={"#" + id + "leaves"} fill={"url(#" + id + "azure)"}/>
-      </g>
-    </defs>
-    <use href={"#" + id + "face"} opacity=".38" filter={"url(#" + id + "glow)"}/>
-    <g mask={"url(#" + id + "pixel)"}>
-      <use href={"#" + id + "face"}/>
-      <path fill="#b0fdff" opacity=".74" d="M80 20H90V30H80ZM130 20H150V30H130ZM80 60H110V70H80ZM120 60H130V70H120ZM60 70H80V80H60ZM50 80H60V100H50ZM40 100H50V115H40Z"/>
-      <path fill="#72e9ff" opacity=".65" d="M90 30H100V40H90ZM100 70H115V80H100ZM70 80H90V90H70ZM60 100H70V110H60ZM100 90H110V100H100ZM145 80H155V90H145ZM50 115H60V125H50Z"/>
-      <path fill="#13259d" opacity=".43" d="M130 40H140V50H130ZM160 70H180V80H160ZM180 85H190V100H180ZM175 100H185V110H175ZM190 100H200V160H190ZM80 185H90V200H80ZM150 180H160V200H150ZM155 95H165V100H155Z"/>
-      <path fill="#afd6ff" opacity=".38" d="M125 80H130V90H125ZM170 90H175V95H170ZM65 95H70V100H65ZM90 190H100V200H90ZM140 190H150V200H140Z"/>
-      <g clipPath={"url(#" + id + "cut)"}>
-        <path d="M40 130Q120 172 200 130V154Q120 198 40 154Z" fill={"url(#" + id + "silk)"}/>
-        <path d="M40 130Q120 172 200 130M40 154Q120 198 200 154" fill="none" stroke="#ffc145" strokeWidth="2.5"/>
-        {[[60,151,22],[90,160,11],[120,164,0],[150,160,-11],[180,151,-22]].map(([x,y,angle], i) =>
-          <use key={x} href={"#" + id + "diamond"} transform={"translate(" + x + " " + y + ") rotate(" + angle + ") scale(.53)"}
-            color={i % 2 ? "#ffdc60" : "#56f6ff"} />)}
-      </g>
-      <path fill="#b4faff" d="M60 135H75V140H60ZM155 135H170V140H155Z"/>
-      <g className="loom-gaze">
-        <g className="loom-eyes">
-          <path fill="#091454" d="M80 110H100V140H80ZM130 110H150V140H130Z"/>
-          <path fill="white" d="M80 110H85V115H80ZM130 110H135V115H130Z"/>
-        </g>
-      </g>
-    </g>
   </g>
 }
 
@@ -200,21 +156,13 @@ export function SiliconLoom() {
   return <svg className="silicon-loom" viewBox="0 0 1200 480" role="img" focusable="false"
     aria-label="A wooden loom weaves colorful threads into a blue Silicon with a sprout on its head.">
     <LoomDefs id={id}/>
-    <defs>
-      <pattern id={id + "dots"} width="5" height="5" patternUnits="userSpaceOnUse">
-        <circle cx="2.5" cy="2.5" r="2.48" fill="white"/>
-      </pattern>
-      <mask id={id + "ink"} maskUnits="userSpaceOnUse" x="0" y="0" width="1200" height="480">
-        <rect width="1200" height="480" fill="white" opacity=".14"/>
-        <rect width="1200" height="480" fill={"url(#" + id + "dots)"}/>
-      </mask>
-    </defs>
+    <DotMask id={id}/>
     <Flecks />
     <g mask={"url(#" + id + "ink)"}>
       <Loom id={id} />
       <Silk />
       <Roller id={id} />
     </g>
-    <Silicon id={id} />
+    <g transform="translate(660 10) scale(2)"><Silicon id={id} sash /></g>
   </svg>
 }

@@ -5,10 +5,11 @@ export function bindDuet(art: HTMLElement, signal: AbortSignal) {
   const rest = () => gaze.removeAttribute("transform")
   function follow(event: PointerEvent) {
     if (!art.hasAttribute("data-live")) return
-    const box = art.getBoundingClientRect()
-    const dx = (event.clientX - box.left) / box.width - .74
-    const dy = (event.clientY - box.top) / box.height - .54
-    const distance = Math.hypot(dx, dy, .13)
+    const matrix = (gaze.parentNode as SVGGElement).getScreenCTM()
+    if (!matrix) return
+    const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse())
+    const dx = point.x - 115, dy = point.y - 125
+    const distance = Math.hypot(dx, dy, 64)
     gaze.setAttribute("transform", "translate(" + 6 * dx / distance + " " + 4 * dy / distance + ")")
   }
   art.addEventListener("pointermove", follow, { signal })

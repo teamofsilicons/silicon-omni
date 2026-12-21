@@ -1,0 +1,21 @@
+.scene-gallery { padding-block: clamp(24px, 5svh, 60px); }
+.scene-gallery header { margin-bottom: clamp(30px, 5svh, 60px); }
+.scene-gallery header div { margin-bottom: 20px; }
+.scene-gallery h1 { font-size: clamp(35px, 4.25vw, 60px); }
+.scene-gallery li .silicon-art { width: 100%; height: auto; aspect-ratio: 5 / 2; display: block; }
+.scene-gallery .art-preview { padding-top: clamp(15px, 3svh, 32px); }
+.scene-gallery .art-preview h2 { margin: 12px 44px 7px 0; font-size: clamp(16px, 1.25vw, 19px); }
+.scene-gallery .art-download { bottom: 7px; padding: 0; border: 0; background: none; cursor: pointer; }
+.scene-gallery .art-download:is(:hover, :focus-visible) { color: var(--blue); }
+@media (prefers-reduced-motion: no-preference) {
+  .scene-gallery .silicon-art { transition: transform 260ms cubic-bezier(.2,.75,.22,1); }
+  .scene-gallery a:is(:hover, :focus-visible) .silicon-art { transform: scale(1.045); }
+}
+@media (min-width: 970px) {
+  .scene-gallery ol { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: clamp(22px, 4svh, 54px) 3vw; }
+  .scene-gallery li { grid-column: span 2; }
+  .scene-gallery li:nth-child(4) { grid-column: 2 / span 2; }
+}
+@media (max-width: 969px) and (min-width: 761px) {
+  .scene-gallery li:last-child { grid-column: 1 / -1; width: calc(50% - 2.5vw); justify-self: center; }
+}
