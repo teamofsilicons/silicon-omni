@@ -1,6 +1,16 @@
 .duet-art:has(> [data-scene="focus"]) { max-width: 96vw; }
 
 @media screen and (prefers-reduced-motion: no-preference) {
+  /* The three soft circles share one target. Stagger their response so the
+     color swap trails the pointer without animating thousands of marks. */
+  .duet-art[data-live] .focus-brush {
+    transition: opacity 620ms ease-out;
+    &[data-active] { opacity: 1; transition-duration: 110ms; }
+    & circle { transform: var(--tip); }
+    &[data-tracing] circle { transition: transform 55ms ease-out; }
+    &[data-tracing] circle:nth-child(2) { transition-duration: 185ms; }
+    &[data-tracing] circle:last-child { transition-duration: 365ms; }
+  }
   .duet-art[data-live] .focus-light path { animation: prism-beam 3.3s linear infinite; }
   .duet-art[data-live] .focus-flare { animation: prism-glow 2s ease-in-out infinite alternate; }
   .duet-art[data-live] .focus-silicon { animation: prism-drift 3s ease-in-out infinite alternate; }

@@ -35,18 +35,26 @@ function add(paths: Strokes, ink: string, x: number, y: number, stroke = "h.01")
 
 function screen() {
   const dots: Strokes = new Map(), tiles: Strokes = new Map(), type: Strokes = new Map()
+  const warm: Strokes = new Map(), cool: Strokes = new Map()
   function cell(x: number, y: number, colors: string[], value: number, round: number, detail = 1) {
     const salt = noise(x, y, 2)
     const grain = (noise(x, y, 1) - .5) * 1.96 + (salt > .82 ? 3.4 : .26) * (noise(x, y, 3) * 2 - 1)
     const level = Math.max(0, Math.min(colors.length - 1, Math.round(value + grain)))
     const shape = noise(x, y, 4) < round ? dots : tiles
     add(shape, colors[level], x, y)
+    // A sparse second impression follows the pointer. Sample the same grid
+    // as the print so the gaps between rays and the bright core stay clear.
+    if (noise(x, y, 7) < .16 && level < colors.length - 1) {
+      const bright = noise(x, y, 8) > .7
+      if (shape === dots) add(cool, bright ? "#45d6ff" : "#1549ef", x, y)
+      else add(warm, bright ? "#ffba26" : "#ff5021", x, y)
+    }
     if (noise(x, y, 5) < .055 * detail) {
       const ink = level < colors.length * .57 ? "#fffdf2" : "#100f40"
       add(type, ink, x, y, marks[Math.floor(noise(x, y, 6) * marks.length)])
     }
   }
-  return { dots, tiles, type, cell }
+  return { dots, tiles, type, warm, cool, cell }
 }
 
 export const rayStarts = [123, 87, 117, 141, 93, 147]

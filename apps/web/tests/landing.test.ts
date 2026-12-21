@@ -24,6 +24,7 @@ import ReadingPage, { generateStaticParams as readingParams, generateMetadata as
 import HeroGallery from "../app/preview/heroes/page"
 import { illustrationGallery, allPrints, imagePath, printSets, printSetFor } from "../app/landing/illustrations"
 import { portalFrame } from "../app/landing/illustrations/portal"
+import { avatar, print as prismPrint } from "../app/landing/illustrations/focusInk"
 import { scenes, prisms, sceneLinks, scenePath, sceneSelection } from "../app/landing/illustrations/scenes"
 import PrismGallery from "../app/preview/prisms/page"
 import PrismPreview, { generateStaticParams as prismParams } from "../app/preview/prisms/[scene]/page"
@@ -170,6 +171,9 @@ test("the homepage reveals Focus as a vector and keeps the original Flying Loom 
   const art = home.split('class="duet-art">')[1].split("</div>")[0]
   assert.match(art, /<svg class="silicon-art".*data-scene="focus".*role="img".*aria-label="Six parallel bands/)
   assert.match(art, /class="focus-light".*class="focus-flare".*class="focus-silicon".*class="loom-eyes"/)
+  assert.match(art, /<mask [^>]+><g class="focus-brush" opacity="0"/)
+  assert.equal(art.match(/mask="url\(#[^"]*exchange\)"/g)?.length, 2)
+  assert.match(art, /class="focus-glint"[^>]*opacity="0"/)
   assert.match(art, /stroke-linecap="round".*stroke-linecap="square"/)
   assert.doesNotMatch(art, /loom-frame|loom-stitch|<foreignObject/)
   assert.doesNotMatch(art, /<(img|image|canvas)\b|data:image|\.webp|\.png/)
@@ -180,6 +184,18 @@ test("the homepage reveals Focus as a vector and keeps the original Flying Loom 
   assert.match(preview, /src="\/illustrations\/flying-loom\.webp".*alt="Colored threads .*woven manta ray\."/)
   assert.match(preview, /class="reading-window"/)
   assert.doesNotMatch(preview, /data-home=/)
+})
+
+test("Focus only exchanges dots and tiles at painted positions on the prism and Silicon", () => {
+  const positions = (paths: Map<string, string>) => new Set([...paths.values()].join("").match(/M\d+ \d+/g))
+  for (const layer of [prismPrint, avatar]) {
+    for (const [original, swapped] of [[layer.tiles, layer.warm], [layer.dots, layer.cool]]) {
+      const ink = positions(original)
+      const highlights = positions(swapped)
+      assert.ok(highlights.size > 0 && highlights.size < ink.size)
+      for (const point of highlights) assert.ok(ink.has(point), "Unexpected hover mark at " + point)
+    }
+  }
 })
 
 for (const group of [
