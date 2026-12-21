@@ -23,6 +23,7 @@ import ReadingGallery from "../app/preview/readings/page"
 import ReadingPage, { generateStaticParams as readingParams, generateMetadata as readingMetadata } from "../app/preview/readings/[reading]/page"
 import HeroGallery from "../app/preview/heroes/page"
 import { illustrationGallery, allPrints, imagePath, printSets, printSetFor } from "../app/landing/illustrations"
+import { portalFrame } from "../app/landing/illustrations/portal"
 import IllustrationGallery from "../app/preview/illustrations/page"
 import IllustrationPage from "../app/preview/illustrations/[...variant]/page"
 import HeroPage, { generateStaticParams as heroParams, generateMetadata as heroMetadata } from "../app/preview/heroes/[...variant]/page"
@@ -153,26 +154,50 @@ test("the five preview routes render distinct, complete stories", () => {
   assert.ok(existsSync("public/landing/silicon.svg"))
 })
 
-test("the homepage pairs Passage with the approved Silk Braid and works before hydration", async () => {
+test("the homepage pairs Passage with the hummingbird illustration before hydration", async () => {
   const home = render(HomePage)
   assert.match(home, /data-home="true"/)
-  assert.match(home, /--text-scale:1\.05;--picture-scale:1\.2;--spacing:0\.7/)
+  assert.match(home, /--text-scale:1;--picture-scale:1\.2;--spacing:1/)
   assert.equal(home.match(/<h1>/g)?.length, 1)
-  assert.match(home, /class="passage-text".*data-hero="silk-swifts"/)
+  assert.match(home, /class="passage-text".*id="hero".*class="duet-track"/)
   assert.doesNotMatch(home, /passage-session|passage-notes|<footer/)
   assert.match(home, /One Silicon\..*Many models\..*Silicon Omni lets your agent switch models and carry on the same conversation\./)
-  assert.match(home, /src="\/illustrations\/silk-swifts.webp".*alt="Two swallows in flight/)
+  assert.match(home, /src="\/illustrations\/duet.webp".*alt="Two hummingbirds/)
+  assert.equal(home.match(/<path style="--i:/g)?.length, 8)
+  for (const asset of ["duet-small.webp", "duet.webp", "duet-large.webp", "duet-bloom.webp", "duet-stencil.svg"]) {
+    assert.ok(existsSync("public/illustrations/" + asset), asset)
+  }
   assert.doesNotMatch(home, /sample-tools|reading-window|opening-picker|passage-reveal|href="\/preview\//)
   const chosen = await IllustrationPage({ params: Promise.resolve({ variant: ["silk-swifts", "passage"] }) })
   const preview = render(() => chosen)
-  const story = (html: string) => html.split('<article class="passage">')[1].split("</article>")[0]
-  assert.equal(story(home), story(preview).split('<section class="passage-session"')[0])
+  assert.match(preview, /src="\/illustrations\/silk-swifts.webp".*alt="Two swallows in flight/)
   assert.match(preview, /class="reading-window"/)
   assert.doesNotMatch(preview, /data-home=/)
 })
 
+test("scrolling parts the ribbons, reveals the birds and then brings the navbar back", () => {
+  const start = portalFrame(0)
+  assert.equal(start.story, 1)
+  assert.equal(start.split, 0)
+  assert.equal(start.cover, 0)
+  const middle = portalFrame(.45)
+  assert.equal(middle.story, 0)
+  assert.equal(middle.cover, 1)
+  assert.ok(middle.bloom > start.bloom && middle.bloom < portalFrame(1).bloom)
+  assert.equal(middle.first, 0)
+  const heading = portalFrame(.75)
+  assert.ok(heading.first > heading.second && heading.second > 0)
+  assert.equal(heading.caption, 0)
+  const end = portalFrame(1)
+  assert.equal(end.cover, 0)
+  assert.equal(end.raised, 0)
+  assert.equal(end.caption, 1)
+  assert.deepEqual(portalFrame(.45), middle)
+})
+
 test("the homepage header offers the agent prompt directly with a selectable fallback", () => {
   const header = render(HomePage).split("</header>")[0]
+  assert.match(header, /class="edition-logo".*class="mark over"/)
   assert.match(header, /href="#get-started"/)
   assert.match(header, /href="#dial-request".*Ask your agent/)
   assert.doesNotMatch(header, />For agents</)
@@ -289,27 +314,23 @@ test("the opening introduces subscriptions and the SDK in two selectable paragra
     "Silicon Omni provides a reliable SDK that can be used with agents and agentic products to use existing subscriptions, provider APIs, on-device models and/or custom models. With a suite of inference engines, Omni offers a powerful way to manage multiple accounts, balance usage with smart routing, and defining model clusters that perform best for your product.",
   ])
   const [lead, detail] = story.split("</p>")
-  assert.doesNotMatch(lead, /data-ink=/)
+  assert.equal(lead.split("<span data-ink=")[0].replace(/<[^>]*>/g, "").trim(), "Most of us are already subscribed to the frontier models;")
+  assert.match(lead, /data-ink="">products<\/span>.*data-ink="">agents.*data-ink="">calls\.<\/span>/)
   assert.match(detail, /data-ink=/)
 })
 
 test("Passage illustrations leave the original words in selectable text without extra prompts", () => {
   const intro = render(HomePage).split('id="hero"')[0]
-  assert.equal(intro.match(/class="mini-holder"/g)?.length, 6)
+  assert.equal(intro.match(/class="mini-holder"/g)?.length, 5)
   for (const term of ["frontier models", "agents", "Silicon Omni", "subscriptions", "smart routing"]) {
     assert.ok(intro.includes('>' + term + '<span class="passage-link">'), term)
   }
   assert.ok(intro.includes('aria-label="Claude, Gemini and ChatGPT"'))
-  const ecosystem = intro.match(/>your product\.(<a .*?<\/a>)/)?.[1]
-  assert.ok(ecosystem)
-  assert.match(ecosystem, /href="https:\/\/teamofsilicons\.com"/)
-  assert.match(ecosystem, /target="_blank" rel="noopener noreferrer"/)
-  assert.match(ecosystem, /aria-label="Visit Team of Silicons \(opens in a new tab\)"/)
-  assert.ok(ecosystem.includes('src="/landing/tos-mark.svg"'))
+  assert.doesNotMatch(intro, /ecosystem-link|tos-mark\.svg|Visit Team of Silicons/)
   const icons = Array.from(intro.matchAll(/<img[^>]+src="(\/landing\/[^"]+)"/g), m => m[1])
-  assert.deepEqual(icons, ["/landing/gemini.svg", "/landing/chatgpt.svg", "/landing/claude.svg", "/landing/silicon.svg", "/landing/tos-mark.svg"])
+  assert.deepEqual(icons, ["/landing/gemini.svg", "/landing/chatgpt.svg", "/landing/claude.svg", "/landing/silicon.svg"])
   for (const src of icons) assert.ok(existsSync("public" + src))
-  assert.match(intro, /smart routing.*class="mini filament"/)
+  assert.match(intro, /smart routing.*class="mini routing"/)
   assert.doesNotMatch(intro, /little-brain|scout\.webp/)
   assert.doesNotMatch(intro, /restore the sentence|show an example|data-example|aria-pressed/)
 })

@@ -1,5 +1,6 @@
 import { airTrail, reflection, scenes, stitch, trace } from "./details"
 import type { Illustration } from "./index"
+import { smooth } from "../motion"
 
 const width = 1000, height = 400
 const pitch = width / 240
@@ -7,11 +8,6 @@ const tau = Math.PI * 2
 const alphabet = "01+≋*{}×↗"
 const colors = ["#ff7a26", "#ff5361", "#ffb229", "#22ca9f", "#0c9de4", "#2856fa", "#6645db"]
 type Pointer = { x: number; y: number; live: boolean; touch: number }
-
-export function smooth(v: number, start: number, end: number) {
-  const p = Math.max(0, Math.min(1, (v - start) / (end - start)))
-  return p * p * (3 - 2 * p)
-}
 
 function sample(image: HTMLImageElement, origin?: [number, number]) {
   const stencil = document.createElement("canvas")

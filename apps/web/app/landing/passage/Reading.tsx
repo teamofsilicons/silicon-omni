@@ -1,19 +1,15 @@
 "use client"
 
-import { useEffect, useRef, type ReactNode } from "react"
+import { useLayoutEffect, useRef, type ReactNode } from "react"
 import { useMotion } from "../Edition"
-
-const unit = (x: number) => Math.min(1, Math.max(0, x))
-function smooth(x: number, start: number, end: number) {
-  const t = unit((x - start) / (end - start))
-  return t * t * (3 - 2 * t)
-}
+import { bindPortal } from "../illustrations/portal"
+import { smooth, unit } from "../motion"
 
 export function Reading({ children }: { children: ReactNode }) {
   const root = useRef<HTMLDivElement>(null)
   const animate = useMotion()
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!animate || !root.current) return
     const area = root.current
     const viewport = area.closest<HTMLElement>(".reading-window")
@@ -21,6 +17,8 @@ export function Reading({ children }: { children: ReactNode }) {
     const container = viewport ?? window
     const essay = area.querySelector<HTMLElement>(".passage-text, .opening")
     if (!essay) return
+    const duet = area.querySelector<HTMLElement>(".duet-track")
+    const portal = duet && bindPortal(duet, essay)
     const track = area.querySelector<HTMLElement>(".passage-reveal")
     const stage = area.querySelector<HTMLElement>(".passage-stage")
     const pond = stage?.querySelector<HTMLElement>(".pond")
@@ -28,11 +26,10 @@ export function Reading({ children }: { children: ReactNode }) {
     const inkWords = () => Array.from((copy ?? essay).querySelectorAll<HTMLElement>("[data-ink]"))
     let words = inkWords()
     const blend = 4
-    // The first sentence is already inked. Give its pictures the first two
-    // beats of the scroll, then follow the ink on each illustrated word.
-    const cues = Array.from(essay.querySelectorAll<HTMLElement>(".passage-text .passage-link"), (icon, order) => {
+    // The model stack is already in color. Cue each other picture as its word darkens.
+    const cues = Array.from(essay.querySelectorAll<HTMLElement>(".passage-text [data-ink] .passage-link"), icon => {
       const index = words.indexOf(icon.closest<HTMLElement>(".with-mini")!)
-      return { icon, at: index < 0 ? order * blend : index + blend - 1, timer: 0 }
+      return { icon, at: index + blend - 1, timer: 0 }
     })
     let frame = 0
     let distance = 0
@@ -66,7 +63,7 @@ export function Reading({ children }: { children: ReactNode }) {
           clearTimeout(cue.timer)
           cue.icon.toggleAttribute("data-revealing", reached)
           if (reached) {
-            cue.timer = window.setTimeout(() => cue.icon.removeAttribute("data-revealing"), 740)
+            cue.timer = window.setTimeout(() => cue.icon.removeAttribute("data-revealing"), 320)
           }
         }
       }
@@ -78,7 +75,7 @@ export function Reading({ children }: { children: ReactNode }) {
     const measure = () => {
       const height = viewport?.clientHeight ?? window.innerHeight
       top = (track?.getBoundingClientRect().top ?? essay.getBoundingClientRect().bottom) + scrollY()
-      distance = top - height * .62
+      distance = portal ? portal.measure() : top - height * .62
       if (track && stage && pond) {
         extent = Math.max(1, track.offsetHeight - stage.offsetHeight)
         small = Math.min(stage.clientWidth * .58, height * .5)
@@ -92,6 +89,7 @@ export function Reading({ children }: { children: ReactNode }) {
       frame = 0
       const y = scrollY()
       paintText(y)
+      portal?.paint(y)
       if (!stage) return
       const t = unit((y - top) / extent)
       if (t === entry) return
@@ -110,6 +108,7 @@ export function Reading({ children }: { children: ReactNode }) {
     function schedule() { if (!frame) frame = requestAnimationFrame(paint) }
     const observer = new ResizeObserver(measure)
     observer.observe(essay)
+    if (portal) observer.observe(portal.content)
     if (track) observer.observe(track)
     if (viewport) observer.observe(viewport)
     if (pond) observer.observe(pond)
@@ -117,11 +116,16 @@ export function Reading({ children }: { children: ReactNode }) {
     if (copy) sentence.observe(copy, { childList: true, subtree: true })
     measure()
     paintText(scrollY())
+    portal?.paint(scrollY())
+    const visibility = () => portal?.paint(scrollY())
+    if (portal) document.addEventListener("visibilitychange", visibility)
     container.addEventListener("scroll", schedule, { passive: true })
     window.addEventListener("resize", measure)
     return () => {
       sentence.disconnect()
       observer.disconnect()
+      portal?.dispose()
+      document.removeEventListener("visibilitychange", visibility)
       container.removeEventListener("scroll", schedule)
       window.removeEventListener("resize", measure)
       cancelAnimationFrame(frame)

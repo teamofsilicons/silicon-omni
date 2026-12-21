@@ -14,13 +14,10 @@ export function Illustration({ label, description, children }: { label: string; 
     aria-description={description}
     onClick={e => {
       const icon = e.currentTarget
-      // A tap takes over from scroll and hover, even with the pointer still on the icon.
+      // A second tap during a reaction leaves it running. Hover is independent.
       delete icon.dataset.revealing
-      icon.dataset.resting = ""
-      icon.toggleAttribute("data-playing")
+      icon.dataset.playing = ""
     }}
-    onPointerLeave={e => { delete e.currentTarget.dataset.resting }}
-    onBlur={e => { delete e.currentTarget.dataset.resting }}
     onAnimationEnd={e => {
       if (e.target === e.currentTarget.firstElementChild) delete e.currentTarget.dataset.playing
     }}>

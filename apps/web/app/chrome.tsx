@@ -18,7 +18,7 @@ const repo = "https://github.com/teamofsilicons/silicon-omni"
 
 function Wordmark() {
   return <Link className="omni-wordmark" href="/" aria-label="Silicon Omni home">
-    <Mark h={15} />
+    <Mark h={15} ramp />
     <span>Silicon <span>Omni</span></span>
   </Link>
 }

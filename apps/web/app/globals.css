@@ -102,6 +102,8 @@ body {
   color: var(--ink);
 }
 
+.mark.over circle { mix-blend-mode: multiply; }
+
 /* --------------------------------------------------------------- typography */
 
 h1,

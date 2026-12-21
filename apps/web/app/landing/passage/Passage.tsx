@@ -1,7 +1,7 @@
 import { Fragment, type ReactNode } from "react"
 import { ButtonLink } from "@teamofsilicons/silicon-ui/button-link"
-import { ArrowRight, ArrowUpRight } from "@phosphor-icons/react/dist/ssr"
-import { Idea, ModelStack, Silicon, Subscriptions, Token } from "./Minis"
+import { ArrowRight } from "@phosphor-icons/react/dist/ssr"
+import { ModelStack, Routing, Silicon, Subscriptions, Token } from "./Minis"
 import { Reading } from "./Reading"
 import { Annotation } from "./Annotation"
 import { Session } from "./Session"
@@ -9,18 +9,6 @@ import "./passage.css"
 
 function Ink({ children }: { children: string }) {
   return children.split(" ").map((word, i) => <Fragment key={i}>{i ? " " : ""}<span data-ink="">{word}</span></Fragment>)
-}
-
-function EcosystemLink() {
-  return <a className="passage-link ecosystem-link" href="https://teamofsilicons.com"
-    target="_blank" rel="noopener noreferrer" aria-label="Visit Team of Silicons (opens in a new tab)">
-    <span className="mini-holder" aria-hidden>
-      <span className="ecosystem-tile">
-        <img src="/landing/tos-mark.svg" alt="" width="284" height="284" draggable={false} />
-      </span>
-      <span className="ecosystem-arrow"><ArrowUpRight size="100%" weight="bold" /></span>
-    </span>
-  </a>
 }
 
 const notes = [
@@ -42,18 +30,19 @@ export function Passage({ children, hero, endAtHero }: { children?: ReactNode; h
       {children ?? <div className="passage-text">
         <p>
           Most of us are already subscribed to the <Annotation lead text="frontier models" punctuation=";" description="Claude, Gemini and ChatGPT"><ModelStack /></Annotation>{" "}
-          products and <Annotation lead accent text="agents"><Silicon /></Annotation>{" "}
-          should be able to leverage that inference instead of having to depend on <span className="phrase">expensive API calls.</span>
+          <Ink>products and</Ink>{" "}<Annotation accent text="agents"><Silicon /></Annotation>{" "}
+          <Ink>should be able to leverage that inference instead of having to depend on</Ink>{" "}
+          <span className="phrase"><Ink>expensive API calls.</Ink></span>
         </p>
         <p>
           <Annotation accent text="Silicon Omni"><Token /></Annotation>{" "}
           <Ink>provides a reliable SDK that can be used with agents and agentic products to use existing</Ink>{" "}
           <Annotation text="subscriptions" punctuation=","><Subscriptions /></Annotation>{" "}
-          <span className="phrase" data-ink="">provider APIs,</span>{" "}
+          <span className="phrase"><Ink>provider APIs,</Ink></span>{" "}
           <Ink>on-device models and/or custom models. With a suite of inference engines, Omni offers a powerful way to manage multiple accounts, balance usage with</Ink>{" "}
-          <Annotation text="smart routing" punctuation=","><Idea /></Annotation>{" "}
+          <Annotation text="smart routing" punctuation=","><Routing /></Annotation>{" "}
           <Ink>and defining model clusters that perform best for</Ink>{" "}
-          <span className="with-mini" data-ink="">your product.<EcosystemLink /></span>
+          <span className="phrase"><Ink>your product.</Ink></span>
         </p>
       </div>}
       {hero ?? <div className="passage-reveal">

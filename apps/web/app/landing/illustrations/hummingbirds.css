@@ -1,0 +1,87 @@
+.duet-track { overflow-anchor: none; scroll-margin-top: 0; outline: none; }
+.duet-stage { position: relative; isolation: isolate; }
+.duet-hero {
+  position: relative; display: flex; flex-direction: column; justify-content: center;
+  min-height: 100dvh; overflow: clip; background: white; text-align: center;
+}
+.duet-content {
+  --art-height: min(46vw, 40svh * var(--picture-scale));
+  display: flex; flex-direction: column; padding-bottom: clamp(8px, 10svh - 48px, 24px);
+}
+.duet-copy { padding: clamp(96px, 16svh, 160px) var(--gutter) 4svh; }
+.duet-copy h1 { max-width: 13em; margin-inline: auto; }
+.duet-copy h1 > span { display: block; }
+.duet-copy p {
+  max-width: 25em; margin: min(24px, 3svh) auto 0;
+  font-size: clamp(16px, min(1.55vw, 2.6svh), 22px); text-wrap: balance;
+}
+.duet-art {
+  position: relative; align-self: center; height: var(--art-height); aspect-ratio: 5 / 2;
+  user-select: none;
+}
+.duet-art img { display: block; width: 100%; height: auto; }
+.duet-bloom, .duet-art canvas { display: none; position: absolute; inset: 0; width: 100%; height: 100%; }
+.duet-ribbons { display: none; }
+
+@media (width < 36rem) {
+  .duet-copy { padding-block: 96px 6svh; }
+  .duet-copy h1 { font-size: clamp(32px, min(11vw, 6svh), 48px); }
+  .duet-copy p { max-width: 22em; font-size: clamp(16px, 2.25svh, 18px); }
+}
+@media (height < 36rem) {
+  .duet-content { --art-height: min(43vw, 38svh); padding-bottom: 8px; }
+  .duet-copy { padding-block: 96px 8px; }
+  .duet-copy h1 { font-size: clamp(28px, 8.5svh, 36px); }
+  .duet-copy p { max-width: 30em; margin-top: 8px; font-size: 16px; }
+}
+@media (height < 23rem) {
+  .duet-content { --art-height: 30svh; }
+}
+
+@media screen and (prefers-reduced-motion: no-preference) {
+  [data-reading="on"] .duet-track {
+    --travel: 180svh;
+    margin-top: -60svh;
+    scroll-margin-top: calc(-1 * (var(--travel) + var(--top)));
+  }
+  [data-reading="on"] .duet-track::after { content: ""; display: block; height: var(--travel); }
+  [data-reading="on"] .duet-stage { position: sticky; top: 0; overflow: clip; }
+  /* Cover the bar only while the ribbons are crossing it. */
+  [data-reading="on"] .duet-track:not([data-open]) .duet-stage { z-index: 20; }
+  [data-reading="on"] .duet-track:not([data-open], [data-cover]) .duet-stage { pointer-events: none; }
+  [data-reading="on"] .duet-track:not([data-split]) .duet-ribbons {
+    display: block; position: absolute; inset: 0; pointer-events: none;
+  }
+  .duet-ribbons path {
+    --sunset: color-mix(in oklch, var(--blue), #ff8f7a min(100%, var(--i) * 20%));
+    fill: color-mix(in oklab, var(--sunset), white max(0%, (var(--i) - 5) * 24%));
+  }
+  [data-reading="on"] .duet-track:not([data-split]) .duet-hero { clip-path: inset(50%); }
+  [data-reading="on"] .duet-track[data-split] .duet-hero { background: transparent; }
+  [data-reading="on"] .duet-track:not([data-open]) .duet-art { pointer-events: auto; will-change: transform; }
+  [data-reading="on"] .duet-art canvas { display: block; }
+  .duet-art canvas:last-child { pointer-events: none; }
+  [data-reading="on"] .duet-bloom, [data-reading="on"] .duet-bloom > div {
+    display: block; height: 100%; pointer-events: none; image-rendering: pixelated;
+    background: white url("/illustrations/duet-bloom.webp") no-repeat 0 -100% / 300% 600%;
+  }
+  /* The bloom sheet has a 240 by 96 grid. Align tile centers with the stencil. */
+  [data-reading="on"] .duet-bloom { translate: calc(-50% / 240) calc(-50% / 96); }
+  .duet-bloom::after {
+    content: ""; position: absolute; inset: 0; image-rendering: auto;
+    background: url("/illustrations/duet-stencil.svg") no-repeat center / 100% 100%;
+  }
+  [data-reading="on"] .duet-track:not([data-open]) .duet-copy h1 > span {
+    --fade: calc(1 - var(--show, 0));
+    opacity: var(--show, 0); filter: blur(calc(8px * var(--fade)));
+    transform: translateY(calc(2svh * var(--fade))) scale(calc(1 + .034 * var(--fade)));
+  }
+  [data-reading="on"] .duet-track:not([data-open]) .duet-copy p {
+    opacity: var(--show, 0); filter: blur(calc(5px * (1 - var(--show, 0))));
+  }
+}
+
+@media print {
+  .duet-art, .duet-hero, .passage-text { transform: none !important; clip-path: none !important; opacity: 1 !important; }
+  .duet-hero { min-height: auto; }
+}

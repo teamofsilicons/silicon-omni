@@ -1,7 +1,6 @@
 import type { Illustration } from "./index"
-import { createInk, smooth } from "./ink"
-
-const clamp = (n: number) => Math.min(1, Math.max(0, n))
+import { createInk } from "./ink"
+import { smooth, unit as clamp } from "../motion"
 
 // The homepage scrolls with the document. Only previews have a separate scroll area.
 export function bindPrint(track: HTMLElement, id: Illustration, paired: boolean, play: boolean) {

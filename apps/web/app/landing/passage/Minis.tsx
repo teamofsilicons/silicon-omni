@@ -85,27 +85,25 @@ export function Subscriptions() {
   </span>
 }
 
-export function Idea() {
-  return <span className="mini filament" aria-hidden>
-    <svg viewBox="0 0 52 60" fill="none" focusable="false">
+export function Routing() {
+  return <span className="mini routing" aria-hidden>
+    <svg viewBox="0 0 78 60" fill="none" focusable="false">
       <defs>
-        <radialGradient id="glass" cx="38%" cy="29%" r="70%">
-          <stop stopColor="#fff9dc" /><stop offset=".42" stopColor="#ffe054" /><stop offset=".74" stopColor="#ffae17" /><stop offset="1" stopColor="#fd7714" />
-        </radialGradient>
-        <linearGradient id="chrome">
-          <stop stopColor="#646879" /><stop offset=".45" stopColor="#f5f4f0" /><stop offset=".74" stopColor="#bcbec7" /><stop offset="1" stopColor="#596079" />
+        <linearGradient id="route-coral" x2="1" y2=".6">
+          <stop stopColor="#ffcb52" /><stop offset="1" stopColor="#ff573b" />
+        </linearGradient>
+        <linearGradient id="route-blue" x2=".9" y2="-.1" y1="1">
+          <stop stopColor="#57deff" /><stop offset=".6" stopColor="#3576ff" /><stop offset="1" stopColor="#3927df" />
         </linearGradient>
       </defs>
-      <g className="lit">
-        <path fill="#343342" d="M19 49h14c0 11-14 11-14 0Z" />
-        <path d="M16 40c-1-8-10-9-10-20a20 20 0 1 1 40 0c0 11-9 13-10 20l-2 5H18Z" fill="url(#glass)" />
-        <path d="m22 42-3-17q3-4 7 3 4-7 7-3l-3 17" stroke="#a55e13" strokeWidth="2" />
-        <path d="M11 21q0-12 12-15" stroke="white" strokeOpacity=".9" strokeWidth="4.2" strokeLinecap="round" />
-        {[0, 1, 2].map(i => <rect key={i} x={15.5 + i} y={39 + i*4} width={21 - i*2} height={5.5} rx={2.5} stroke="#85550e" strokeOpacity=".36" fill="url(#chrome)" />)}
-      </g>
-      <g className="spark" stroke="#ffac0a" strokeWidth="3" strokeLinecap="round">
-        <path d="M2 5l-5-4M26-6v-7M50 5l5-4M-1 20h-5m59 0h5" />
-      </g>
+      {["coral", "blue"].map((tone, i) => <g key={tone} transform={i ? "translate(0 60) scale(1 -1)" : undefined}>
+        <g className="route-arrow">
+          <path d="M6 14h7C34 14 33 46 55 46h8" stroke="white" strokeWidth="15" strokeLinecap="round" />
+          <path d="M6 14h7C34 14 33 46 55 46h8" stroke={"url(#route-" + tone + ")"} strokeWidth="10" strokeLinecap="round" />
+          <path d="M56 34q0-3 3-1l17 12q2 1 0 2L59 59q-3 2-3-1Z" fill={i ? "#392ce0" : "#ff573b"} />
+          <path className="route-pulse" d="M6 14h7C34 14 33 46 55 46h8" stroke="white" strokeWidth="3.5" strokeLinecap="round" pathLength="100" />
+        </g>
+      </g>)}
     </svg>
   </span>
 }

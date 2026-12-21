@@ -5,11 +5,8 @@
  * Four separate things and one shape, which is the entire product and a good
  * deal shorter than this website's attempt to say it.
  *
- * It has two states and they follow the rule the rest of the page follows. In
- * ink it is one thing, and that is the wordmark. In colour it is four stops of
- * the one gradient set to overprint — so the overlaps darken the way two spot
- * colours darken on a press — and that is the mark used only where the point
- * being made is that separate things are cooperating.
+ * The navigation and inline Omni mark share four stops of the same gradient.
+ * Where the circles overlap, their colours overprint like ink on a press.
  */
 
 import { sample } from "../lib/ramp"
