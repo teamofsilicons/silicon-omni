@@ -6,7 +6,7 @@
 .passage-text p { color: var(--ink); text-wrap: pretty; }
 .passage-text p + p { margin-top: calc(1lh * var(--spacing)); }
 .zoom-sentence [data-ink] { color: var(--ink); }
-.with-mini { white-space: nowrap; }
+.with-mini, .passage-text .phrase { white-space: nowrap; }
 .passage-link {
   --engaged: 0;
   display: inline-block; position: relative; vertical-align: baseline; font: inherit; color: inherit;
@@ -71,9 +71,11 @@ button.passage-link:hover .mini.scout { transform: scale(1.16) rotate(-12deg); }
   transform: scale(calc(.6 + .4 * var(--engaged)));
 }
 
-/* Claude stays in the sentence. The two tiles behind it lift into the margin
-   above the first line without changing the width of the word. */
-.model-stack { width: 1.38em; height: 1.17em; isolation: isolate; --spread: var(--engaged); }
+/* Keep the fan inside the line even when “models” wraps below other words. */
+.passage-text .model-stack {
+  width: 2.14em; height: 1.17em; margin-inline: .12em .09em;
+  isolation: isolate; --spread: var(--engaged);
+}
 .model-stack img {
   position: absolute; width: 1.02em; height: 1.02em; padding: .135em; border-radius: 26%;
   box-shadow: inset 0 0 0 1px #18183114, inset 0 .04em .04em #fff5, 0 .035em .025em #18183b20, 0 .075em .14em #18183b20;
@@ -81,23 +83,17 @@ button.passage-link:hover .mini.scout { transform: scale(1.16) rotate(-12deg); }
 }
 .model-stack .gemini { --side: -1; background: linear-gradient(#fff, #eef2ff); }
 .model-stack .chatgpt { --side: 1; background: linear-gradient(#3b3b3e, #111); }
-@media (hover: hover) {
-  /* Keep the fan open as the pointer crosses the gap between the tiles. */
-  .with-mini:hover .passage-link:not([data-resting]) .model-stack::after {
-    content: ""; pointer-events: auto; position: absolute; inset: -1.8em -.65em 80%;
-  }
-}
 .model-stack img:not(.claude) {
   transform:
-    translate(calc(var(--side) * (.23em + .45em * var(--spread))), calc(-.07em - 1.12em * var(--spread)))
-    rotate(calc(var(--side) * (16deg - 6deg * var(--spread))));
+    translate(calc(var(--side) * (.36em + .34em * var(--spread))), calc(-.07em - .21em * var(--spread)))
+    rotate(calc(var(--side) * (16deg - 8deg * var(--spread)))) scale(calc(1 - .26 * var(--spread)));
 }
 .model-stack .claude {
   background: linear-gradient(160deg, #ef956d, var(--claude) 55%, #c75d3c);
-  transform: translateY(calc(.07em - .1em * var(--spread))) rotate(calc(-5deg + 5deg * var(--spread))) scale(calc(1 + .06 * var(--spread)));
+  transform: translateY(calc(.07em + .21em * var(--spread))) rotate(calc(-5deg + 5deg * var(--spread))) scale(calc(1 - .16 * var(--spread)));
 }
 @media (prefers-reduced-motion: reduce) and (hover: none) {
-  .model-stack { --spread: 1; }
+  .passage-text .model-stack { --spread: 1; }
 }
 
 .mini.little-silicon {
@@ -121,7 +117,7 @@ button.passage-link:hover .mini.scout { transform: scale(1.16) rotate(-12deg); }
 .little-brain { width: 1.37em; transform: rotate(7deg); filter: drop-shadow(0 .06em .08em #324bfe30); }
 .little-brain .lobe { transition: translate .5s var(--ease-spring); }
 .little-brain .sparkle { transform-origin: center; }
-.mini.passes { width: 1.44em; filter: drop-shadow(0 .05em .05em #20204020); }
+.mini.passes { width: 1.44em; margin-right: .13em; filter: drop-shadow(0 .05em .05em #20204020); }
 .mini.passes g { transform-box: fill-box; transform-origin: bottom center; transition: rotate .22s var(--ease-out); }
 .passes g:first-of-type { rotate: calc(-8deg * var(--engaged)); }
 .passes g:last-of-type { rotate: calc(7deg * var(--engaged)); }

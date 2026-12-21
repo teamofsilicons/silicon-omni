@@ -281,25 +281,26 @@ test("the interactive stories have meaningful first states and real destinations
   assert.match(cards, /noon\.webp.*dusk\.webp.*night\.webp/)
 })
 
-test("the opening presents Omni’s philosophy in two selectable paragraphs", () => {
+test("the opening introduces subscriptions and the SDK in two selectable paragraphs", () => {
   const story = render(HomePage).split('class="passage-text">')[1].split("</div>")[0]
   const paragraphs = Array.from(story.matchAll(/<p>(.*?)<\/p>/g), m => m[1].replace(/<[^>]*>/g, ""))
   assert.deepEqual(paragraphs, [
-    "As the models that power our agents grow smarter and more capable, so do our agents. Each model brings with it a distinct set of capabilities, and we believe our Silicons should be able to draw on the collective strengths of many such models.",
-    "Silicon Omni is a part of the Silicon Ecosystem that allows us to choose what powers our agents, bring together the subscriptions we already have and make them available to our Silicons wherever they live.",
+    "Most of us are already subscribed to the frontier models; products and agents should be able to leverage that inference instead of having to depend on expensive API calls.",
+    "Silicon Omni provides a reliable SDK that can be used with agents and agentic products to use existing subscriptions, provider APIs, on-device models and/or custom models. With a suite of inference engines, Omni offers a powerful way to manage multiple accounts, balance usage with smart routing, and defining model clusters that perform best for your product.",
   ])
-  const lead = story.split('<span data-ink=""')[0].replace(/<[^>]*>/g, "").trim()
-  assert.equal(lead, paragraphs[0].split(". ")[0] + ".")
+  const [lead, detail] = story.split("</p>")
+  assert.doesNotMatch(lead, /data-ink=/)
+  assert.match(detail, /data-ink=/)
 })
 
 test("Passage illustrations leave the original words in selectable text without extra prompts", () => {
   const intro = render(HomePage).split('id="hero"')[0]
   assert.equal(intro.match(/class="mini-holder"/g)?.length, 6)
-  for (const term of ["models", "smarter", "Silicons", "Silicon Omni", "subscriptions"]) {
+  for (const term of ["frontier models", "agents", "Silicon Omni", "subscriptions", "smart routing"]) {
     assert.ok(intro.includes('>' + term + '<span class="passage-link">'), term)
   }
   assert.ok(intro.includes('aria-label="Claude, Gemini and ChatGPT"'))
-  const ecosystem = intro.match(/>Ecosystem(<a .*?<\/a>)/)?.[1]
+  const ecosystem = intro.match(/>your product\.(<a .*?<\/a>)/)?.[1]
   assert.ok(ecosystem)
   assert.match(ecosystem, /href="https:\/\/teamofsilicons\.com"/)
   assert.match(ecosystem, /target="_blank" rel="noopener noreferrer"/)
@@ -308,7 +309,7 @@ test("Passage illustrations leave the original words in selectable text without 
   const icons = Array.from(intro.matchAll(/<img[^>]+src="(\/landing\/[^"]+)"/g), m => m[1])
   assert.deepEqual(icons, ["/landing/gemini.svg", "/landing/chatgpt.svg", "/landing/claude.svg", "/landing/silicon.svg", "/landing/tos-mark.svg"])
   for (const src of icons) assert.ok(existsSync("public" + src))
-  assert.match(intro, /smarter.*class="mini filament"/)
+  assert.match(intro, /smart routing.*class="mini filament"/)
   assert.doesNotMatch(intro, /little-brain|scout\.webp/)
   assert.doesNotMatch(intro, /restore the sentence|show an example|data-example|aria-pressed/)
 })

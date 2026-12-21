@@ -41,20 +41,19 @@ export function Passage({ children, hero, endAtHero }: { children?: ReactNode; h
     <Reading>
       {children ?? <div className="passage-text">
         <p>
-          As the <Annotation lead text="models" description="Claude, Gemini and ChatGPT"><ModelStack /></Annotation>{" "}
-          that power our <span className="accent">agents</span> grow <Annotation lead text="smarter"><Idea /></Annotation>{" "}
-          and more capable, so do our agents.{" "}
-          <Ink>Each model brings with it a distinct set of capabilities, and we believe our</Ink>{" "}
-          <Annotation text="Silicons"><Silicon /></Annotation>{" "}
-          <Ink>should be able to draw on the collective strengths of many such models.</Ink>
+          Most of us are already subscribed to the <Annotation lead text="frontier models" punctuation=";" description="Claude, Gemini and ChatGPT"><ModelStack /></Annotation>{" "}
+          products and <Annotation lead accent text="agents"><Silicon /></Annotation>{" "}
+          should be able to leverage that inference instead of having to depend on <span className="phrase">expensive API calls.</span>
         </p>
         <p>
           <Annotation accent text="Silicon Omni"><Token /></Annotation>{" "}
-          <Ink>is a part of the Silicon</Ink>{" "}
-          <span className="with-mini" data-ink="">Ecosystem<EcosystemLink /></span>{" "}
-          <Ink>that allows us to choose what powers our agents, bring together the</Ink>{" "}
-          <Annotation text="subscriptions"><Subscriptions /></Annotation>{" "}
-          <Ink>we already have and make them available to our Silicons wherever they live.</Ink>
+          <Ink>provides a reliable SDK that can be used with agents and agentic products to use existing</Ink>{" "}
+          <Annotation text="subscriptions" punctuation=","><Subscriptions /></Annotation>{" "}
+          <span className="phrase" data-ink="">provider APIs,</span>{" "}
+          <Ink>on-device models and/or custom models. With a suite of inference engines, Omni offers a powerful way to manage multiple accounts, balance usage with</Ink>{" "}
+          <Annotation text="smart routing" punctuation=","><Idea /></Annotation>{" "}
+          <Ink>and defining model clusters that perform best for</Ink>{" "}
+          <span className="with-mini" data-ink="">your product.<EcosystemLink /></span>
         </p>
       </div>}
       {hero ?? <div className="passage-reveal">
