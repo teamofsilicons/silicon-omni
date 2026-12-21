@@ -154,7 +154,7 @@ test("the five preview routes render distinct, complete stories", () => {
   assert.ok(existsSync("public/landing/silicon.svg"))
 })
 
-test("the homepage pairs Passage with the hummingbird illustration before hydration", async () => {
+test("the homepage reveals the original Silk Braid in the Accounts ribbons", async () => {
   const home = render(HomePage)
   assert.match(home, /data-home="true"/)
   assert.match(home, /--text-scale:1;--picture-scale:1\.2;--spacing:1/)
@@ -162,11 +162,11 @@ test("the homepage pairs Passage with the hummingbird illustration before hydrat
   assert.match(home, /class="passage-text".*id="hero".*class="duet-track"/)
   assert.doesNotMatch(home, /passage-session|passage-notes|<footer/)
   assert.match(home, /One Silicon\..*Many models\..*Silicon Omni lets your agent switch models and carry on the same conversation\./)
-  assert.match(home, /src="\/illustrations\/duet.webp".*alt="Two hummingbirds/)
+  assert.match(home, /src="\/illustrations\/silk-swifts\.webp".*alt="Two swallows in flight/)
+  assert.match(home, /class="duet-print".*class="duet-bloom".*class="duet-exchange".*class="duet-letters"/)
+  assert.doesNotMatch(home, /\/illustrations\/duet|hummingbirds|fuchsia/i)
   assert.equal(home.match(/<path style="--i:/g)?.length, 8)
-  for (const asset of ["duet-small.webp", "duet.webp", "duet-large.webp", "duet-bloom.webp", "duet-stencil.svg"]) {
-    assert.ok(existsSync("public/illustrations/" + asset), asset)
-  }
+  assert.ok(existsSync("public/illustrations/silk-swifts.webp"))
   assert.doesNotMatch(home, /sample-tools|reading-window|opening-picker|passage-reveal|href="\/preview\//)
   const chosen = await IllustrationPage({ params: Promise.resolve({ variant: ["silk-swifts", "passage"] }) })
   const preview = render(() => chosen)
@@ -328,7 +328,9 @@ test("Passage illustrations leave the original words in selectable text without 
   assert.ok(intro.includes('aria-label="Claude, Gemini and ChatGPT"'))
   assert.doesNotMatch(intro, /ecosystem-link|tos-mark\.svg|Visit Team of Silicons/)
   const icons = Array.from(intro.matchAll(/<img[^>]+src="(\/landing\/[^"]+)"/g), m => m[1])
-  assert.deepEqual(icons, ["/landing/gemini.svg", "/landing/chatgpt.svg", "/landing/claude.svg", "/landing/silicon.svg"])
+  assert.deepEqual(icons, ["/landing/gemini.svg", "/landing/chatgpt.svg", "/landing/claude.svg"])
+  assert.match(intro, /silicon\.svg#agent-body.*silicon\.svg#agent-eyes.*class="agent-smile"/)
+  assert.doesNotMatch(intro, /<img[^>]+src="\/landing\/silicon\.svg"/)
   for (const src of icons) assert.ok(existsSync("public" + src))
   assert.match(intro, /smart routing.*class="mini routing"/)
   assert.doesNotMatch(intro, /little-brain|scout\.webp/)

@@ -5,7 +5,7 @@
   min-height: 100dvh; overflow: clip; background: white; text-align: center;
 }
 .duet-content {
-  --art-height: min(46vw, 40svh * var(--picture-scale));
+  --art-height: min(42vw, 40svh * var(--picture-scale));
   display: flex; flex-direction: column; padding-bottom: clamp(8px, 10svh - 48px, 24px);
 }
 .duet-copy { padding: clamp(96px, 16svh, 160px) var(--gutter) 4svh; }
@@ -20,7 +20,7 @@
   user-select: none;
 }
 .duet-art img { display: block; width: 100%; height: auto; }
-.duet-bloom, .duet-art canvas { display: none; position: absolute; inset: 0; width: 100%; height: 100%; }
+.duet-art canvas { display: none; position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .duet-ribbons { display: none; }
 
 @media (width < 36rem) {
@@ -29,7 +29,7 @@
   .duet-copy p { max-width: 22em; font-size: clamp(16px, 2.25svh, 18px); }
 }
 @media (height < 36rem) {
-  .duet-content { --art-height: min(43vw, 38svh); padding-bottom: 8px; }
+  .duet-content { --art-height: min(42vw, 38svh); padding-bottom: 8px; }
   .duet-copy { padding-block: 96px 8px; }
   .duet-copy h1 { font-size: clamp(28px, 8.5svh, 36px); }
   .duet-copy p { max-width: 30em; margin-top: 8px; font-size: 16px; }
@@ -59,18 +59,10 @@
   [data-reading="on"] .duet-track:not([data-split]) .duet-hero { clip-path: inset(50%); }
   [data-reading="on"] .duet-track[data-split] .duet-hero { background: transparent; }
   [data-reading="on"] .duet-track:not([data-open]) .duet-art { pointer-events: auto; will-change: transform; }
-  [data-reading="on"] .duet-art canvas { display: block; }
-  .duet-art canvas:last-child { pointer-events: none; }
-  [data-reading="on"] .duet-bloom, [data-reading="on"] .duet-bloom > div {
-    display: block; height: 100%; pointer-events: none; image-rendering: pixelated;
-    background: white url("/illustrations/duet-bloom.webp") no-repeat 0 -100% / 300% 600%;
-  }
-  /* The bloom sheet has a 240 by 96 grid. Align tile centers with the stencil. */
-  [data-reading="on"] .duet-bloom { translate: calc(-50% / 240) calc(-50% / 96); }
-  .duet-bloom::after {
-    content: ""; position: absolute; inset: 0; image-rendering: auto;
-    background: url("/illustrations/duet-stencil.svg") no-repeat center / 100% 100%;
-  }
+  .duet-art[data-ready] img { opacity: .24; filter: blur(2px); }
+  .duet-art[data-ready] canvas { display: block; }
+  .duet-art[data-ready] .duet-exchange { pointer-events: auto; }
+  .duet-art[data-ready] .duet-bloom { image-rendering: pixelated; }
   [data-reading="on"] .duet-track:not([data-open]) .duet-copy h1 > span {
     --fade: calc(1 - var(--show, 0));
     opacity: var(--show, 0); filter: blur(calc(8px * var(--fade)));
