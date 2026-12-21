@@ -24,7 +24,8 @@ import ReadingPage, { generateStaticParams as readingParams, generateMetadata as
 import HeroGallery from "../app/preview/heroes/page"
 import { illustrationGallery, allPrints, imagePath, printSets, printSetFor } from "../app/landing/illustrations"
 import { portalFrame } from "../app/landing/illustrations/portal"
-import { avatar, print as prismPrint } from "../app/landing/illustrations/focusInk"
+import { crossesFocus } from "../app/landing/illustrations/duet"
+import { bands } from "../app/landing/illustrations/focusInk"
 import { scenes, prisms, sceneLinks, scenePath, sceneSelection } from "../app/landing/illustrations/scenes"
 import PrismGallery from "../app/preview/prisms/page"
 import PrismPreview, { generateStaticParams as prismParams } from "../app/preview/prisms/[scene]/page"
@@ -169,12 +170,11 @@ test("the homepage reveals Focus as a vector and keeps the original Flying Loom 
   assert.doesNotMatch(home, /passage-session|passage-notes|<footer/)
   assert.match(home, /Build with the models.*you already pay for\..*Silicon Omni SDK routes requests from your agents and apps across your AI subscriptions\./)
   const art = home.split('class="duet-art">')[1].split("</div>")[0]
-  assert.match(art, /<svg class="silicon-art".*data-scene="focus".*role="img".*aria-label="Six parallel bands/)
+  assert.match(art, /<svg class="silicon-art".*data-scene="focus".*role="img".*aria-label="Six ribbons of color/)
   assert.match(art, /class="focus-light".*class="focus-flare".*class="focus-silicon".*class="loom-eyes"/)
-  assert.match(art, /<mask [^>]+><g class="focus-brush" opacity="0"/)
-  assert.equal(art.match(/mask="url\(#[^"]*exchange\)"/g)?.length, 2)
+  assert.doesNotMatch(art, /<(mask|filter)\b/)
+  assert.equal(art.match(/class="focus-brush" opacity="0" clip-path=/g)?.length, 3)
   assert.match(art, /class="focus-glint"[^>]*opacity="0"/)
-  assert.match(art, /stroke-linecap="round".*stroke-linecap="square"/)
   assert.doesNotMatch(art, /loom-frame|loom-stitch|<foreignObject/)
   assert.doesNotMatch(art, /<(img|image|canvas)\b|data:image|\.webp|\.png/)
   assert.equal(home.match(/<path style="--i:/g)?.length, 8)
@@ -186,16 +186,25 @@ test("the homepage reveals Focus as a vector and keeps the original Flying Loom 
   assert.doesNotMatch(preview, /data-home=/)
 })
 
-test("Focus only exchanges dots and tiles at painted positions on the prism and Silicon", () => {
-  const positions = (paths: Map<string, string>) => new Set([...paths.values()].join("").match(/M\d+ \d+/g))
-  for (const layer of [prismPrint, avatar]) {
-    for (const [original, swapped] of [[layer.tiles, layer.warm], [layer.dots, layer.cool]]) {
-      const ink = positions(original)
-      const highlights = positions(swapped)
-      assert.ok(highlights.size > 0 && highlights.size < ink.size)
-      for (const point of highlights) assert.ok(ink.has(point), "Unexpected hover mark at " + point)
-    }
+test("the color exchange follows the same six ribbon outlines as the print", () => {
+  const art = render(HomePage).split('class="duet-art">')[1].split("</div>")[0]
+  const clip = art.match(/<clipPath [^>]*input"[^>]*>(.*?)<\/clipPath>/)?.[1]
+  assert.equal(bands.length, 6)
+  for (const band of bands) {
+    assert.ok(clip?.includes('d="' + band.shape + '"'))
+    assert.ok(art.includes('d="' + band.shape + '" fill="' + band.ink + '"'))
   }
+})
+
+test("a fast sweep across the focal point triggers one glint even if the pointer skips the center", () => {
+  const left = { x: 300, y: 210 }, right = { x: 912, y: 315 }, center = { x: 558, y: 267 }
+  assert.equal(crossesFocus(left, right), true)
+  assert.equal(crossesFocus(right, left), true)
+  assert.equal(crossesFocus(undefined, center), true)
+  assert.equal(crossesFocus(center, center), false)
+  assert.equal(crossesFocus(center, right), false)
+  assert.equal(crossesFocus(undefined, right), false)
+  assert.equal(crossesFocus(left, { x: 920, y: 36 }), false)
 })
 
 for (const group of [

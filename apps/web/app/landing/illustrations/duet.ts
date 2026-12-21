@@ -1,72 +1,85 @@
-// The SVG and the surrounding scroll stage share the same lifetime. Map
-// the pointer into the Silicon’s local coordinates, including all SVG transforms.
+// A quick sweep can cross the focal point between two animation frames.
+export function crossesFocus(previous: { x: number; y: number } | undefined, point: { x: number; y: number }) {
+  const x = point.x - 558, y = point.y - 267
+  const dx = (previous?.x ?? point.x) - point.x, dy = (previous?.y ?? point.y) - point.y
+  const t = Math.max(0, Math.min(1, -(x * dx + y * dy) / (dx * dx + dy * dy || 1)))
+  return Math.hypot(x + dx * t, y + dy * t) < 66 && (!previous || Math.hypot(previous.x - 558, previous.y - 267) >= 66)
+}
+
 export function bindDuet(art: HTMLElement, signal: AbortSignal) {
   const gaze = art.querySelector<SVGGElement>(".loom-gaze")!
-  const brush = art.querySelector<SVGGElement>(".focus-brush")
-  const glint = art.querySelector<SVGEllipseElement>(".focus-glint")
-  let inside = false
+  const focus = art.querySelector<SVGSVGElement>('svg[data-scene="focus"]')
+  const rings = art.querySelectorAll<SVGCircleElement>(".focus-brush circle")
+  const glint = art.querySelector<SVGPathElement>(".focus-glint")
+  let previous: DOMPoint | undefined
   let pulse: Animation | undefined
-  let release = 0
+  let frame = 0, release = 0
+  let clientX = 0, clientY = 0
 
   function rest() {
     clearTimeout(release)
-    inside = false
+    cancelAnimationFrame(frame)
+    frame = 0
+    previous = undefined
     gaze.removeAttribute("transform")
-    brush?.removeAttribute("data-active")
+    art.removeAttribute("data-pointing")
   }
 
   function reset() {
     rest()
     pulse?.cancel()
     pulse = undefined
-    brush?.style.removeProperty("--tip")
-    brush?.removeAttribute("data-tracing")
   }
 
-  function light(x: number, y: number) {
-    if (!brush || !glint) return
-    // Start exactly under the pointer, even on re-entry from the other side.
-    brush.toggleAttribute("data-tracing", brush.hasAttribute("data-active"))
-    brush.style.setProperty("--tip", `translate(${x}px, ${y}px)`)
-    brush.toggleAttribute("data-active", true)
-    // Crossing the focal point sends a single glint along the outgoing beam.
-    const near = Math.hypot(x - glint.cx.baseVal.value, y - glint.cy.baseVal.value) < 78
-    if (near && !inside && pulse?.playState !== "running") {
-      pulse = glint.animate([
-        { transform: "translateX(0)", opacity: 0 },
-        { transform: "translateX(56px)", opacity: 1, offset: .2 },
-        { transform: "translateX(266px)", opacity: .95, offset: .82 },
-        { transform: "translateX(299px)", opacity: 0 },
-      ], 540)
-    }
-    inside = near
-  }
-
-  function follow(event: PointerEvent) {
-    if (!event.isPrimary || !art.hasAttribute("data-live")) return
-    clearTimeout(release)
-    const matrix = (gaze.parentNode as SVGGElement).getScreenCTM()
-    if (!matrix) return
-    const cursor = new DOMPoint(event.clientX, event.clientY)
-    // The print has its own viewBox, independent of the floating Silicon.
-    const scene = brush?.ownerSVGElement?.getScreenCTM()
-    if (scene) {
-      const { x, y } = cursor.matrixTransform(scene.inverse())
-      light(x, y)
-    }
-    const point = cursor.matrixTransform(matrix.inverse())
+  function paint() {
+    frame = 0
+    // Read both transforms before writing. The SVG may be scaled or letterboxed
+    // and the Silicon's eyes move with the character, independently of the glass.
+    const face = (gaze.parentNode as SVGGElement).getScreenCTM()
+    const scene = focus?.getScreenCTM()
+    if (!face) return
+    const cursor = new DOMPoint(clientX, clientY)
+    const point = cursor.matrixTransform(face.inverse())
     const dx = point.x - 115, dy = point.y - 125
     const distance = Math.hypot(dx, dy, 64)
     gaze.setAttribute("transform", "translate(" + 6 * dx / distance + " " + 4 * dy / distance + ")")
+    if (!scene || !glint) return
+
+    const tip = cursor.matrixTransform(scene.inverse())
+    for (const circle of rings) {
+      circle.cx.baseVal.value = tip.x
+      circle.cy.baseVal.value = tip.y
+    }
+    art.toggleAttribute("data-pointing", true)
+    if (crossesFocus(previous, tip) && pulse?.playState !== "running") {
+      pulse = glint.animate([
+        { transform: "translateX(0)", opacity: 0 },
+        { transform: "translateX(68px)", opacity: 1, offset: .22 },
+        { transform: "translateX(246px)", opacity: 1, offset: .84 },
+        { transform: "translateX(278px)", opacity: 0 },
+      ], 380)
+    }
+    previous = tip
   }
+
+  // Keep just the newest sample. Never queue animations for old cursor positions.
+  function follow(event: PointerEvent) {
+    if (!event.isPrimary || !art.hasAttribute("data-live")) return
+    clearTimeout(release)
+    clientX = event.clientX
+    clientY = event.clientY
+    if (!frame) frame = requestAnimationFrame(paint)
+  }
+
   art.addEventListener("pointermove", follow, { signal })
   art.addEventListener("pointerdown", follow, { signal })
   art.addEventListener("pointerleave", event => {
     if (!event.isPrimary) return
-    if (brush?.hasAttribute("data-active") && event.pointerType === "touch") release = window.setTimeout(rest, 240)
+    if (focus && event.pointerType === "touch") release = window.setTimeout(rest, 180)
     else rest()
   }, { signal })
   art.addEventListener("pointercancel", reset, { signal })
+  window.addEventListener("blur", reset, { signal })
   signal.addEventListener("abort", reset, { once: true })
 
   return (progress: number) => {

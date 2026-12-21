@@ -7,7 +7,7 @@ export const scenes = [
 ] as const
 
 export const prisms = [
-  { id: "focus", name: "Focus", alt: "Six parallel bands of color converge inside a clear triangular prism, sending one bright beam to a Silicon." },
+  { id: "focus", name: "Focus", alt: "Six ribbons of color converge inside a clear triangular prism, sending one bright beam to a Silicon." },
   { id: "aurora", name: "Aurora", alt: "A wave of colored light flows through an inverted prism and curls toward a Silicon." },
   { id: "relay", name: "Relay", alt: "Two glass prisms split a beam into a spectrum, then reunite the colors to power a Silicon." },
   { id: "halo", name: "Halo", alt: "Two prisms gather warm and cool light around a Silicon inside a luminous ring." },

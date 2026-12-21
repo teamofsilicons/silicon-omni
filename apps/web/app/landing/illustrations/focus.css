@@ -1,20 +1,16 @@
 .duet-art:has(> [data-scene="focus"]) { max-width: 96vw; }
+/* One hit area, including the gaps between the ribbons. */
+.duet-art > [data-scene="focus"] { pointer-events: none; }
 
 @media screen and (prefers-reduced-motion: no-preference) {
-  /* The three soft circles share one target. Stagger their response so the
-     color swap trails the pointer without animating thousands of marks. */
-  .duet-art[data-live] .focus-brush {
-    transition: opacity 620ms ease-out;
-    &[data-active] { opacity: 1; transition-duration: 110ms; }
-    & circle { transform: var(--tip); }
-    &[data-tracing] circle { transition: transform 55ms ease-out; }
-    &[data-tracing] circle:nth-child(2) { transition-duration: 185ms; }
-    &[data-tracing] circle:last-child { transition-duration: 365ms; }
-  }
+  .duet-art[data-live] .focus-brush { transition: opacity 150ms ease-out; }
+  .duet-art[data-live][data-pointing] .focus-brush { opacity: 1; transition: none; }
+  .duet-art[data-live][data-pointing] .loom-gaze { transition: none; }
+  .duet-art[data-live] .focus-light { opacity: .86; }
   .duet-art[data-live] .focus-light path { animation: prism-beam 3.3s linear infinite; }
   .duet-art[data-live] .focus-flare { animation: prism-glow 2s ease-in-out infinite alternate; }
   .duet-art[data-live] .focus-silicon { animation: prism-drift 3s ease-in-out infinite alternate; }
-  @keyframes prism-beam { to { stroke-dashoffset: -101; } }
-  @keyframes prism-glow { from { opacity: .84; transform: scale(.86); } to { opacity: 1; transform: scale(1.08); } }
+  @keyframes prism-beam { to { stroke-dashoffset: -100; } }
+  @keyframes prism-glow { from { transform: scale(.94); } to { transform: scale(1.04); } }
   @keyframes prism-drift { from { transform: translateY(-4px); } to { transform: translateY(4px); } }
 }
