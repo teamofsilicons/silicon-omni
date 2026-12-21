@@ -12,26 +12,25 @@
 .duet-copy h1 { max-width: 13em; margin-inline: auto; }
 .duet-copy h1 > span { display: block; }
 .duet-copy p {
-  max-width: 25em; margin: min(24px, 3svh) auto 0;
+  max-width: 28em; margin: min(24px, 3svh) auto 0;
   font-size: clamp(16px, min(1.55vw, 2.6svh), 22px); text-wrap: balance;
 }
 .duet-art {
   position: relative; align-self: center; height: var(--art-height); aspect-ratio: 5 / 2;
   user-select: none;
 }
-.duet-art img { display: block; width: 100%; height: auto; }
-.duet-art canvas { display: none; position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.silicon-loom { display: block; width: 100%; height: 100%; }
 .duet-ribbons { display: none; }
 
 @media (width < 36rem) {
   .duet-copy { padding-block: 96px 6svh; }
-  .duet-copy h1 { font-size: clamp(32px, min(11vw, 6svh), 48px); }
+  .duet-copy h1 { font-size: clamp(26px, min(8.8vw, 6svh), 48px); }
   .duet-copy p { max-width: 22em; font-size: clamp(16px, 2.25svh, 18px); }
 }
 @media (height < 36rem) {
   .duet-content { --art-height: min(42vw, 38svh); padding-bottom: 8px; }
   .duet-copy { padding-block: 96px 8px; }
-  .duet-copy h1 { font-size: clamp(28px, 8.5svh, 36px); }
+  .duet-copy h1 { font-size: clamp(26px, min(8.8vw, 8.5svh), 36px); }
   .duet-copy p { max-width: 30em; margin-top: 8px; font-size: 16px; }
 }
 @media (height < 23rem) {
@@ -59,10 +58,21 @@
   [data-reading="on"] .duet-track:not([data-split]) .duet-hero { clip-path: inset(50%); }
   [data-reading="on"] .duet-track[data-split] .duet-hero { background: transparent; }
   [data-reading="on"] .duet-track:not([data-open]) .duet-art { pointer-events: auto; will-change: transform; }
-  .duet-art[data-ready] img { opacity: .24; filter: blur(2px); }
-  .duet-art[data-ready] canvas { display: block; }
-  .duet-art[data-ready] .duet-exchange { pointer-events: auto; }
-  .duet-art[data-ready] .duet-bloom { image-rendering: pixelated; }
+  /* Start at the crossing of the threads and work out to the two ends. */
+  [data-reading="on"] .duet-track:not([data-split]) .duet-art {
+    --reach: calc(124% * var(--bloom, 0));
+    mask-image: radial-gradient(circle farthest-corner at 47% 63%, black calc(var(--reach) - 24%), transparent var(--reach));
+  }
+  .duet-art[data-live] .loom-stitch { animation: loom-shuttle 3.12s linear infinite; }
+  .duet-art[data-live] .loom-gaze { transition: transform 120ms var(--ease-out); }
+  .duet-art[data-live] .loom-eyes { transform-origin: 115px 125px; animation: loom-blink 5.3s ease-in-out infinite; }
+  .duet-art[data-live] .loom-spark { transform-origin: 0 0; animation: loom-twinkle 3.4s ease-in-out infinite; }
+  @keyframes loom-shuttle { to { stroke-dashoffset: -103; } }
+  @keyframes loom-blink { 0%, 40%, 44%, 100% { transform: scaleY(1); } 42% { transform: scaleY(.09); } }
+  @keyframes loom-twinkle {
+    0%, 100% { transform: scale(.8); opacity: .72; }
+    50% { transform: scale(1.04) rotate(90deg); opacity: 1; }
+  }
   [data-reading="on"] .duet-track:not([data-open]) .duet-copy h1 > span {
     --fade: calc(1 - var(--show, 0));
     opacity: var(--show, 0); filter: blur(calc(8px * var(--fade)));

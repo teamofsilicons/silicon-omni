@@ -154,28 +154,28 @@ test("the five preview routes render distinct, complete stories", () => {
   assert.ok(existsSync("public/landing/silicon.svg"))
 })
 
-test("the homepage reveals the original Silk Braid in the Accounts ribbons", async () => {
+test("the homepage reveals a loom weaving a Silicon and keeps the original Flying Loom preview", async () => {
   const home = render(HomePage)
   assert.match(home, /data-home="true"/)
   assert.match(home, /--text-scale:1;--picture-scale:1\.2;--spacing:1/)
   assert.equal(home.match(/<h1>/g)?.length, 1)
   assert.match(home, /class="passage-text".*id="hero".*class="duet-track"/)
   assert.doesNotMatch(home, /passage-session|passage-notes|<footer/)
-  assert.match(home, /One Silicon\..*Many models\..*Silicon Omni lets your agent switch models and carry on the same conversation\./)
-  assert.match(home, /src="\/illustrations\/silk-swifts\.webp".*alt="Two swallows in flight/)
-  assert.match(home, /class="duet-print".*class="duet-bloom".*class="duet-exchange".*class="duet-letters"/)
-  assert.doesNotMatch(home, /\/illustrations\/duet|hummingbirds|fuchsia/i)
+  assert.match(home, /Build with the models.*you already pay for\..*Silicon Omni SDK routes requests from your agents and apps across your AI subscriptions\./)
+  const art = home.split('class="duet-art">')[1].split("</div>")[0]
+  assert.match(art, /<svg class="silicon-loom".*role="img".*aria-label="A wooden loom weaves colorful threads into a blue Silicon/)
+  assert.match(art, /class="loom-frame".*class="loom-stitch".*class="loom-eyes"/)
+  assert.doesNotMatch(art, /<(img|image|canvas)\b|data:image|\.webp|\.png/)
   assert.equal(home.match(/<path style="--i:/g)?.length, 8)
-  assert.ok(existsSync("public/illustrations/silk-swifts.webp"))
   assert.doesNotMatch(home, /sample-tools|reading-window|opening-picker|passage-reveal|href="\/preview\//)
-  const chosen = await IllustrationPage({ params: Promise.resolve({ variant: ["silk-swifts", "passage"] }) })
+  const chosen = await IllustrationPage({ params: Promise.resolve({ variant: ["flying-loom", "passage"] }) })
   const preview = render(() => chosen)
-  assert.match(preview, /src="\/illustrations\/silk-swifts.webp".*alt="Two swallows in flight/)
+  assert.match(preview, /src="\/illustrations\/flying-loom\.webp".*alt="Colored threads .*woven manta ray\."/)
   assert.match(preview, /class="reading-window"/)
   assert.doesNotMatch(preview, /data-home=/)
 })
 
-test("scrolling parts the ribbons, reveals the birds and then brings the navbar back", () => {
+test("scrolling parts the ribbons, reveals the loom and then brings the navbar back", () => {
   const start = portalFrame(0)
   assert.equal(start.story, 1)
   assert.equal(start.split, 0)

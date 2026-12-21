@@ -41,7 +41,7 @@ export function portalFrame(entry: number) {
     split,
     story: 1 - smooth(entry, .157, .306),
     cover: smooth(entry, .211, .349) - smooth(entry, .822, .968),
-    bloom: .04 + .76 * unit((split - .22) / .61),
+    bloom: unit((split - .22) / .61),
     raised: 1 - smooth(entry, .495, .853),
     first: smooth(entry, .646, .849),
     second: smooth(entry, .681, .881),
