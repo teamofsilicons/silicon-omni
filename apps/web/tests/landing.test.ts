@@ -24,7 +24,9 @@ import ReadingPage, { generateStaticParams as readingParams, generateMetadata as
 import HeroGallery from "../app/preview/heroes/page"
 import { illustrationGallery, allPrints, imagePath, printSets, printSetFor } from "../app/landing/illustrations"
 import { portalFrame } from "../app/landing/illustrations/portal"
-import { scenes, scenePath, sceneSelection } from "../app/landing/illustrations/scenes"
+import { scenes, prisms, sceneLinks, scenePath, sceneSelection } from "../app/landing/illustrations/scenes"
+import PrismGallery from "../app/preview/prisms/page"
+import PrismPreview, { generateStaticParams as prismParams } from "../app/preview/prisms/[scene]/page"
 import SceneGallery from "../app/preview/silicons/page"
 import ScenePreview, { generateStaticParams as sceneParams } from "../app/preview/silicons/[scene]/page"
 import IllustrationGallery from "../app/preview/illustrations/page"
@@ -157,7 +159,7 @@ test("the five preview routes render distinct, complete stories", () => {
   assert.ok(existsSync("public/landing/silicon.svg"))
 })
 
-test("the homepage reveals a loom weaving a Silicon and keeps the original Flying Loom preview", async () => {
+test("the homepage reveals Focus as a vector and keeps the original Flying Loom preview", async () => {
   const home = render(HomePage)
   assert.match(home, /data-home="true"/)
   assert.match(home, /--text-scale:1;--picture-scale:1\.2;--spacing:1/)
@@ -166,8 +168,10 @@ test("the homepage reveals a loom weaving a Silicon and keeps the original Flyin
   assert.doesNotMatch(home, /passage-session|passage-notes|<footer/)
   assert.match(home, /Build with the models.*you already pay for\..*Silicon Omni SDK routes requests from your agents and apps across your AI subscriptions\./)
   const art = home.split('class="duet-art">')[1].split("</div>")[0]
-  assert.match(art, /<svg class="silicon-loom".*role="img".*aria-label="A wooden loom weaves colorful threads into a blue Silicon/)
-  assert.match(art, /class="loom-frame".*class="loom-stitch".*class="loom-eyes"/)
+  assert.match(art, /<svg class="silicon-art".*data-scene="focus".*role="img".*aria-label="Six parallel bands/)
+  assert.match(art, /class="focus-light".*class="focus-flare".*class="focus-silicon".*class="loom-eyes"/)
+  assert.match(art, /stroke-linecap="round".*stroke-linecap="square"/)
+  assert.doesNotMatch(art, /loom-frame|loom-stitch|<foreignObject/)
   assert.doesNotMatch(art, /<(img|image|canvas)\b|data:image|\.webp|\.png/)
   assert.equal(home.match(/<path style="--i:/g)?.length, 8)
   assert.doesNotMatch(home, /sample-tools|reading-window|opening-picker|passage-reveal|href="\/preview\//)
@@ -178,31 +182,51 @@ test("the homepage reveals a loom weaving a Silicon and keeps the original Flyin
   assert.doesNotMatch(preview, /data-home=/)
 })
 
-test("five self-contained vector scenes share the homepage and cycle in both directions", async () => {
-  const gallery = render(SceneGallery)
-  assert.equal(sceneParams().length, 5)
-  assert.equal(gallery.match(/<svg class="silicon-art"/g)?.length, 5)
-  assert.equal(gallery.match(/class="art-download"/g)?.length, 5)
-  assert.doesNotMatch(gallery, /<(img|image|canvas|foreignObject)\b|data:image|\.webp|\.png/i)
-  for (const [index, { id, alt }] of scenes.entries()) {
-    assert.ok(gallery.includes('href="' + scenePath(id) + '"'))
-    const { next, previous } = sceneSelection(id)
-    assert.equal(scenes[(index + 1) % 5], next)
-    assert.equal(scenes[(index + 4) % 5], previous)
-    const preview = await ScenePreview({ params: Promise.resolve({ scene: id }) })
-    const html = render(() => preview)
-    assert.match(html, /data-home="true".*Build with the models.*you already pay for/)
-    const svg = html.split('class="duet-art">')[1].split("</div>")[0]
-    assert.ok(svg.includes('data-scene="' + id + '"') && svg.includes(alt))
-    assert.match(svg, /class="loom-eyes"/)
-    assert.doesNotMatch(svg, /<(img|image|canvas|foreignObject)\b|data:|href="[^#]|url\([^#]/i)
-    for (const [, ref] of svg.matchAll(/(?:href="#|url\(#)([^)"]+)/g)) {
-      assert.ok(svg.includes('id="' + ref + '"'), "Missing local SVG definition " + ref)
+for (const group of [
+  { title: "The Silicon gallery", gallery: SceneGallery, items: scenes, params: sceneParams, preview: ScenePreview },
+  { title: "The Prism gallery", gallery: PrismGallery, items: prisms, params: prismParams, preview: PrismPreview },
+]) {
+  test(group.title + " supplies five standalone SVGs that cycle in both directions", async () => {
+    const gallery = render(group.gallery)
+    assert.equal(group.items.length, 5)
+    assert.deepEqual(group.params(), group.items.map(({ id }) => ({ scene: id })))
+    assert.equal(gallery.match(/<svg class="silicon-art"/g)?.length, 5)
+    assert.equal(gallery.match(/class="art-download"/g)?.length, 5)
+    assert.doesNotMatch(gallery, /<(img|image|canvas|foreignObject)\b|data:image|\.webp|\.png/i)
+    for (const [index, { id, alt }] of group.items.entries()) {
+      assert.ok(gallery.includes('href="' + scenePath(id) + '"'))
+      const { next, previous } = sceneSelection(id)
+      assert.equal(group.items[(index + 1) % 5], next)
+      assert.equal(group.items[(index + 4) % 5], previous)
+      const preview = await group.preview({ params: Promise.resolve({ scene: id }) })
+      const html = render(() => preview)
+      assert.match(html, /data-home="true".*Build with the models.*you already pay for/)
+      const svg = html.split('class="duet-art">')[1].split("</div>")[0]
+      assert.ok(svg.includes('data-scene="' + id + '"') && svg.includes(alt))
+      assert.match(svg, /class="loom-eyes"/)
+      assert.doesNotMatch(svg, /<(img|image|canvas|foreignObject)\b|data:|href="[^#]|url\([^#]/i)
+      for (const [, ref] of svg.matchAll(/(?:href="#|url\(#)([^)"]+)/g)) {
+        assert.ok(svg.includes('id="' + ref + '"'), "Missing local SVG definition " + ref)
+      }
     }
+  })
+}
+
+test("comparing to Prism keeps the study, settings and hidden controls", () => {
+  for (const { id } of prisms) {
+    const links = sceneLinks(id, "?art=100&motion=off", true)
+    assert.equal(links.compare, "/preview/silicons/prism?art=100&motion=off&controls=off&compare=" + id + "#hero")
+    const original = sceneLinks("prism", new URL(links.compare, "https://example.org").search, true)
+    assert.equal(original.compare, scenePath(id, "?art=100&motion=off&controls=off"))
+    assert.equal(original.next, links.next)
+    assert.equal(original.previous, links.previous)
+    assert.equal(original.selection.gallery, "/preview/prisms")
   }
+  assert.equal(sceneLinks("prism", "?compare=unknown").compare, undefined)
+  assert.equal(sceneLinks("orbit", "?compare=focus").selection.gallery, "/preview/silicons")
 })
 
-test("scrolling parts the ribbons, reveals the loom and then brings the navbar back", () => {
+test("scrolling parts the ribbons, reveals the artwork and then brings the navbar back", () => {
   const start = portalFrame(0)
   assert.equal(start.story, 1)
   assert.equal(start.split, 0)

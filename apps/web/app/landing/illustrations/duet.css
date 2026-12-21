@@ -58,10 +58,10 @@
   [data-reading="on"] .duet-track:not([data-split]) .duet-hero { clip-path: inset(50%); }
   [data-reading="on"] .duet-track[data-split] .duet-hero { background: transparent; }
   [data-reading="on"] .duet-track:not([data-open]) .duet-art { pointer-events: auto; will-change: transform; }
-  /* Start at the crossing of the threads and work out to the two ends. */
+  /* Reveal the illustration from the point where the light converges. */
   [data-reading="on"] .duet-track:not([data-split]) .duet-art {
     --reach: calc(124% * var(--bloom, 0));
-    mask-image: radial-gradient(circle farthest-corner at 47% 63%, black calc(var(--reach) - 24%), transparent var(--reach));
+    mask-image: radial-gradient(circle farthest-corner at 46.5% 55.625%, black calc(var(--reach) - 24%), transparent var(--reach));
   }
   .duet-art[data-live] .loom-stitch { animation: loom-shuttle 3.12s linear infinite; }
   .duet-art[data-live] .loom-gaze { transition: transform 120ms var(--ease-out); }

@@ -1,8 +1,7 @@
 import type { CSSProperties, ReactNode } from "react"
-import { SiliconLoom } from "./SiliconLoom"
 import "./duet.css"
 
-export function LoomHero({ children }: { children?: ReactNode }) {
+export function IllustratedHero({ children }: { children: ReactNode }) {
   return <section id="hero" tabIndex={-1} aria-label="Silicon Omni" className="duet-track">
     <div className="duet-stage">
       <svg className="duet-ribbons" width="100%" height="100%" aria-hidden>
@@ -15,7 +14,7 @@ export function LoomHero({ children }: { children?: ReactNode }) {
             <p>The Silicon Omni SDK routes requests from your agents and apps across your AI subscriptions.</p>
           </div>
           <div className="duet-art">
-            {children ?? <SiliconLoom />}
+            {children}
           </div>
         </div>
       </div>

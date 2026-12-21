@@ -7,11 +7,14 @@
     & .art-glint { animation: star-pulse 1.95s ease-in-out infinite alternate; }
     & .art-ray { animation: beam-pass 3.1s linear infinite; }
     & .art-light { transform-origin: 567px 241px; animation: star-pulse 1.6s ease-in-out infinite alternate; }
+    & .prism-flare { animation: star-pulse 1.8s ease-in-out infinite alternate; }
+    & .prism-halo { animation: prism-turn 22s linear infinite; }
     & .art-surf { transform-origin: 684px 335px; animation: ride-wave 2s ease-in-out infinite alternate; }
     & .art-spray { animation: mist 2s ease-in-out infinite; }
     & .art-comet { animation: follow-orbit 8s linear infinite; }
     & .art-thrust { transform-origin: 560px 327px; animation: flare .52s ease-in-out infinite alternate; }
   }
+  @keyframes prism-turn { to { transform: rotate(360deg); } }
   @keyframes hover-silicon { from { transform: translateY(-4px); } to { transform: translateY(5px); } }
   @keyframes beat-wing { from { transform: rotate(-1deg); } to { transform: rotate(5deg); } }
   @keyframes star-pulse { from { transform: scale(.7); opacity: .7; } to { transform: scale(1.08); } }

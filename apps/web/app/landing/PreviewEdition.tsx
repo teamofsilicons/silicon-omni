@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useRef, useState, type ReactNode } from "react"
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import Link from "next/link"
 import { Button } from "@teamofsilicons/silicon-ui/button"
 import { Slider } from "@teamofsilicons/silicon-ui/slider"
@@ -34,7 +34,7 @@ export function PreviewEdition({ design, preview, scene, children }: Props) {
   const dock = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     function load() {
       const url = new URL(location.href)
       setUrl(url)

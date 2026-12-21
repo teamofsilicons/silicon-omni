@@ -1,0 +1,10 @@
+.duet-art:has(> [data-scene="focus"]) { max-width: 96vw; }
+
+@media screen and (prefers-reduced-motion: no-preference) {
+  .duet-art[data-live] .focus-light path { animation: prism-beam 3.3s linear infinite; }
+  .duet-art[data-live] .focus-flare { animation: prism-glow 2s ease-in-out infinite alternate; }
+  .duet-art[data-live] .focus-silicon { animation: prism-drift 3s ease-in-out infinite alternate; }
+  @keyframes prism-beam { to { stroke-dashoffset: -101; } }
+  @keyframes prism-glow { from { opacity: .84; transform: scale(.86); } to { opacity: 1; transform: scale(1.08); } }
+  @keyframes prism-drift { from { transform: translateY(-4px); } to { transform: translateY(4px); } }
+}

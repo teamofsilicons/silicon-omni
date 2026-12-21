@@ -1,5 +1,5 @@
-// The SVG and the surrounding scroll stage share the same lifetime. Only
-// the eyes follow the pointer. The threads stay attached to both ends.
+// The SVG and the surrounding scroll stage share the same lifetime. Map
+// the pointer into the Silicon’s local coordinates, including all SVG transforms.
 export function bindDuet(art: HTMLElement, signal: AbortSignal) {
   const gaze = art.querySelector<SVGGElement>(".loom-gaze")!
   const rest = () => gaze.removeAttribute("transform")

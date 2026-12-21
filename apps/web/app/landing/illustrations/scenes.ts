@@ -6,15 +6,46 @@ export const scenes = [
   { id: "rocket", name: "Liftoff", alt: "A Silicon pilots a red rocket that leaves a multicolored trail of stardust." },
 ] as const
 
-export type SceneId = typeof scenes[number]["id"]
+export const prisms = [
+  { id: "focus", name: "Focus", alt: "Six parallel bands of color converge inside a clear triangular prism, sending one bright beam to a Silicon." },
+  { id: "aurora", name: "Aurora", alt: "A wave of colored light flows through an inverted prism and curls toward a Silicon." },
+  { id: "relay", name: "Relay", alt: "Two glass prisms split a beam into a spectrum, then reunite the colors to power a Silicon." },
+  { id: "halo", name: "Halo", alt: "Two prisms gather warm and cool light around a Silicon inside a luminous ring." },
+  { id: "portal", name: "Portal", alt: "A Silicon steps through the opening of a hollow triangular prism filled with rainbow light." },
+] as const
+
+export const allScenes = [...scenes, ...prisms]
+export type SceneId = typeof allScenes[number]["id"]
 export const sceneGallery = "/preview/silicons"
-export const scenePath = (id: SceneId, search = "") => sceneGallery + "/" + id + search + "#hero"
+export const prismGallery = "/preview/prisms"
+export const isPrismStudy = (scene: string) => prisms.some(item => item.id === scene)
+export const scenePath = (id: SceneId, search = "") =>
+  (isPrismStudy(id) ? prismGallery : sceneGallery) + "/" + id + search + "#hero"
 
 export function sceneSelection(scene: SceneId) {
-  const index = scenes.findIndex(item => item.id === scene)
+  const study = isPrismStudy(scene)
+  const items = study ? prisms : scenes
+  const index = items.findIndex(item => item.id === scene)
   return {
-    index, name: scenes[index].name,
-    previous: scenes[(index + scenes.length - 1) % scenes.length],
-    next: scenes[(index + 1) % scenes.length],
+    index, name: items[index].name, alt: items[index].alt, count: items.length, gallery: study ? prismGallery : sceneGallery,
+    previous: items[(index + items.length - 1) % items.length],
+    next: items[(index + 1) % items.length],
   }
+}
+
+// Keep comparison links shareable. While the original is visible, the arrows
+// still move in the set of studies and toggling returns to the same study.
+export function sceneLinks(scene: SceneId, search: string, hidden = false) {
+  const params = new URLSearchParams(search)
+  const reference = scene === "prism" ? prisms.find(item => item.id === params.get("compare")) : undefined
+  const current = reference?.id ?? scene
+  const selection = sceneSelection(current)
+  params.delete("compare")
+  if (hidden) params.set("controls", "off")
+  const url = (id: SceneId) => scenePath(id, params.size ? "?" + params : "")
+  const previous = url(selection.previous.id)
+  const next = url(selection.next.id)
+  if (!reference && isPrismStudy(scene)) params.set("compare", scene)
+  const compare = reference ? url(current) : isPrismStudy(scene) ? url("prism") : undefined
+  return { selection, previous, next, compare, original: Boolean(reference) }
 }

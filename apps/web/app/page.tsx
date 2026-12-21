@@ -1,7 +1,8 @@
 import type { Metadata } from "next"
 import { HomeEdition } from "./landing/Edition"
 import { PageContent } from "./landing/PageContent"
-import { LoomHero } from "./landing/illustrations/LoomHero"
+import { FocusArt } from "./landing/illustrations/FocusArt"
+import { IllustratedHero } from "./landing/illustrations/IllustratedHero"
 import { Passage } from "./landing/passage/Passage"
 
 const title = "Silicon Omni — Build with the models you already pay for"
@@ -16,7 +17,7 @@ export const metadata: Metadata = {
 export default function HomePage() {
   return <HomeEdition>
     <PageContent footer={false}>
-      <Passage hero={<LoomHero />} endAtHero />
+      <Passage hero={<IllustratedHero><FocusArt /></IllustratedHero>} endAtHero />
     </PageContent>
   </HomeEdition>
 }

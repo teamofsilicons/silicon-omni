@@ -1,9 +1,21 @@
+export const bodyPath = "M80 60H160V70H180V80H190V100H200V160H190V170H180V180H160V200H140V180H100V200H80V180H60V170H50V160H40V100H50V80H60V70H80Z"
+export const leavesPath = "M110 60V50H90V40H80V20H100V30H110V40H120V30H130V20H150V40H140V50H120V60Z"
+
+export function SiliconEyes() {
+  return <g className="loom-gaze">
+    <g className="loom-eyes">
+      <path fill="#091454" d="M80 110H100V140H80ZM130 110H150V140H130Z"/>
+      <path fill="white" d="M80 110H85V115H80ZM130 110H135V115H130Z"/>
+    </g>
+  </g>
+}
+
 // Use the same 240-unit grid and stepped outline as the small agent in Passage.
 export function Silicon({ id, sash = false }: { id: string; sash?: boolean }) {
   return <g>
     <defs>
-      <path id={id + "body"} d="M80 60H160V70H180V80H190V100H200V160H190V170H180V180H160V200H140V180H100V200H80V180H60V170H50V160H40V100H50V80H60V70H80Z"/>
-      <path id={id + "leaves"} d="M110 60V50H90V40H80V20H100V30H110V40H120V30H130V20H150V40H140V50H120V60Z"/>
+      <path id={id + "body"} d={bodyPath}/>
+      <path id={id + "leaves"} d={leavesPath}/>
       <linearGradient id={id + "blue"} x1=".31" y1="0" x2=".61" y2="1">
         <stop stopColor="#59e6ff"/><stop offset=".25" stopColor="#209cff"/>
         <stop offset=".61" stopColor="#1645f9"/><stop offset=".86" stopColor="#3022ae"/>
@@ -42,12 +54,7 @@ export function Silicon({ id, sash = false }: { id: string; sash?: boolean }) {
             color={i % 2 ? "#ffdc60" : "#56f6ff"} />)}
       </g>}
       <path fill="#b4faff" d="M60 135H75V140H60ZM155 135H170V140H155Z"/>
-      <g className="loom-gaze">
-        <g className="loom-eyes">
-          <path fill="#091454" d="M80 110H100V140H80ZM130 110H150V140H130Z"/>
-          <path fill="white" d="M80 110H85V115H80ZM130 110H135V115H130Z"/>
-        </g>
-      </g>
+      <SiliconEyes/>
     </g>
   </g>
 }

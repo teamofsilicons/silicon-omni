@@ -4,10 +4,12 @@
   background: none; border: 0; border-radius: 10px; padding: 0;
 }
 .scene-controls :is(a, button):hover { background: var(--fill-2); color: var(--ink); }
-.scene-controls > span {
-  border-radius: 9px; padding: 0 9px; height: 32px; color: #c7c7cd; background: var(--ink);
+.scene-controls > span, .scene-controls a.scene-toggle {
+  display: flex; gap: 5px; border-radius: 9px; padding: 0 9px; height: 32px; color: #c7c7cd; background: var(--ink);
   font-size: 12px; font-variant-numeric: tabular-nums; width: 137px; justify-content: space-between; white-space: nowrap;
 }
+.scene-controls a.scene-toggle:hover { background: #383838; text-decoration: none; color: white; }
+.scene-controls a.scene-toggle[data-original] { background: var(--blue); color: white; }
 .scene-controls b { font-size: 13px; font-weight: 500; color: white; }
 .scene-controls::after { content: ""; height: 16px; border-right: 1px solid var(--border); margin: 0 3px; }
 .edition:has(.scene-controls) .duet-content {
@@ -24,7 +26,7 @@
   .scene-controls { gap: 0; }
 }
 @media (max-width: 383px) {
-  .scene-controls > span { width: auto; }
+  .scene-controls > span, .scene-controls a.scene-toggle { width: auto; }
   .scene-controls b { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
 }
 @media (max-height: 425px) {
