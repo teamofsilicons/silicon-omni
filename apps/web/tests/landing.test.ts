@@ -186,6 +186,19 @@ test("the homepage reveals Focus as a vector and keeps the original Flying Loom 
   assert.doesNotMatch(preview, /data-home=/)
 })
 
+test("Focus keeps the printed dot and tile patterns separate from hover effects", () => {
+  const art = render(HomePage).split('class="duet-art">')[1].split("</div>")[0]
+  for (const shape of ["round", "square"]) {
+    const pattern = art.match(new RegExp('<pattern id="([^"]*' + shape + ')"[^>]*>'))
+    assert.ok(pattern)
+    assert.doesNotMatch(pattern[0], /data-hover/)
+    assert.ok(art.includes('fill="url(#' + pattern[1] + ')"'))
+    assert.ok(art.includes('id="' + pattern[1] + '-cell" width="5" height="5"'))
+  }
+  assert.match(art, /<pattern id="[^"]*face" href="#[^"]*square"/)
+  assert.doesNotMatch(art, /<text\b/)
+})
+
 test("the color exchange follows the same six ribbon outlines as the print", () => {
   const art = render(HomePage).split('class="duet-art">')[1].split("</div>")[0]
   const clip = art.match(/<clipPath [^>]*input"[^>]*>(.*?)<\/clipPath>/)?.[1]
