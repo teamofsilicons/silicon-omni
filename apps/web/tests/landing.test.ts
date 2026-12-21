@@ -25,6 +25,7 @@ import HeroGallery from "../app/preview/heroes/page"
 import { illustrationGallery, allPrints, imagePath, printSets, printSetFor } from "../app/landing/illustrations"
 import { portalFrame } from "../app/landing/illustrations/portal"
 import { crossesFocus } from "../app/landing/illustrations/duet"
+import { bloomFrame, bloomRows } from "../app/landing/illustrations/focusBloom"
 import { bands } from "../app/landing/illustrations/focusInk"
 import { scenes, prisms, sceneLinks, scenePath, sceneSelection } from "../app/landing/illustrations/scenes"
 import PrismGallery from "../app/preview/prisms/page"
@@ -186,17 +187,46 @@ test("the homepage reveals Focus as a vector and keeps the original Flying Loom 
   assert.doesNotMatch(preview, /data-home=/)
 })
 
-test("Focus keeps the printed dot and tile patterns separate from hover effects", () => {
+test("Focus draws whole dots and tiles in the resting SVG, with no repeating texture over the outlines", () => {
   const art = render(HomePage).split('class="duet-art">')[1].split("</div>")[0]
   for (const shape of ["round", "square"]) {
-    const pattern = art.match(new RegExp('<pattern id="([^"]*' + shape + ')"[^>]*>'))
-    assert.ok(pattern)
-    assert.doesNotMatch(pattern[0], /data-hover/)
-    assert.ok(art.includes('fill="url(#' + pattern[1] + ')"'))
-    assert.ok(art.includes('id="' + pattern[1] + '-cell" width="5" height="5"'))
+    const layers = [...art.matchAll(new RegExp('<g class="focus-' + shape + '" stroke-linecap="' + shape + '"[^>]*>(.*?)</g>', "g"))]
+    const ink = layers.map(match => match[1]).join("")
+    assert.ok((ink.match(/M\d+ \d+h\.01/g) ?? []).length > 2000)
+    assert.doesNotMatch(ink, /data-hover/)
   }
-  assert.match(art, /<pattern id="[^"]*face" href="#[^"]*square"/)
-  assert.doesNotMatch(art, /<text\b/)
+  assert.doesNotMatch(art, /<text\b|<pattern (?![^>]*data-hover)/)
+  assert.match(art, /class="focus-unveil" data-hover=""/)
+})
+
+test("the reveal lights each cell once, from the prism out, and reverses with scroll", () => {
+  const rows = bloomRows()
+  assert.deepEqual(rows, bloomRows())
+  const cells = new Map<number, number>()
+  for (const [phase, d] of rows.entries()) {
+    for (const [, x, y, width] of d.matchAll(/M(\d+) (\d+)h(\d+)/g)) {
+      for (let col = Number(x); col < Number(x) + Number(width); col++) {
+        const slot = Number(y) * 240 + col
+        assert.ok(!cells.has(slot))
+        cells.set(slot, phase)
+      }
+    }
+  }
+  assert.equal(cells.size, 240 * 96)
+  const spark = cells.get(53 * 240 + 112)!
+  const face = cells.get(53 * 240 + 192)!
+  const early = bloomFrame(.3)
+  assert.ok(early.cover(spark) < .1 && early.cover(face) > .99)
+  assert.equal(bloomFrame(0).center, 1)
+  assert.equal(bloomFrame(1).center, 0)
+  assert.equal(early.detail, 0)
+  assert.ok(bloomFrame(.85).detail > 0 && bloomFrame(.85).detail < 1)
+  assert.equal(bloomFrame(1).detail, 1)
+  for (const i of rows.keys()) {
+    assert.ok(early.cover(i) >= bloomFrame(.7).cover(i))
+    assert.equal(bloomFrame(1).cover(i), 0)
+    assert.equal(bloomFrame(.3).cover(i), early.cover(i))
+  }
 })
 
 test("the color exchange follows the same six ribbon outlines as the print", () => {

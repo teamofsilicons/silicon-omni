@@ -1,88 +1,139 @@
-// The openings expose the original ink. Accounts uses a five-unit pitch, with
-// round marks on the left and square ones on the right.
-const cell = {
-  round: "M.12 2.5a2.38 2.38 0 1 0 4.76 0a2.38 2.38 0 1 0-4.76 0",
-  square: "M.15.15h4.7v4.7H.15Z",
+// Focus is a server component. Lay the marks out once on the same 240 × 96
+// grid as the Accounts print. Only the color exchange and eyes track the pointer.
+type Point = [number, number]
+type Transform = (x: number, y: number) => Point
+type Ink = string | ((x: number, y: number, grain: number) => string)
+type Plate = {
+  round: Map<string, string>
+  square: Map<string, string>
+  dust: Map<string, string>
+  letters: string[]
+}
+const pitch = 5
+
+// Intersect each row with a single closed outline. These are the absolute
+// commands in focusInk and Silicon, shared with the SVG hover clips.
+function rowsOf(outline: string, transform: Transform) {
+  const tokens = outline.match(/[A-Za-z]|-?\d+(?:\.\d+)?/g)!
+  const rows = new Map<number, number[]>()
+  if (tokens[0] !== "M" || tokens.at(-1) !== "Z") throw new Error("Expected a closed Focus outline")
+  let index = 1, command = "L"
+  const next = () => Number(tokens[index++])
+  let x = next(), y = next()
+  const start = transform(x, y)
+  let last = start
+  function line(point: Point) {
+    const [x0, y0] = last, [x1, y1] = point
+    for (let row = Math.ceil(Math.min(y0, y1) / pitch); row * pitch < Math.max(y0, y1); row++) {
+      if (!rows.has(row)) rows.set(row, [])
+      rows.get(row)!.push((x0 + (x1 - x0) * (row * pitch - y0) / (y1 - y0)) / pitch)
+    }
+    last = point
+  }
+
+  while (index < tokens.length - 1) {
+    if (/[A-Za-z]/.test(tokens[index])) command = tokens[index++]
+    if (command === "C" || command === "Q") {
+      const x0 = x, y0 = y, cx = next(), cy = next()
+      const dx = command === "C" ? next() : cx, dy = command === "C" ? next() : cy
+      x = next()
+      y = next()
+      for (let i = 1; i <= 20; i++) {
+        const t = i / 20, u = 1 - t
+        const at = (a: number, b: number, c: number, d: number) => command === "C"
+          ? u ** 3 * a + 3 * u * t * (u * b + t * c) + t ** 3 * d
+          : u * u * a + 2 * u * t * b + t * t * d
+        line(transform(at(x0, cx, dx, x), at(y0, cy, dy, y)))
+      }
+    } else if (command === "L" || command === "H" || command === "V") {
+      if (command !== "V") x = next()
+      if (command !== "H") y = next()
+      line(transform(x, y))
+    } else {
+      throw new Error("Unsupported Focus outline command " + command)
+    }
+  }
+  line(start)
+  return rows
 }
 
-// A repeat of 25 by 19 cells. Leave the dots alone, lighten +, deepen #,
-// and overprint o with the color of the plate.
-const plate = [
-  "......+.........#......o+",
-  "#....o......#.....+......",
-  ".+.#....o....#......#....",
-  ".......+...+......o...o..",
-  ".o#.......#....+....+....",
-  "...o........o.#...#......",
-  "....+#..........o...+.#..",
-  "....+.#..+.o............o",
-  ".+o..........+#......+...",
-  ".#........o....o#+.....#.",
-  ".....o.#+..+.......o.....",
-  "+........o...............",
-  "...+.......#...+...#...+.",
-  "...o#........+......#....",
-  "o....+.+o.....o..#.o.+...",
-  "..#......#......+.....+.#",
-  "....o.o..+.....#....o#...",
-  "..+....#..o.............+",
-  "............+.....#....o.",
+// A few letters and figures drawn as strokes so the SVG is font-independent.
+const glyphs = [
+  "m-1-1v-.5l1-.5v4m-1 0h2", "m-1-1.7 2 3.4m0-3.4-2 3.4",
+  "m-1.2 2 2.4-4", "m-1.2-1.4 2.4 1.4-2.4 1.4", "m-1.3-.7h2.6m-2.6 1.4h2.6",
+  "m-1-2v2h2m-.5-1v3", "m0-2q-1.2 0-1.2 2t1.2 2 1.2-2-1.2-2m-1 3 2-2",
+  "m-.3-2-.6 4m2-4-.6 4m-2-2.7h3m-3 1.5h3", "m0-1h.1m-.1 2h.1",
+  "m1-1.6q-2.2-1.1-2.2 1.6t2.2 1.6", "m-1 0h2m-1-1v2",
 ]
 
-// Each tone is a single path. The stroke cap sets the shape of its marks.
-function marks(tone: string) {
-  let path = ""
-  plate.forEach((row, y) => {
-    for (let x = 0; x < row.length; x++) {
-      if (row[x] === tone) path += "M" + x + " " + y + "h.01"
+export function tone(colors: string[], light: number, grain: number) {
+  // The occasional jump to the opposite end of the palette gives the bright
+  // squares in the shadows and the deep red pinpoints in the sunlight.
+  const t = grain < .064 ? light * .2 : grain > .95 ? .72 + light * .28 : light + (grain - .5) * .29
+  return colors[Math.round(Math.max(0, Math.min(t, 1)) * (colors.length - 1))]
+}
+
+export function matrix(seed: number, transform: Transform = (x, y) => [x, y]) {
+  const cells = new Map<number, string>()
+  const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296
+  function paint(outline: string, ink: Ink) {
+    for (const [row, xs] of rowsOf(outline, transform)) {
+      xs.sort((a, b) => a - b)
+      for (let i = 0; i < xs.length; i += 2) {
+        for (let col = Math.ceil(xs[i]); col < xs[i + 1]; col++) {
+          cells.set(row * 240 + col, typeof ink === "string" ? ink : ink(col * pitch, row * pitch, random()))
+        }
+      }
     }
-  })
-  return path
+  }
+
+  function print(roundness: (x: number) => number, density = .105): Plate {
+    // A short stroke with a round or square cap produces one whole mark.
+    // Pack all marks of the same color and shape into a single path.
+    const round = new Map<string, string>(), square = new Map<string, string>()
+    const letters = ["", "", "", "", ""]
+    const dust = new Map<string, string>()
+    for (const [slot, color] of cells) {
+      const col = slot % 240, row = Math.floor(slot / 240)
+      const x = col * pitch, y = row * pitch
+      const strokes = random() < roundness(x) ? round : square
+      strokes.set(color, (strokes.get(color) ?? "") + "M" + col + " " + row + "h.01")
+      if (random() < density) {
+        const rgb = parseInt(color.slice(1), 16)
+        const dark = .3 * (rgb >> 16) + .59 * (rgb >> 8 & 255) + .11 * (rgb & 255) < 146
+        const group = (dark ? 0 : 1) + (random() < .35 ? 2 : 0)
+        letters[group] += "M" + x + " " + y + glyphs[Math.floor(random() * glyphs.length)]
+      }
+      if (random() < .19) {
+        const dx = Math.round((random() - .5) * 25), dy = Math.round((random() - .5) * 25)
+        if (!cells.has(slot + dx + dy * 240) && col + dx > 1 && col + dx < 239 && row + dy > 1 && row + dy < 95) {
+          if (random() < .13) {
+            letters[4] += "M" + (x + pitch * dx) + " " + (y + pitch * dy) + glyphs[Math.floor(random() * glyphs.length)]
+          } else {
+            dust.set(color, (dust.get(color) ?? "") + "M" + (col + dx) + " " + (row + dy) + "h.01")
+          }
+        }
+      }
+    }
+    return { round, square, dust, letters }
+  }
+  return { paint, print }
 }
 
-const shadow = marks("#"), highlight = marks("+"), tint = marks("o")
-const shapes = ["round", "square"] as const
-
-export function FocusMatrix({ id }: { id: string }) {
-  return <>
-    {shapes.map(shape =>
-      <pattern key={shape} id={id+shape+"-cell"} width="5" height="5" patternUnits="userSpaceOnUse">
-        <path d={"M0 0H5V5H0Z"+cell[shape]} fillRule="evenodd" fill="#fffef7" opacity=".56"/>
-      </pattern>
-    )}
-    {shapes.map(shape =>
-      <pattern key={shape} id={id+shape} width="125" height="95" patternUnits="userSpaceOnUse">
-        <rect width="125" height="95" fill={"url(#"+id+shape+"-cell)"}/>
-        <g transform="translate(2.5 2.5) scale(5)" strokeLinecap={shape} strokeWidth=".95" fill="none">
-          <path d={shadow} stroke={shape === "round" ? "#410e42" : "#0c207a"} opacity=".46"/>
-          <path d={highlight} stroke="#fffbe1" opacity=".39"/>
-          <path d={tint} stroke={shape === "round" ? "#960c32" : "#0035b3"} opacity=".26"/>
-        </g>
-        {/* Use outlines so the microtype also prints in the standalone SVG. */}
-        <g fill="none" strokeWidth=".74" strokeLinecap="round" strokeLinejoin="round">
-          <path stroke="#fffef2" opacity=".9" d="M16 25.5l3 4m0-4-3 4M27 68l1-2v4m-1 0h2M42 10.5q-1.4 0-1.4 2t1.4 2 1.4-2-1.4-2m-1 3 2-2M67 41l-1 4m3-4-1 4m-2-3h4m-4 2h3M94 72l-3 3M106 16l3 2-3 1.5"/>
-          <path stroke="#142858" opacity=".72" d="M6 41h3m-3 2h3M46 80l3 4m0-4-3 4M76 21h3m-1.5-1.5v3M97 51q-1.3 0-1.3 2t1.3 2 1.3-2-1.3-2"/>
-        </g>
-      </pattern>
-    )}
-    {/* The character has its own local coordinates at 1.72×. */}
-    <pattern id={id+"face"} href={"#"+id+"square"} patternTransform="scale(.6)"/>
-  </>
+function strokes(paths: Map<string, string>) {
+  return Array.from(paths, ([color, d]) => <path key={color} stroke={color} d={d}/>)
 }
 
-export function LooseMarks() {
-  return <g fill="none" strokeLinecap="round">
-    <g strokeWidth="3.5" opacity=".69">
-      <path stroke="#e13249" d="M62 112h.01M82 98h.01M147 107h.01M242 127h.01M317 142h.01M412 138h.01M52 157h.01"/>
-      <path stroke="#ff9627" d="M24 168h.01M38 204h.01M77 227h.01M91 189h.01M527 44h.01M558 33h.01M584 16h.01M763 219h.01"/>
-      <path stroke="#00b499" d="M61 234h.01M31 253h.01M83 271h.01M446 145h.01M492 73h.01M907 61h.01M949 96h.01"/>
-      <path stroke="#4b53ce" d="M86 362h.01M107 374h.01M172 355h.01M268 372h.01M302 363h.01M295 404h.01M347 436h.01M714 431h.01"/>
+export function FocusMatrix({ plate }: { plate: Plate }) {
+  return <g fill="none">
+    <g transform="scale(5)">
+      <g className="focus-detail" strokeLinecap="square" strokeWidth=".44" strokeOpacity=".45">{strokes(plate.dust)}</g>
+      <g className="focus-round" strokeLinecap="round" strokeWidth="1.01">{strokes(plate.round)}</g>
+      <g className="focus-square" strokeLinecap="square" strokeWidth=".965">{strokes(plate.square)}</g>
     </g>
-    <g strokeLinecap="square" strokeWidth="3.3" opacity=".6">
-      <path stroke="#213cc6" d="M24 321h.01M47 279h.01M634 83h.01M681 132h.01M665 153h.01M752 326h.01M800 352h.01M852 191h.01M891 404h.01M1063 425h.01M1116 357h.01M1164 218h.01M1149 199h.01"/>
-      <path stroke="#00bbea" d="M494 55h.01M467 102h.01M625 52h.01M683 151h.01M730 197h.01M782 314h.01M818 218h.01M930 51h.01M1022 64h.01M1097 169h.01M1152 307h.01M1136 352h.01M841 385h.01"/>
+    <g className="focus-detail" strokeWidth=".56" strokeLinecap="round" strokeLinejoin="round">
+      {plate.letters.map((d, i) => d && <path key={i} className={i === 2 || i === 3 ? "focus-type" : undefined}
+        stroke={i === 4 ? "#485078" : i % 2 ? "#16193e" : "#fffbea"} opacity={i >= 2 ? ".5" : ".76"} d={d}/>)}
     </g>
-    <path d="M49 143l3-5m140 222 4 5m0-5-4 5M333 121l-2 6m5-6-2 6m-4-4h7m-7 2h6M620 24l1-1v6m-2 0h4M695 172l4 3-4 2M852 364h5m-5 3h5M1048 90l3 5m0-5-3 5M1146 330q-2 0-2 3t2 3 2-3-2-3m-2 5 4-4"
-      stroke="#233883" strokeWidth="1.1" opacity=".48"/>
   </g>
 }

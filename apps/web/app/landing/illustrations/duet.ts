@@ -1,3 +1,5 @@
+import { bindFocusBloom } from "./focusBloom"
+
 // A quick sweep can cross the focal point between two animation frames.
 export function crossesFocus(previous: { x: number; y: number } | undefined, point: { x: number; y: number }) {
   const x = point.x - 558, y = point.y - 267
@@ -9,6 +11,8 @@ export function crossesFocus(previous: { x: number; y: number } | undefined, poi
 export function bindDuet(art: HTMLElement, signal: AbortSignal) {
   const gaze = art.querySelector<SVGGElement>(".loom-gaze")!
   const focus = art.querySelector<SVGSVGElement>('svg[data-scene="focus"]')
+  const layer = focus?.querySelector<SVGGElement>(".focus-unveil")
+  const bloom = layer && bindFocusBloom(art, layer, signal)
   const rings = art.querySelectorAll<SVGCircleElement>(".focus-brush circle")
   const glint = art.querySelector<SVGPathElement>(".focus-glint")
   let previous: DOMPoint | undefined
@@ -82,11 +86,15 @@ export function bindDuet(art: HTMLElement, signal: AbortSignal) {
   window.addEventListener("blur", reset, { signal })
   signal.addEventListener("abort", reset, { once: true })
 
+  let last = -1
   return (progress: number) => {
+    if (progress === last) return
+    last = progress
     const live = progress === 1
     if (!live && art.hasAttribute("data-live")) reset()
     art.toggleAttribute("data-live", live)
-    if (progress < 0) art.style.removeProperty("--bloom")
+    if (bloom) bloom(progress)
+    else if (progress < 0) art.style.removeProperty("--bloom")
     else art.style.setProperty("--bloom", String(progress))
   }
 }

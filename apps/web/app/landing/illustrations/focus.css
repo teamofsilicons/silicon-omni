@@ -3,14 +3,24 @@
 .duet-art > [data-scene="focus"] { pointer-events: none; }
 
 @media screen and (prefers-reduced-motion: no-preference) {
+  /* Start on the spark at (558, 267), then settle on the whole 1200 × 480 print. */
+  .duet-art > [data-scene="focus"] {
+    translate: calc(3.5% * var(--focus-center, 0)) calc(-5.625% * var(--focus-center, 0));
+  }
+  .duet-art .focus-detail { opacity: var(--focus-detail, 1); }
+  .duet-art .focus-round { stroke-width: calc(.9 + .11 * var(--focus-detail, 1)); }
+  .duet-art .focus-square { stroke-width: calc(.9 + .065 * var(--focus-detail, 1)); }
   .duet-art[data-live] .focus-brush { transition: opacity 150ms ease-out; }
   .duet-art[data-live][data-pointing] .focus-brush { opacity: 1; transition: none; }
   .duet-art[data-live][data-pointing] .loom-gaze { transition: none; }
   .duet-art[data-live] .focus-light { opacity: .86; }
   .duet-art[data-live] .focus-light path { animation: prism-beam 3.3s linear infinite; }
-  .duet-art[data-live] .focus-flare { animation: prism-glow 2s ease-in-out infinite alternate; }
+  .duet-art[data-live] .focus-flare { transform-origin: 558px 267px; animation: prism-glow 2s ease-in-out infinite alternate; }
+  .duet-art[data-live] .focus-type { animation: prism-type 2.3s ease-in-out infinite alternate; }
+  .duet-art[data-live] .focus-type:nth-child(even) { animation-delay: -2.3s; }
   .duet-art[data-live] .focus-silicon { animation: prism-drift 3s ease-in-out infinite alternate; }
   @keyframes prism-beam { to { stroke-dashoffset: -100; } }
+  @keyframes prism-type { from { opacity: .15; } to { opacity: .88; } }
   @keyframes prism-glow { from { transform: scale(.94); } to { transform: scale(1.04); } }
   @keyframes prism-drift { from { transform: translateY(-4px); } to { transform: translateY(4px); } }
 }
