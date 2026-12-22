@@ -61,8 +61,8 @@ const stories: Record<ReadingStyle, Phrase[]> = {
 }
 
 export const initial = { inline: 2, lens: 0, dial: 3, current: 1, ask: 1 }
-export const guide = "https://omni.teamofsilicons.com/docs"
-export const question = "How could we use Silicon Omni with my subscriptions?"
+export const guide = "https://omni.teamofsilicons.com/"
+export const question = "How could we use Silicon Omni?"
 
 export function storyFor(style: ReadingStyle) {
   let count = 0

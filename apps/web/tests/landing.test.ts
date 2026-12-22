@@ -409,6 +409,7 @@ test("the homepage header offers the agent prompt directly with a selectable fal
   assert.match(header, /href="#get-started"/)
   assert.match(header, /href="#dial-request".*Ask your agent/)
   assert.doesNotMatch(header, />For agents</)
+  assert.equal(question + " " + guide, "How could we use Silicon Omni? https://omni.teamofsilicons.com/")
   assert.ok(header.includes(question + " <span>" + guide + "</span>"))
 })
 
