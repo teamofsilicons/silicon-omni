@@ -2,16 +2,16 @@ import { useId } from "react"
 import { bodyPath, SiliconEyes } from "./Silicon"
 import { FocusMatrix } from "./FocusMatrix"
 import { bands, beam, depth, front, leaves, pose, side } from "./focusInk"
-import { crystal, spectrum, sprout, star } from "./focusPlates"
+import { crystal, spectrum, sprout } from "./focusPlates"
 import { sceneSelection } from "./scenes"
 import "./focus.css"
 
-const glass = crystal(), rays = spectrum(), flare = star(), silicon = sprout()
+const glass = crystal(), rays = spectrum(), silicon = sprout()
 
 function Screens({ id }: { id: string }) {
   return <defs>
     <clipPath id={id+"input"} data-hover="">
-      {bands.map(band => <path key={band.ink} d={band.shape}/>)}
+      {bands.map(band => <path key={band.shape} d={band.shape}/>)}
     </clipPath>
     <clipPath id={id+"glass"} data-hover="">
       <path d={front}/><path d={side}/><path d={beam}/>
@@ -37,45 +37,16 @@ function Exchange({ id, clip, color }: { id: string; clip: string; color: string
   </g>
 }
 
-// Thin washes of ink soften the spaces between marks without a blur filter.
-function Wash({ d, color }: { d: string; color: string }) {
-  return <g className="focus-detail" strokeLinejoin="round" stroke={color}>
-    <path d={d} fill={color} opacity=".04" strokeWidth="7"/>
-    <path d={d} fill={color} opacity=".075" strokeWidth="4"/>
-    <path d={d} fill={color} opacity=".14" stroke="none"/>
-  </g>
-}
-
 export function FocusArt() {
   const id = useId()
-  // Keep the prism's spark (558, 267) on the page centerline.
-  return <svg className="silicon-art" viewBox="-42 0 1200 480" data-scene="focus" role="img"
+  return <svg className="silicon-art" viewBox="0 0 1200 480" data-scene="focus" role="img"
     focusable="false" aria-label={sceneSelection("focus").alt}>
     <Screens id={id}/>
-    <Wash d={front} color="#419fd8"/>
-    <Wash d={side} color="#433add"/>
-    <Wash d={beam} color="#ffaf23"/>
     <FocusMatrix plate={glass}/>
-    <Exchange id={id} clip="glass" color="red"/>
-    {bands.map(band => <Wash key={band.ink} d={band.shape} color={band.ink}/>)}
+    <Exchange id={id} clip="glass" color="blue"/>
     <FocusMatrix plate={rays}/>
     <Exchange id={id} clip="input" color="blue"/>
-    <g className="focus-light" opacity="0" fill="none" strokeLinecap="round" strokeWidth="4.4" stroke="#fffdf4">
-      {bands.map((band,i) => <path key={band.ink} d={band.spine} pathLength="100" strokeDasharray=".1 .95 .1 .95 .1 .95 .1 100"
-        strokeDashoffset="6" style={{ animationDelay: -i * .55 + "s" }}/>)}
-    </g>
-    <g className="focus-flare">
-      <path d="M548 251L568 251 578 269 563 285 544 280 537 264Z" fill="#fffef5"/>
-      <FocusMatrix plate={flare}/>
-    </g>
-    <path data-hover="" className="focus-glint" opacity="0" fill="white" stroke="#ff912e" strokeWidth="1.6"
-      d="M558 243L563 262 582 267 563 272 558 291 553 272 534 267 553 262Z"/>
     <g className="focus-silicon">
-      <g transform={pose}>
-        <Wash d={depth} color="#161665"/>
-        <Wash d={bodyPath} color="#1461e3"/>
-        <Wash d={leaves.join("")} color="#00695e"/>
-      </g>
       <FocusMatrix plate={silicon}/>
       <Exchange id={id} clip="body" color="red"/>
       <g transform={pose}><SiliconEyes/></g>

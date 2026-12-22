@@ -12,7 +12,7 @@ export function bloomRows() {
     let last = -1, start = 0
     for (let col = 0; col <= 240; col++) {
       const grain = (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296
-      const radius = Math.hypot((col * 5 - 558) * .78, row * 5 - 267) / 530
+      const radius = Math.hypot((col * 5 - 600) * .82, row * 5 - 240) / 466
       const phase = Math.round((radius + .16 * grain) / step)
       if (phase === last && col < 240) continue
       if (last >= 0) paths[last] = (paths[last] ?? "") + "M" + start + " " + row + "h" + (col - start)

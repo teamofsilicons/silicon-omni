@@ -67,8 +67,6 @@ export function bindPortal(track: HTMLElement, story: HTMLElement) {
     offset = Math.min(0, origin)
     travel = Math.max(1, track.offsetHeight - window.innerHeight + offset)
     lift = (content.offsetHeight - art.offsetHeight) / 2 - parseFloat(getComputedStyle(content).paddingBottom)
-    // The focal point sits 27 units below the midpoint of the 480-unit print.
-    if (focus) lift += art.offsetHeight * (27 / 480)
     last = -1
     if (anchored) window.scrollTo(0, origin - offset + travel)
     return Math.max(window.innerHeight * .1, origin - window.innerHeight * .12)

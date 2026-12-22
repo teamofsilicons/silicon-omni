@@ -24,7 +24,6 @@ import ReadingPage, { generateStaticParams as readingParams, generateMetadata as
 import HeroGallery from "../app/preview/heroes/page"
 import { illustrationGallery, allPrints, imagePath, printSets, printSetFor } from "../app/landing/illustrations"
 import { portalFrame } from "../app/landing/illustrations/portal"
-import { crossesFocus } from "../app/landing/illustrations/duet"
 import { bloomFrame, bloomRows } from "../app/landing/illustrations/focusBloom"
 import { shimmerFrame, shimmerMarks } from "../app/landing/illustrations/focusShimmer"
 import { bands } from "../app/landing/illustrations/focusInk"
@@ -173,10 +172,10 @@ test("the homepage reveals Focus as a vector and keeps the original Flying Loom 
   assert.match(home, /Build with the models.*you already pay for\..*Silicon Omni SDK routes requests from your agents and apps across your AI subscriptions\./)
   const art = home.split('class="duet-art">')[1].split("</div>")[0]
   assert.match(art, /<svg class="silicon-art".*data-scene="focus".*role="img".*aria-label="Six ribbons of color/)
-  assert.match(art, /class="focus-light".*class="focus-flare".*class="focus-silicon".*class="loom-eyes"/)
+  assert.match(art, /class="focus-silicon".*class="loom-eyes"/)
   assert.doesNotMatch(art, /<(mask|filter)\b/)
   assert.equal(art.match(/class="focus-brush" opacity="0" clip-path=/g)?.length, 3)
-  assert.match(art, /class="focus-glint"[^>]*opacity="0"/)
+  assert.doesNotMatch(art, /focus-light|focus-flare|focus-glint|stroke-dasharray/)
   assert.doesNotMatch(art, /loom-frame|loom-stitch|<foreignObject/)
   assert.doesNotMatch(art, /<(img|image|canvas)\b|data:image|\.webp|\.png/)
   assert.equal(home.match(/<path style="--i:/g)?.length, 8)
@@ -200,12 +199,18 @@ test("Focus draws whole dots and tiles in the resting SVG, with no repeating tex
   assert.match(art, /class="focus-unveil" data-hover=""/)
 })
 
-test("Focus centers the prism spark in the resting artwork", () => {
+test("the six ribbons meet at the center of the print", () => {
   const art = render(HomePage).split('class="duet-art">')[1].split("</div>")[0]
   const box = art.match(/viewBox="([^"]+)" data-scene="focus"/)
   assert.ok(box)
-  const [left, , width] = box[1].split(" ").map(Number)
-  assert.equal(left + width / 2, 558)
+  const [left, top, width, height] = box[1].split(" ").map(Number)
+  for (const band of bands) {
+    const join = band.shape.match(/L(\d+) (\d+)V(\d+)/)
+    assert.ok(join)
+    const [, x, y1, y2] = join.map(Number)
+    assert.equal(x, left + width / 2)
+    assert.ok(y1 < y2 && Math.abs((y1 + y2) / 2 - (top + height / 2)) < 16)
+  }
 })
 
 test("the idle shimmer changes both cells and symbols independently of the pointer", () => {
@@ -240,10 +245,10 @@ test("the reveal lights each cell once, from the prism out, and reverses with sc
     }
   }
   assert.equal(cells.size, 240 * 96)
-  const spark = cells.get(53 * 240 + 112)!
-  const face = cells.get(53 * 240 + 192)!
+  const center = cells.get(48 * 240 + 120)!
+  const face = cells.get(48 * 240 + 185)!
   const early = bloomFrame(.3)
-  assert.ok(early.cover(spark) < .1 && early.cover(face) > .99)
+  assert.ok(early.cover(center) < .1 && early.cover(face) > .99)
   assert.equal(early.detail, 0)
   assert.ok(bloomFrame(.85).detail > 0 && bloomFrame(.85).detail < 1)
   assert.equal(bloomFrame(1).detail, 1)
@@ -258,21 +263,16 @@ test("the color exchange follows the same six ribbon outlines as the print", () 
   const art = render(HomePage).split('class="duet-art">')[1].split("</div>")[0]
   const clip = art.match(/<clipPath [^>]*input"[^>]*>(.*?)<\/clipPath>/)?.[1]
   assert.equal(bands.length, 6)
-  for (const band of bands) {
-    assert.ok(clip?.includes('d="' + band.shape + '"'))
-    assert.ok(art.includes('d="' + band.shape + '" fill="' + band.ink + '"'))
-  }
+  assert.ok(clip)
+  assert.deepEqual([...clip.matchAll(/ d="([^"]+)"/g)].map(m => m[1]), bands.map(band => band.shape))
 })
 
-test("a fast sweep across the focal point triggers one glint even if the pointer skips the center", () => {
-  const left = { x: 300, y: 210 }, right = { x: 912, y: 315 }, center = { x: 558, y: 267 }
-  assert.equal(crossesFocus(left, right), true)
-  assert.equal(crossesFocus(right, left), true)
-  assert.equal(crossesFocus(undefined, center), true)
-  assert.equal(crossesFocus(center, center), false)
-  assert.equal(crossesFocus(center, right), false)
-  assert.equal(crossesFocus(undefined, right), false)
-  assert.equal(crossesFocus(left, { x: 920, y: 36 }), false)
+test("the soft edges reuse the ink paths and remain self-contained in a static export", () => {
+  const art = render(HomePage).split('class="duet-art">')[1].split("</div>")[0]
+  const ink = new Set([...art.matchAll(/<g id="([^"]+)"><path stroke=/g)].map(m => m[1]))
+  const edges = [...art.matchAll(/<use href="#([^"]+)"/g)].map(m => m[1])
+  assert.ok(edges.length > 0)
+  assert.deepEqual(new Set(edges), ink)
 })
 
 for (const group of [

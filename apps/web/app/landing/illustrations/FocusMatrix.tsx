@@ -1,3 +1,4 @@
+import { useId } from "react"
 import { glyphs } from "./focusShimmer"
 
 // Focus is a server component. Lay the marks out once on the same 240 × 96
@@ -81,7 +82,8 @@ export function matrix(seed: number, transform: Transform = (x, y) => [x, y]) {
     }
   }
 
-  function print(roundness: (x: number) => number, density = .073): Plate {
+  function print(roundness: (x: number) => number): Plate {
+    const density = .073
     // A short stroke with a round or square cap produces one whole mark.
     // Pack all marks of the same color and shape into a single path.
     const round = new Map<string, string>(), square = new Map<string, string>()
@@ -94,14 +96,14 @@ export function matrix(seed: number, transform: Transform = (x, y) => [x, y]) {
       const strokes = random() < roundness(x) ? round : square
       strokes.set(color, (strokes.get(color) ?? "") + "M" + col + " " + row + "h.01")
       const detail = random()
-      if (density && detail < density + .115) {
+      if (detail < density + .115) {
         const rgb = parseInt(color.slice(1), 16)
         const light = .3 * (rgb >> 16) + .59 * (rgb >> 8 & 255) + .11 * (rgb & 255)
         const group = light < 146 ? 0 : 1
-        if (detail < density) letters[group] += "M" + x + " " + y + glyphs[Math.floor(random() * glyphs.length)]
+        if (detail < density && light < 232) letters[group] += "M" + x + " " + y + glyphs[Math.floor(random() * glyphs.length)]
         else if (light < 215) shimmer[group].push(slot)
       }
-      if (random() < .19) {
+      if (random() < .145) {
         const dx = Math.round((random() - .5) * 25), dy = Math.round((random() - .5) * 25)
         if (!cells.has(slot + dx + dy * 240) && col + dx > 1 && col + dx < 239 && row + dy > 1 && row + dy < 95) {
           if (random() < .13) {
@@ -122,11 +124,24 @@ function strokes(paths: Map<string, string>) {
 }
 
 export function FocusMatrix({ plate }: { plate: Plate }) {
+  const id = useId()
+  const dots = id + "dots", tiles = id + "tiles"
   return <g fill="none">
     <g transform="scale(5)">
-      <g className="focus-detail" strokeLinecap="square" strokeWidth=".44" strokeOpacity=".45">{strokes(plate.dust)}</g>
-      <g className="focus-round" strokeLinecap="round" strokeWidth="1.01">{strokes(plate.round)}</g>
-      <g className="focus-square" strokeLinecap="square" strokeWidth=".965">{strokes(plate.square)}</g>
+      <g className="focus-detail" strokeLinecap="square" strokeWidth=".44" strokeOpacity=".38">{strokes(plate.dust)}</g>
+      {/* Tint the paper around the dots with their own ink, including along the edges. */}
+      <g className="focus-detail" strokeLinecap="round">
+        {[dots, tiles].map(key => <g key={key}>
+          <use href={"#" + key} strokeWidth="2.55" opacity=".045"/>
+          <use href={"#" + key} strokeWidth="1.6" opacity=".14"/>
+        </g>)}
+      </g>
+      <g className="focus-round" strokeLinecap="round" strokeWidth="1.01">
+        <g id={dots}>{strokes(plate.round)}</g>
+      </g>
+      <g className="focus-square" strokeLinecap="square" strokeWidth=".965">
+        <g id={tiles}>{strokes(plate.square)}</g>
+      </g>
     </g>
     <g className="focus-detail" strokeWidth=".56" strokeLinecap="round" strokeLinejoin="round">
       {plate.letters.map((d, i) => d && <path key={i} stroke={["#fffbea", "#16193e", "#485078"][i]}

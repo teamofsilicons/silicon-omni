@@ -1,7 +1,16 @@
-.duet-art:has(> [data-scene="focus"]) {
-  width: min(2 * var(--art-height), clamp(27rem, 60vw, 56rem));
-  height: auto;
+/* The outside eighth of each side is paper, so the print can bleed on phones. */
+.duet-content:has([data-scene="focus"]) {
+  --art-height: min(46vw, 40svh * var(--picture-scale));
+  --large: calc(clamp(36px, min(6.35vw, 8.4svh), 88px) * var(--text-scale));
 }
+.duet-content:has([data-scene="focus"]) .duet-copy p { max-width: 25em; letter-spacing: -.01em; }
+@media (height < 36rem) {
+  .duet-content:has([data-scene="focus"]) { --art-height: min(43vw, 38svh); }
+}
+@media (height < 23rem) {
+  .duet-content:has([data-scene="focus"]) { --art-height: 30svh; }
+}
+
 /* One hit area, including the gaps between the ribbons. */
 .duet-art > [data-scene="focus"] { pointer-events: none; }
 .duet-art:not([data-live]) [data-cells] { display: none; }
@@ -13,8 +22,4 @@
   .duet-art[data-live] .focus-brush { transition: opacity 150ms ease-out; }
   .duet-art[data-live][data-pointing] .focus-brush { opacity: 1; transition: none; }
   .duet-art[data-live][data-pointing] .loom-gaze { transition: none; }
-  .duet-art[data-live] .focus-light { transition: opacity 180ms ease; }
-  .duet-art[data-live][data-pointing] .focus-light { opacity: .65; }
-  .duet-art[data-live][data-pointing] .focus-light path { animation: prism-beam 3.3s linear infinite; }
-  @keyframes prism-beam { to { stroke-dashoffset: -100; } }
 }
