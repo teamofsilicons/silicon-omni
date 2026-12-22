@@ -12,6 +12,7 @@ export function AskAction() {
   const message = question + " " + guide
   return <div className="ask-action" data-place={where}>
     <span id="dial-request" tabIndex={-1}>{question}{" "}<span>{guide}</span></span>
-    <Copy compact={where === "header"} target="dial-request" text={message} label="Ask your agent" title={"Copy to paste in your agent’s chat — " + message} />
+    <Copy compact={where === "header"} target="dial-request" text={message}
+      label="Ask your agent" copiedLabel="Prompt copied" title={"Copy to paste in your agent’s chat — " + message} />
   </div>
 }

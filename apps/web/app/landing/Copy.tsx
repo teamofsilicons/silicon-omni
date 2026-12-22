@@ -4,9 +4,10 @@ import { ButtonLink } from "@teamofsilicons/silicon-ui/button-link"
 import { Check, CopySimple } from "@phosphor-icons/react"
 import { useEffect, useRef, useState } from "react"
 
-export function Copy({ text, label = "Copy", name, target, title, compact }: {
+export function Copy({ text, label = "Copy", copiedLabel = "Copied", name, target, title, compact }: {
   text: string
   label?: string
+  copiedLabel?: string
   name?: string
   compact?: boolean
   title?: string
@@ -22,7 +23,7 @@ export function Copy({ text, label = "Copy", name, target, title, compact }: {
     clearTimeout(timer.current)
     try {
       await navigator.clipboard.writeText(text)
-      setResult("Copied")
+      setResult(copiedLabel)
     } catch {
       const el = document.getElementById(target)
       if (el) {
@@ -48,7 +49,9 @@ export function Copy({ text, label = "Copy", name, target, title, compact }: {
     aria-label={name}
     title={title}
   >
-    {result === "Copied" ? <Check size={16} weight="bold" aria-hidden /> : <CopySimple size={16} aria-hidden />}
-    <span className="copy-label" data-label={label}><span aria-live="polite">{result || label}</span></span>
+    {result === copiedLabel ? <Check size={16} weight="bold" aria-hidden /> : <CopySimple size={16} aria-hidden />}
+    <span className="copy-label" data-label={label} data-copied={compact ? copiedLabel : undefined}>
+      <span aria-live="polite">{result || label}</span>
+    </span>
   </ButtonLink>
 }
