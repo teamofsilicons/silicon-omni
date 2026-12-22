@@ -18,7 +18,7 @@ export function SceneGrid({ group = "scenes" }: { group?: keyof typeof collectio
         : group === "prints" ? <>Orchestra <span>&amp; river.</span></>
         : group === "prisms" ? <>Prism, <span>five ways.</span></> : <>Five ways to power <span>a Silicon.</span></>}</h1>
       {group === "prints" || group === "encore"
-        ? <p>Open a scene, then tap a character to ripple the dots.{" "}
+        ? <p>{group === "encore" ? <>Open <Link href={scenePath("strings")}>Strings</Link> and tap the conductor.</> : "Open a scene to preview the homepage."}{" "}
             <span className="scene-shortcuts">Use <kbd>←</kbd>&nbsp;<kbd>→</kbd> to switch and <kbd>Shift + H</kbd> to hide the controls. </span>
             {group === "prints" ? <Link href={encoreGallery}>The bird orchestra ↗</Link> : <Link href={printGallery}>Orchestra &amp; river ↗</Link>}
           </p>

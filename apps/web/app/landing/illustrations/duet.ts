@@ -1,13 +1,13 @@
 import { bindFocusBloom } from "./focusBloom"
 import { bindFocusShimmer } from "./focusShimmer"
-import { bindPixelRipple } from "./pixelRipple"
+import { bindStrings } from "./stringsMotion"
 
 export function bindDuet(art: HTMLElement, signal: AbortSignal) {
   const focus = art.querySelector<SVGSVGElement>('svg[data-matrix]')
   const layer = focus?.querySelector<SVGGElement>(".focus-unveil")
   const bloom = layer && bindFocusBloom(art, layer, signal)
   const shimmer = focus && bindFocusShimmer(focus, signal)
-  const ripple = focus && bindPixelRipple(art, focus, signal)
+  const strings = focus?.dataset.scene === "strings" ? bindStrings(art, focus, signal) : undefined
   const rings = art.querySelectorAll<SVGCircleElement>(".focus-brush circle")
   let frame = 0, release = 0
   let clientX = 0, clientY = 0
@@ -42,7 +42,7 @@ export function bindDuet(art: HTMLElement, signal: AbortSignal) {
 
   if (focus) {
     art.addEventListener("pointermove", follow, { signal })
-    art.addEventListener("pointerdown", follow, { signal })
+    if (!strings) art.addEventListener("pointerdown", follow, { signal })
     art.addEventListener("pointerleave", event => {
       if (!event.isPrimary) return
       if (event.pointerType === "touch") release = window.setTimeout(rest, 180)
@@ -57,7 +57,7 @@ export function bindDuet(art: HTMLElement, signal: AbortSignal) {
   return (progress: number) => {
     if (progress === last) return
     const live = progress === 1
-    if (live !== (last === 1)) ripple?.(live)
+    if (live !== (last === 1)) strings?.(live)
     last = progress
     if (!live && art.hasAttribute("data-live")) rest()
     art.toggleAttribute("data-live", live)

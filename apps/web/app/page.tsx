@@ -1,7 +1,7 @@
 import type { Metadata } from "next"
 import { HomeEdition } from "./landing/Edition"
 import { PageContent } from "./landing/PageContent"
-import { FocusArt } from "./landing/illustrations/FocusArt"
+import { PrintArt } from "./landing/illustrations/PrintArt"
 import { IllustratedHero } from "./landing/illustrations/IllustratedHero"
 import { Passage } from "./landing/passage/Passage"
 
@@ -17,7 +17,7 @@ export const metadata: Metadata = {
 export default function HomePage() {
   return <HomeEdition>
     <PageContent footer={false}>
-      <Passage hero={<IllustratedHero><FocusArt /></IllustratedHero>} endAtHero />
+      <Passage hero={<IllustratedHero><PrintArt scene="strings" /></IllustratedHero>} endAtHero />
     </PageContent>
   </HomeEdition>
 }

@@ -18,10 +18,6 @@ export function Exchange({ id, clip, color }: { id: string; clip: string; color:
   </g>
 }
 
-export function Ripple() {
-  return <g className="pixel-ripple" data-hover="" fill="none" strokeWidth=".94" transform="scale(5)"/>
-}
-
 export function Unveil() {
   return <g className="focus-unveil" data-hover="" fill="none" stroke="white" shapeRendering="crispEdges"
       transform="translate(-2.5 0) scale(5)"/>

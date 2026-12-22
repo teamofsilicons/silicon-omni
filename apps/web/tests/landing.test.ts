@@ -26,7 +26,8 @@ import { illustrationGallery, allPrints, imagePath, printSets, printSetFor } fro
 import { portalFrame } from "../app/landing/illustrations/portal"
 import { bloomFrame, bloomRows } from "../app/landing/illustrations/focusBloom"
 import { shimmerFrame, shimmerMarks } from "../app/landing/illustrations/focusShimmer"
-import { indexMarks, rippleBands } from "../app/landing/illustrations/pixelRipple"
+import { pluck, sectionAt } from "../app/landing/illustrations/stringsMotion"
+import { FocusArt } from "../app/landing/illustrations/FocusArt"
 import { bands } from "../app/landing/illustrations/focusInk"
 import { crystal, sprout } from "../app/landing/illustrations/focusPlates"
 import { scenes, prisms, prints, encore, sceneLinks, scenePath, sceneSelection } from "../app/landing/illustrations/scenes"
@@ -168,7 +169,7 @@ test("the five preview routes render distinct, complete stories", () => {
   assert.ok(existsSync("public/landing/silicon.svg"))
 })
 
-test("the homepage reveals Focus as a vector and keeps the original Flying Loom preview", async () => {
+test("the homepage reveals Strings as a vector and keeps the original Flying Loom preview", async () => {
   const home = render(HomePage)
   assert.match(home, /data-home="true"/)
   assert.match(home, /--text-scale:1;--picture-scale:1\.2;--spacing:1/)
@@ -177,10 +178,13 @@ test("the homepage reveals Focus as a vector and keeps the original Flying Loom 
   assert.doesNotMatch(home, /passage-session|passage-notes|<footer/)
   assert.match(home, /Build with the models.*you already pay for\..*Silicon Omni SDK routes requests from your agents and apps across your AI subscriptions\./)
   const art = home.split('class="duet-art">')[1].split("</div>")[0]
-  assert.match(art, /<svg class="silicon-art".*data-scene="focus".*role="img".*aria-label="Six bands of color/)
-  assert.match(art, /class="focus-silicon".*class="loom-eyes"/)
+  assert.match(art, /<svg class="silicon-art".*data-scene="strings".*role="img".*aria-label="A little bird sings/)
+  assert.match(art, /class="loom-eyes"/)
+  assert.doesNotMatch(art, /pixel-ripple|loom-gaze|data-cue/)
+  assert.deepEqual([...art.matchAll(/data-part="(\w+)"/g)].map(m => m[1]),
+    ["harp", "finch", "bow", "baton", "rose", "teal", "blue", "violet"])
   assert.doesNotMatch(art, /<(mask|filter)\b/)
-  assert.equal(art.match(/class="focus-brush" opacity="0" clip-path=/g)?.length, 3)
+  assert.equal(art.match(/class="focus-brush" opacity="0" clip-path=/g)?.length, 2)
   assert.doesNotMatch(art, /focus-light|focus-flare|focus-glint|stroke-dasharray/)
   assert.doesNotMatch(art, /loom-frame|loom-stitch|<foreignObject/)
   assert.doesNotMatch(art, /<(img|image|canvas)\b|data:image|\.webp|\.png/)
@@ -193,7 +197,7 @@ test("the homepage reveals Focus as a vector and keeps the original Flying Loom 
   assert.doesNotMatch(preview, /data-home=/)
 })
 
-test("Focus draws whole dots and tiles in the resting SVG, with no repeating texture over the outlines", () => {
+test("Strings draws whole dots and tiles in the resting SVG, with no repeating texture over the outlines", () => {
   const art = render(HomePage).split('class="duet-art">')[1].split("</div>")[0]
   for (const shape of ["round", "square"]) {
     const layers = [...art.matchAll(new RegExp('<g class="focus-' + shape + '" stroke-linecap="' + shape + '"[^>]*>(.*?)</g>', "g"))]
@@ -206,7 +210,9 @@ test("Focus draws whole dots and tiles in the resting SVG, with no repeating tex
 })
 
 test("the six bands meet at the center of the print", () => {
-  const art = render(HomePage).split('class="duet-art">')[1].split("</div>")[0]
+  const art = render(FocusArt)
+  assert.match(art, /class="focus-silicon".*class="loom-eyes"/)
+  assert.equal(art.match(/class="focus-brush" opacity="0" clip-path=/g)?.length, 3)
   const box = art.match(/viewBox="([^"]+)" data-scene="focus"/)
   assert.ok(box)
   const [left, top, width, height] = box[1].split(" ").map(Number)
@@ -234,7 +240,7 @@ test("the refracted light fades before it touches the Silicon", () => {
 test("the idle shimmer changes both cells and symbols independently of the pointer", () => {
   const art = render(HomePage).split('class="duet-art">')[1].split("</div>")[0]
   const layers = [...art.matchAll(/<g data-hover="" data-cells="([^"]+)"/g)]
-  assert.equal(layers.length, 6) // Light and dark ink on the prism, ribbons and Silicon.
+  assert.equal(layers.length, 2) // Light and dark ink on the fixed part of the print.
   for (const [, cells] of layers) {
     const slots = cells.split(" ").map(Number)
     assert.ok(slots.every(slot => Number.isInteger(slot) && slot >= 0 && slot < 240 * 96))
@@ -249,7 +255,7 @@ test("the idle shimmer changes both cells and symbols independently of the point
   }
 })
 
-test("the reveal lights each cell once, from the prism out, and reverses with scroll", () => {
+test("the reveal lights each cell once, from the center out, and reverses with scroll", () => {
   const rows = bloomRows()
   assert.deepEqual(rows, bloomRows())
   const cells = new Map<number, number>()
@@ -278,7 +284,7 @@ test("the reveal lights each cell once, from the prism out, and reverses with sc
 })
 
 test("the color exchange follows the same six band outlines as the print", () => {
-  const art = render(HomePage).split('class="duet-art">')[1].split("</div>")[0]
+  const art = render(FocusArt)
   const clip = art.match(/<clipPath [^>]*input"[^>]*>(.*?)<\/clipPath>/)?.[1]
   assert.equal(bands.length, 6)
   assert.ok(clip)
@@ -293,15 +299,17 @@ test("the soft edges reuse the ink paths and remain self-contained in a static e
   assert.deepEqual(new Set(edges), ink)
 })
 
-test("the ripple lights only printed marks, with their own shape and contrasting ink", () => {
-  const cells = new Uint8Array(240 * 96)
-  indexMarks(cells, "M0 0h.01M1 0h.01M29 0h.01", "#12234e", false)
-  indexMarks(cells, "M4 0h.01M239 0h.01", "#fff3bc", true)
-  const bands = rippleBands(cells, 0, 0)
-  assert.equal(bands[0][0], "M0 0h.01M1 0h.01")
-  assert.equal(bands[2][3], "M4 0h.01")
-  assert.equal(bands.flat().join(""), "M0 0h.01M1 0h.01M4 0h.01")
-  assert.deepEqual(rippleBands(cells, 15, 0), [])
+test("the three players have distinct targets and the harp strings stay anchored", () => {
+  assert.equal(sectionAt(340, 116), "harp")
+  assert.equal(sectionAt(450, 91), "conductor")
+  assert.equal(sectionAt(592, 245), "conductor")
+  assert.equal(sectionAt(932, 294), "cello")
+  assert.equal(sectionAt(1190, 205), undefined)
+  const frames = pluck({ x: 202, y: 115 }, { x: 196, y: 375 })
+  assert.equal(frames[0], "M202 115Q199 245 196 375")
+  assert.ok(frames.every(d => d.startsWith("M202 115Q") && d.endsWith(" 245 196 375")))
+  assert.notEqual(frames[1], frames[0])
+  assert.equal(frames.at(-1), frames[0])
 })
 
 for (const group of [
@@ -329,7 +337,7 @@ for (const group of [
       const svg = html.split('class="duet-art">')[1].split("</div>")[0]
       assert.ok(svg.includes('data-scene="' + id + '"') && svg.includes(alt))
       assert.match(svg, /class="loom-eyes"/)
-      if (svg.includes("data-matrix")) assert.match(svg, /class="pixel-ripple" data-hover=""/)
+      assert.doesNotMatch(svg, /pixel-ripple/)
       assert.doesNotMatch(svg, /<(img|image|canvas|foreignObject)\b|data:|href="[^#]|url\([^#]/i)
       for (const [, ref] of svg.matchAll(/(?:href="#|url\(#)([^)"]+)/g)) {
         assert.ok(svg.includes('id="' + ref + '"'), "Missing local SVG definition " + ref)

@@ -1,4 +1,4 @@
-import { matrix, tone as shade, type Ink } from "../FocusMatrix"
+import { matrix, tone as shade, type Ink, type Plate } from "../FocusMatrix"
 import { bodyPath } from "../Silicon"
 import { depth, leaves } from "../focusInk"
 
@@ -22,6 +22,13 @@ export type Pen = ReturnType<typeof pen>
 export function pen(seed: number) {
   const page = matrix(seed)
   const details: Stroke[] = []
+  const parts: { name: string; plate: Plate; details: Stroke[] }[] = []
+
+  function part(name: string, draw: () => void) {
+    const start = details.length
+    const plate = page.part(draw)
+    parts.push({ name, plate, details: details.splice(start) })
+  }
   function place(tx = 0, ty = 0, angle = 0, scale = 1, flip = false) {
     const c = Math.cos((angle * Math.PI) / 180),
       s = Math.sin((angle * Math.PI) / 180)
@@ -89,9 +96,10 @@ export function pen(seed: number) {
       left: page.silhouette(0, 120),
       right: page.silhouette(120, 240),
       details,
+      parts,
     }
   }
-  return { ...place(), place, silicon, finish, details }
+  return { ...place(), place, silicon, finish, details, part }
 }
 // A second, fine pen is used for the strings, staves and the baton.
 export function trace(p: Pen, d: string, color: string, width: number, opacity = 1, pose = "") {

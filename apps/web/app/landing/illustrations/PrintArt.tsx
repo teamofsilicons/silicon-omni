@@ -1,6 +1,6 @@
 import { useId } from "react"
 import { FocusMatrix } from "./FocusMatrix"
-import { ExchangePatterns, Exchange, Ripple, Unveil } from "./MatrixLayers"
+import { ExchangePatterns, Exchange, Unveil } from "./MatrixLayers"
 import { SiliconEyes } from "./Silicon"
 import { sceneSelection, type PrintId } from "./scenes"
 import { downbeat } from "./prints/downbeat"
@@ -19,7 +19,7 @@ const draw = { downbeat, songbirds, confluence, leaf, rhapsody, overture, keys, 
 
 export function PrintArt({ scene }: { scene: PrintId }) {
   const id = useId()
-  const { plate, left, right, pose, details } = draw[scene]()
+  const { plate, left, right, pose, details, parts } = draw[scene]()
   return <svg className="silicon-art" viewBox="0 0 1200 480" data-scene={scene} role="img"
     focusable="false" aria-label={sceneSelection(scene).alt} data-matrix="">
     <defs>
@@ -30,11 +30,16 @@ export function PrintArt({ scene }: { scene: PrintId }) {
     <FocusMatrix plate={plate} illustrated/>
     <Exchange id={id} clip="left" color="blue"/>
     <Exchange id={id} clip="right" color="red"/>
-    <Ripple/>
     <g transform={pose}><SiliconEyes color="#081445"/></g>
     <g className="focus-detail" fill="none" strokeLinecap="round" strokeLinejoin="round">
       {details.map((path, i) => <path key={i} {...path}/>)}
     </g>
+    {parts.map(part => <g key={part.name} data-part={part.name}>
+      <FocusMatrix plate={part.plate} illustrated/>
+      {part.details.length > 0 && <g className="focus-detail" fill="none" strokeLinecap="round" strokeLinejoin="round">
+        {part.details.map((path, i) => <path key={i} {...path}/>)}
+      </g>}
+    </g>)}
     <Unveil/>
   </svg>
 }

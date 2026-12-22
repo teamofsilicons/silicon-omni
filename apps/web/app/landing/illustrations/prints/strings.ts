@@ -23,14 +23,16 @@ export function strings() {
   oval(183, 71, 39, 33, lacquer)
   oval(183, 69, 23, 21, red[1])
   oval(183, 69, 14, 12, gold[4])
-  for (let i = 0; i < 13; i++) {
-    const x = 202 + i * 14
-    const top = [115, 126, 139, 149, 160, 166, 171, 176, 178, 177, 173, 168, 164][i]
-    const bottom = [375, 366, 353, 342, 330, 319, 307, 291, 276, 258, 243, 225, 207][i]
-    trace(p, `M${x} ${top}L${x - 6} ${bottom}`, [red[2], gold[3], flame[2], gold[4]][i % 4], 3.9)
-    oval(x, top, 5, 5, ink)
-  }
-  finch(p, 340, 146, 0.65, false, flame, gold, false, 3)
+  p.part("harp", () => {
+    for (let i = 0; i < 13; i++) {
+      const x = 202 + i * 14
+      const top = [115, 126, 139, 149, 160, 166, 171, 176, 178, 177, 173, 168, 164][i]
+      const bottom = [375, 366, 353, 342, 330, 319, 307, 291, 276, 258, 243, 225, 207][i]
+      trace(p, `M${x} ${top}L${x - 6} ${bottom}`, [red[2], gold[3], flame[2], gold[4]][i % 4], 3.9)
+      oval(x, top, 5, 5, ink)
+    }
+  })
+  p.part("finch", () => finch(p, 340, 146, 0.65, false, flame, gold, false, 3))
 
   // Cello with indigo varnish, a maple bridge, and two curled f-holes.
   const c = p.place(932, 294, -17, 1.02)
@@ -65,9 +67,11 @@ export function strings() {
   c.oval(1, -238, 5, 5, azure[5])
   for (const u of [-9, -3, 3, 9]) trace(p, `M${u * 0.52}-199L${u} 48`, cream, 1.4, 0.96, c.pose)
   trace(p, "M-65 84Q-31 109-3 106", azure[6], 4, 1, c.pose)
-  trace(p, "M759 373Q950 315 1078 234", ink, 7.5)
-  trace(p, "M768 381L1076 248L1078 234", gold[3], 4)
-  p.line(746, 381, 792, 365, 16, ink)
+  p.part("bow", () => {
+    trace(p, "M759 373Q950 315 1078 234", ink, 7.5)
+    trace(p, "M768 381L1076 248L1078 234", gold[3], 4)
+    p.line(746, 381, 792, 365, 16, ink)
+  })
 
   // The score sits on a little three-legged stand.
   line(588, 358, 588, 410, 10, ink)
@@ -76,8 +80,10 @@ export function strings() {
   line(588, 410, 588, 447, 9, ink)
   line(521, 260, 468, 232, 22, blue[2])
   const pose = p.silicon(592, 245, 1.05, 4)
-  trace(p, "M468 241L450 91", ink, 4.6)
-  oval(450, 91, 6, 6, gold[4])
+  p.part("baton", () => {
+    trace(p, "M468 241L450 91", ink, 4.6)
+    oval(450, 91, 6, 6, gold[4])
+  })
   oval(469, 233, 21, 17, blue[3])
   oval(464, 227, 15, 11, blue[5])
   paint("M449 271L589 312L728 267L714 363L592 388L462 361Z", (x, _y, r) => tone(iris, 0.21 + (590 - x) / 609, r))
@@ -99,9 +105,9 @@ export function strings() {
   }
   trace(p, "M591 298L590 369", gold[4], 2.8)
   paint("M597 367L610 355L619 411L610 404L604 415Z", rose[3])
-  note(p, 511, 96, 9, 1.01, rose, true)
-  note(p, 646, 109, -13, 0.75, teal)
-  note(p, 748, 161, 12, 1.02, blue, true)
-  note(p, 1037, 142, 14, 0.92, iris)
+  p.part("rose", () => note(p, 511, 96, 9, 1.01, rose, true))
+  p.part("teal", () => note(p, 646, 109, -13, 0.75, teal))
+  p.part("blue", () => note(p, 748, 161, 12, 1.02, blue, true))
+  p.part("violet", () => note(p, 1037, 142, 14, 0.92, iris))
   return p.finish(pose)
 }
