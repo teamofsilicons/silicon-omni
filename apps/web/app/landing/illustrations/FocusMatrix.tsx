@@ -5,7 +5,7 @@ import { glyphs } from "./focusShimmer"
 // grid as the Accounts print. Only the color exchange and eyes track the pointer.
 type Point = [number, number]
 type Transform = (x: number, y: number) => Point
-type Ink = string | ((x: number, y: number, grain: number) => string | null)
+export type Ink = string | ((x: number, y: number, grain: number) => string | null)
 type Plate = {
   round: Map<string, string>
   square: Map<string, string>
@@ -18,7 +18,7 @@ const pitch = 5
 // Intersect each row with a single closed outline. These are the absolute
 // commands in focusInk and Silicon, shared with the SVG hover clips.
 function rowsOf(outline: string, transform: Transform) {
-  const tokens = outline.match(/[A-Za-z]|-?\d+(?:\.\d+)?/g)!
+  const tokens = outline.match(/-?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?|[A-Za-z]/g)!
   const rows = new Map<number, number[]>()
   if (tokens[0] !== "M" || tokens.at(-1) !== "Z") throw new Error("Expected a closed Focus outline")
   let index = 1, command = "L"
@@ -61,30 +61,30 @@ function rowsOf(outline: string, transform: Transform) {
   return rows
 }
 
-export function tone(colors: string[], light: number, grain: number) {
+export function tone(colors: string[], light: number, grain: number, shadow = .064, highlight = .95) {
   // The occasional jump to the opposite end of the palette gives the bright
   // squares in the shadows and the deep red pinpoints in the sunlight.
-  const t = grain < .064 ? light * .2 : grain > .95 ? .72 + light * .28 : light + (grain - .5) * .29
+  const t = grain < shadow ? light * .2 : grain > highlight ? .72 + light * .28 : light + (grain - .5) * .29
   return colors[Math.round(Math.max(0, Math.min(t, 1)) * (colors.length - 1))]
 }
 
 export function matrix(seed: number, transform: Transform = (x, y) => [x, y]) {
   const cells = new Map<number, string>()
   const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296
-  function paint(outline: string, ink: Ink) {
-    for (const [row, xs] of rowsOf(outline, transform)) {
+  function paint(outline: string, ink: Ink, project = transform) {
+    for (const [row, xs] of rowsOf(outline, project)) {
       xs.sort((a, b) => a - b)
       for (let i = 0; i < xs.length; i += 2) {
         for (let col = Math.ceil(xs[i]); col < xs[i + 1]; col++) {
           const color = typeof ink === "string" ? ink : ink(col * pitch, row * pitch, random())
-          if (color) cells.set(row * 240 + col, color)
+          if (color === "cut") cells.delete(row * 240 + col)
+          else if (color) cells.set(row * 240 + col, color)
         }
       }
     }
   }
 
-  function print(roundness: (x: number) => number): Plate {
-    const density = .073
+  function print(roundness: (x: number) => number, { density = .073, dustChance = .145 } = {}): Plate {
     // A short stroke with a round or square cap produces one whole mark.
     // Pack all marks of the same color and shape into a single path.
     const round = new Map<string, string>(), square = new Map<string, string>()
@@ -104,7 +104,7 @@ export function matrix(seed: number, transform: Transform = (x, y) => [x, y]) {
         if (detail < density && light < 232) letters[group] += "M" + x + " " + y + glyphs[Math.floor(random() * glyphs.length)]
         else if (light < 215) shimmer[group].push(slot)
       }
-      if (random() < .145) {
+      if (random() < dustChance) {
         const dx = Math.round((random() - .5) * 25), dy = Math.round((random() - .5) * 25)
         if (!cells.has(slot + dx + dy * 240) && col + dx > 1 && col + dx < 239 && row + dy > 1 && row + dy < 95) {
           if (random() < .13) {
@@ -117,36 +117,52 @@ export function matrix(seed: number, transform: Transform = (x, y) => [x, y]) {
     }
     return { round, square, dust, letters, shimmer }
   }
-  return { paint, print }
+  // Merge adjacent cells into a single strip per run. This keeps the hover
+  // color inside the printed shapes, including gaps and overlapping contours.
+  function silhouette(from: number, to: number) {
+    let path = ""
+    for (let row = 0; row < 96; row++) {
+      for (let col = from; col < to;) {
+        const start = col
+        while (col < to && cells.has(row * 240 + col)) col++
+        if (start === col) col++
+        else path += "M" + start + " " + row + "H" + col + "v1H" + start + "Z"
+      }
+    }
+    return path
+  }
+  return { paint, print, silhouette }
 }
 
 function strokes(paths: Map<string, string>) {
   return Array.from(paths, ([color, d]) => <path key={color} stroke={color} d={d}/>)
 }
 
-export function FocusMatrix({ plate }: { plate: Plate }) {
+export function FocusMatrix({ plate, illustrated = false }: { plate: Plate; illustrated?: boolean }) {
   const id = useId()
   const dots = id + "dots", tiles = id + "tiles"
+  const letters = illustrated ? ["#fffbe3", "#111638", "#545479"] : ["#fffbea", "#16193e", "#485078"]
   return <g fill="none">
     <g transform="scale(5)">
-      <g className="focus-detail" strokeLinecap="square" strokeWidth=".44" strokeOpacity=".38">{strokes(plate.dust)}</g>
+      <g className="focus-detail" strokeLinecap="square" strokeWidth={illustrated ? .46 : .44}
+        strokeOpacity={illustrated ? .42 : .38}>{strokes(plate.dust)}</g>
       {/* Tint the paper around the dots with their own ink, including along the edges. */}
       <g className="focus-detail" strokeLinecap="round">
         {[dots, tiles].map(key => <g key={key}>
-          <use href={"#" + key} strokeWidth="2.55" opacity=".045"/>
-          <use href={"#" + key} strokeWidth="1.6" opacity=".14"/>
+          <use href={"#" + key} strokeWidth={illustrated ? 2.4 : 2.55} opacity={illustrated ? .05 : .045}/>
+          <use href={"#" + key} strokeWidth={illustrated ? 1.5 : 1.6} opacity={illustrated ? .17 : .14}/>
         </g>)}
       </g>
       <g className="focus-round" strokeLinecap="round" strokeWidth="1.01">
         <g id={dots}>{strokes(plate.round)}</g>
       </g>
-      <g className="focus-square" strokeLinecap="square" strokeWidth=".965">
+      <g className="focus-square" strokeLinecap="square" strokeWidth={illustrated ? .96 : .965}>
         <g id={tiles}>{strokes(plate.square)}</g>
       </g>
     </g>
-    <g className="focus-detail" strokeWidth=".56" strokeLinecap="round" strokeLinejoin="round">
-      {plate.letters.map((d, i) => d && <path key={i} stroke={["#fffbea", "#16193e", "#485078"][i]}
-        opacity={i === 2 ? ".5" : ".68"} d={d}/>)}
+    <g className="focus-detail" strokeWidth={illustrated ? .62 : .56} strokeLinecap="round" strokeLinejoin="round">
+      {plate.letters.map((d, i) => d && <path key={i} stroke={letters[i]}
+        opacity={i === 2 ? (illustrated ? .44 : .5) : .68} d={d}/>)}
     </g>
     {plate.shimmer.map((slots, i) => slots.length > 0 &&
       <g key={i} data-hover="" data-cells={slots.join(" ")} stroke={i ? "#162050" : "#fffaec"}

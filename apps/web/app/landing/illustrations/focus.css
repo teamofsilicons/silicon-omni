@@ -1,18 +1,18 @@
 /* The outside eighth of each side is paper, so the print can bleed on phones. */
-.duet-content:has([data-scene="focus"]) {
+.duet-content:has([data-matrix]) {
   --art-height: min(46vw, 40svh * var(--picture-scale));
   --large: calc(clamp(36px, min(6.35vw, 8.4svh), 88px) * var(--text-scale));
 }
-.duet-content:has([data-scene="focus"]) .duet-copy p { max-width: 25em; letter-spacing: -.01em; }
+.duet-content:has([data-matrix]) .duet-copy p { max-width: 25em; letter-spacing: -.01em; }
 @media (height < 36rem) {
-  .duet-content:has([data-scene="focus"]) { --art-height: min(43vw, 38svh); }
+  .duet-content:has([data-matrix]) { --art-height: min(43vw, 38svh); }
 }
 @media (height < 23rem) {
-  .duet-content:has([data-scene="focus"]) { --art-height: 30svh; }
+  .duet-content:has([data-matrix]) { --art-height: 30svh; }
 }
 
 /* One hit area, including the gaps between the ribbons. */
-.duet-art > [data-scene="focus"] { pointer-events: none; }
+.duet-art > [data-matrix] { pointer-events: none; }
 .duet-art:not([data-live]) [data-cells] { display: none; }
 
 @media screen and (prefers-reduced-motion: no-preference) {

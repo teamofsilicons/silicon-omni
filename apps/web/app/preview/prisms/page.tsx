@@ -7,5 +7,5 @@ export const metadata: Metadata = {
 }
 
 export default function PrismGallery() {
-  return <SceneGrid studies />
+  return <SceneGrid group="prisms" />
 }

@@ -3,7 +3,7 @@ import { bindFocusShimmer } from "./focusShimmer"
 
 export function bindDuet(art: HTMLElement, signal: AbortSignal) {
   const gaze = art.querySelector<SVGGElement>(".loom-gaze")!
-  const focus = art.querySelector<SVGSVGElement>('svg[data-scene="focus"]')
+  const focus = art.querySelector<SVGSVGElement>('svg[data-matrix]')
   const layer = focus?.querySelector<SVGGElement>(".focus-unveil")
   const bloom = layer && bindFocusBloom(art, layer, signal)
   const shimmer = focus && bindFocusShimmer(focus, signal)

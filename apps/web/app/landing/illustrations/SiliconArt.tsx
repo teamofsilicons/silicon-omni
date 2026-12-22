@@ -1,6 +1,7 @@
 import { useId } from "react"
 import { DotMask, Silicon } from "./Silicon"
-import { allScenes, type SceneId } from "./scenes"
+import { allScenes, isPrint, type SceneId } from "./scenes"
+import { PrintArt } from "./PrintArt"
 import { Wings } from "./Wings"
 import { Prism } from "./Prism"
 import { FocusArt } from "./FocusArt"
@@ -18,6 +19,7 @@ const art = {
 export function SiliconArt({ scene }: { scene: SceneId }) {
   const id = useId()
   if (scene === "focus") return <FocusArt />
+  if (isPrint(scene)) return <PrintArt scene={scene} />
   const Scene = art[scene]
   return <svg className="silicon-art" viewBox="0 0 1200 480" role="img" focusable="false"
     data-scene={scene} aria-label={allScenes.find(item => item.id === scene)!.alt}>

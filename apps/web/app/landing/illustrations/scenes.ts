@@ -14,20 +14,37 @@ export const prisms = [
   { id: "portal", name: "Portal", alt: "A Silicon steps through the opening of a hollow triangular prism filled with rainbow light." },
 ] as const
 
-export const allScenes = [...scenes, ...prisms]
+export const prints = [
+  { id: "downbeat", name: "The downbeat", alt: "A Silicon raises its baton between a vermilion cello and a cobalt grand piano. Notes gather above the little conductor." },
+  { id: "songbirds", name: "Songbirds", alt: "A cardinal and a blue jay share a musical perch. Between them, a Silicon reads the score." },
+  { id: "confluence", name: "Confluence", alt: "Two streams, one lit by sunrise and one in the blue shade of the mountains, carry a Silicon downstream in a red canoe." },
+  { id: "leaf", name: "Leaf ferry", alt: "Three colored currents join beneath a curled leaf. A Silicon sails past a lotus and a hovering dragonfly." },
+  { id: "rhapsody", name: "Rhapsody", alt: "Five lines of music pour from a golden French horn and become one river, carrying a Silicon in a paper boat." },
+] as const
+
+export const allScenes = [...scenes, ...prisms, ...prints]
 export type SceneId = typeof allScenes[number]["id"]
+export type PrintId = typeof prints[number]["id"]
 export const sceneGallery = "/preview/silicons"
 export const prismGallery = "/preview/prisms"
+export const printGallery = "/preview/prints"
 export const isPrismStudy = (scene: string) => prisms.some(item => item.id === scene)
+export const isPrint = (scene: string): scene is PrintId => prints.some(item => item.id === scene)
+
+function collection(scene: SceneId) {
+  if (isPrint(scene)) return { items: prints, gallery: printGallery }
+  if (isPrismStudy(scene)) return { items: prisms, gallery: prismGallery }
+  return { items: scenes, gallery: sceneGallery }
+}
+
 export const scenePath = (id: SceneId, search = "") =>
-  (isPrismStudy(id) ? prismGallery : sceneGallery) + "/" + id + search + "#hero"
+  collection(id).gallery + "/" + id + search + "#hero"
 
 export function sceneSelection(scene: SceneId) {
-  const study = isPrismStudy(scene)
-  const items = study ? prisms : scenes
+  const { items, gallery } = collection(scene)
   const index = items.findIndex(item => item.id === scene)
   return {
-    index, name: items[index].name, alt: items[index].alt, count: items.length, gallery: study ? prismGallery : sceneGallery,
+    index, name: items[index].name, alt: items[index].alt, count: items.length, gallery,
     previous: items[(index + items.length - 1) % items.length],
     next: items[(index + 1) % items.length],
   }

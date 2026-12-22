@@ -55,7 +55,7 @@ export function bindPortal(track: HTMLElement, story: HTMLElement) {
   const hero = stage.querySelector<HTMLElement>(".duet-hero")!
   const content = hero.querySelector<HTMLElement>(".duet-content")!
   const art = content.querySelector<HTMLElement>(".duet-art")!
-  const focus = art.querySelector('[data-scene="focus"]')
+  const focus = art.querySelector('[data-matrix]')
   const [first, second, caption] = content.querySelectorAll<HTMLElement>("h1 > span, p")
   const controller = new AbortController()
   const bloom = bindDuet(art, controller.signal)

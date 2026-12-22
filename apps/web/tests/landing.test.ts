@@ -28,7 +28,9 @@ import { bloomFrame, bloomRows } from "../app/landing/illustrations/focusBloom"
 import { shimmerFrame, shimmerMarks } from "../app/landing/illustrations/focusShimmer"
 import { bands } from "../app/landing/illustrations/focusInk"
 import { crystal, sprout } from "../app/landing/illustrations/focusPlates"
-import { scenes, prisms, sceneLinks, scenePath, sceneSelection } from "../app/landing/illustrations/scenes"
+import { scenes, prisms, prints, sceneLinks, scenePath, sceneSelection } from "../app/landing/illustrations/scenes"
+import PrintGallery from "../app/preview/prints/page"
+import PrintPreview, { generateStaticParams as printParams } from "../app/preview/prints/[scene]/page"
 import PrismGallery from "../app/preview/prisms/page"
 import PrismPreview, { generateStaticParams as prismParams } from "../app/preview/prisms/[scene]/page"
 import SceneGallery from "../app/preview/silicons/page"
@@ -291,6 +293,7 @@ test("the soft edges reuse the ink paths and remain self-contained in a static e
 for (const group of [
   { title: "The Silicon gallery", gallery: SceneGallery, items: scenes, params: sceneParams, preview: ScenePreview },
   { title: "The Prism gallery", gallery: PrismGallery, items: prisms, params: prismParams, preview: PrismPreview },
+  { title: "The dot matrix gallery", gallery: PrintGallery, items: prints, params: printParams, preview: PrintPreview },
 ]) {
   test(group.title + " supplies five standalone SVGs that cycle in both directions", async () => {
     const gallery = render(group.gallery)
@@ -317,6 +320,26 @@ for (const group of [
     }
   })
 }
+
+test("the Orchestra and river prints use the pixel reveal and keep navigation within the five scenes", () => {
+  const gallery = render(PrintGallery)
+  const ids = [...gallery.matchAll(/\bid="([^"]+)"/g)].map(m => m[1])
+  assert.equal(new Set(ids).size, ids.length)
+  for (const { id } of prints) {
+    const svg = gallery.split('data-scene="' + id + '"')[1].split("</svg>")[0]
+    assert.match(svg, /data-matrix=""/)
+    assert.match(svg, /class="focus-unveil"/)
+    assert.match(svg, /data-cells="\d+/)
+    assert.equal(svg.match(/class="focus-brush"/g)?.length, 2)
+    assert.doesNotMatch(svg, /NaN|undefined|<mask|<filter|stroke-dasharray/)
+    const links = sceneLinks(id, "?art=100&motion=off", true)
+    assert.equal(links.selection.gallery, "/preview/prints")
+    assert.equal(links.compare, undefined)
+    for (const url of [links.next, links.previous]) {
+      assert.match(url, /^\/preview\/prints\/\w+\?art=100&motion=off&controls=off#hero$/)
+    }
+  }
+})
 
 test("comparing to Prism keeps the study, settings and hidden controls", () => {
   for (const { id } of prisms) {
