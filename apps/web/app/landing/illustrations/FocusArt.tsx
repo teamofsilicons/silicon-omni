@@ -4,7 +4,7 @@ import { FocusMatrix } from "./FocusMatrix"
 import { bands, beam, depth, front, leaves, pose, side } from "./focusInk"
 import { crystal, spectrum, sprout } from "./focusPlates"
 import { sceneSelection } from "./scenes"
-import { ExchangePatterns, Exchange, Unveil } from "./MatrixLayers"
+import { ExchangePatterns, Exchange, Ripple, Unveil } from "./MatrixLayers"
 import "./focus.css"
 
 const glass = crystal(), rays = spectrum(), silicon = sprout()
@@ -36,6 +36,7 @@ export function FocusArt() {
     <g className="focus-silicon">
       <FocusMatrix plate={silicon}/>
       <Exchange id={id} clip="body" color="red"/>
+      <Ripple/>
       <g transform={pose}><SiliconEyes/></g>
     </g>
     <Unveil/>

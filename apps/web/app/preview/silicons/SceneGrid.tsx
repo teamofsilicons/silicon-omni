@@ -3,22 +3,24 @@ import { ArrowUpRight } from "@phosphor-icons/react/dist/ssr"
 import { Mark } from "../../mark"
 import { SiliconArt } from "../../landing/illustrations/SiliconArt"
 import { SceneDownload } from "../../landing/illustrations/SceneDownload"
-import { prints, prisms, prismGallery, scenes, scenePath } from "../../landing/illustrations/scenes"
+import { encore, encoreGallery, prints, printGallery, prisms, prismGallery, scenes, scenePath } from "../../landing/illustrations/scenes"
 import "../illustrations/gallery.css"
 import "./silicons.css"
 
-const collections = { scenes, prisms, prints }
+const collections = { scenes, prisms, prints, encore }
 
 export function SceneGrid({ group = "scenes" }: { group?: keyof typeof collections }) {
   const collection = collections[group]
   return <main className="illustration-gallery scene-gallery">
     <header>
       <div><Mark h={12} ramp /> Silicon Omni</div>
-      <h1>{group === "prints" ? <>Orchestra <span>&amp; river.</span></>
+      <h1>{group === "encore" ? <>The bird <span>orchestra.</span></>
+        : group === "prints" ? <>Orchestra <span>&amp; river.</span></>
         : group === "prisms" ? <>Prism, <span>five ways.</span></> : <>Five ways to power <span>a Silicon.</span></>}</h1>
-      {group === "prints"
-        ? <p>Open a scene to preview the homepage.{" "}
-            <span className="scene-shortcuts">Use <kbd>←</kbd>&nbsp;<kbd>→</kbd> to switch and <kbd>Shift + H</kbd> to hide the controls.</span>
+      {group === "prints" || group === "encore"
+        ? <p>Open a scene, then tap a character to ripple the dots.{" "}
+            <span className="scene-shortcuts">Use <kbd>←</kbd>&nbsp;<kbd>→</kbd> to switch and <kbd>Shift + H</kbd> to hide the controls. </span>
+            {group === "prints" ? <Link href={encoreGallery}>The bird orchestra ↗</Link> : <Link href={printGallery}>Orchestra &amp; river ↗</Link>}
           </p>
         : group === "prisms"
         ? <p>Open a variation, then tap its name or press <kbd>O</kbd> to compare it with the <Link href={scenePath("prism")}>original Prism</Link>.</p>

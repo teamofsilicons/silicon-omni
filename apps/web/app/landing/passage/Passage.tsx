@@ -30,7 +30,7 @@ export function Passage({ children, hero, endAtHero }: { children?: ReactNode; h
       {children ?? <div className="passage-text">
         <p>
           Most of us are already subscribed to the <Annotation lead text="frontier models" punctuation=";" description="Claude, Gemini and ChatGPT"><ModelStack /></Annotation>{" "}
-          <Ink>products and</Ink>{" "}<Annotation accent trackPointer text="agents"><Silicon /></Annotation>{" "}
+          <Ink>products and</Ink>{" "}<Annotation accent text="agents"><Silicon /></Annotation>{" "}
           <Ink>should be able to leverage that inference instead of having to depend on</Ink>{" "}
           <span className="phrase"><Ink>expensive API calls.</Ink></span>
         </p>

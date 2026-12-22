@@ -21,5 +21,6 @@
   .duet-art .focus-square { stroke-width: calc(.9 + .065 * var(--focus-detail, 1)); }
   .duet-art[data-live] .focus-brush { transition: opacity 150ms ease-out; }
   .duet-art[data-live][data-pointing] .focus-brush { opacity: 1; transition: none; }
-  .duet-art[data-live][data-pointing] .loom-gaze { transition: none; }
+  .duet-art[role="button"] { cursor: pointer; }
+  .duet-art[role="button"]:focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; border-radius: 8px; }
 }

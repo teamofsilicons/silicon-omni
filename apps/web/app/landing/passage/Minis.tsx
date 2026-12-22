@@ -58,11 +58,9 @@ export function Silicon() {
   return <span className="mini little-silicon" aria-hidden>
     <svg viewBox="0 0 240 240" focusable="false">
       <use href="/landing/silicon.svg#agent-body" />
-      <g className="agent-gaze">
-        <use className="agent-eyes" href="/landing/silicon.svg#agent-eyes" />
-        <path className="agent-smile" d="M77 130q13-25 26 0m24 0q13-25 26 0"
-          fill="none" stroke="#17204b" strokeWidth="10" strokeLinecap="round" />
-      </g>
+      <use className="agent-eyes" href="/landing/silicon.svg#agent-eyes" />
+      <path className="agent-smile" d="M77 130q13-25 26 0m24 0q13-25 26 0"
+        fill="none" stroke="#17204b" strokeWidth="10" strokeLinecap="round" />
       <g className="agent-stars">
         <g transform="translate(205 50)"><use href="/landing/silicon.svg#star" fill="#3869ff" /></g>
         <g transform="translate(24 45)"><use href="/landing/silicon.svg#star" fill="#6edbf9" /></g>

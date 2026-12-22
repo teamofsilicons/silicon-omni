@@ -2,7 +2,7 @@ import { useId } from "react"
 import { glyphs } from "./focusShimmer"
 
 // Focus is a server component. Lay the marks out once on the same 240 × 96
-// grid as the Accounts print. Only the color exchange and eyes track the pointer.
+// grid as the Accounts print. The hover and click layers leave the plate intact.
 type Point = [number, number]
 type Transform = (x: number, y: number) => Point
 export type Ink = string | ((x: number, y: number, grain: number) => string | null)

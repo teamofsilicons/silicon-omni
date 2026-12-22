@@ -64,7 +64,6 @@
     mask-image: radial-gradient(circle farthest-corner at 46.5% 55.625%, black calc(var(--reach) - 24%), transparent var(--reach));
   }
   .duet-art[data-live] .loom-stitch { animation: loom-shuttle 3.12s linear infinite; }
-  .duet-art[data-live] .loom-gaze { transition: transform 120ms var(--ease-out); }
   .duet-art[data-live] .loom-eyes { transform-origin: 115px 125px; animation: loom-blink 5.3s ease-in-out infinite; }
   .duet-art[data-live] .loom-spark { transform-origin: 0 0; animation: loom-twinkle 3.4s ease-in-out infinite; }
   .duet-art[data-live] .loom-bobbin { animation: loom-pass 2.8s ease-in-out infinite alternate; }

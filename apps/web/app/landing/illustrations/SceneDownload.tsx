@@ -11,7 +11,6 @@ export function SceneDownload({ scene }: { scene: SceneId }) {
     const svg = original.cloneNode(true) as SVGSVGElement
     svg.setAttribute("width", String(original.viewBox.baseVal.width))
     svg.setAttribute("height", String(original.viewBox.baseVal.height))
-    svg.querySelector(".loom-gaze")?.removeAttribute("transform")
     svg.querySelectorAll("[data-hover]").forEach(layer => layer.remove())
     const file = new Blob([new XMLSerializer().serializeToString(svg)], { type: "image/svg+xml" })
     const link = document.createElement("a")

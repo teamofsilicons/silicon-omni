@@ -26,9 +26,12 @@ import { illustrationGallery, allPrints, imagePath, printSets, printSetFor } fro
 import { portalFrame } from "../app/landing/illustrations/portal"
 import { bloomFrame, bloomRows } from "../app/landing/illustrations/focusBloom"
 import { shimmerFrame, shimmerMarks } from "../app/landing/illustrations/focusShimmer"
+import { indexMarks, rippleBands } from "../app/landing/illustrations/pixelRipple"
 import { bands } from "../app/landing/illustrations/focusInk"
 import { crystal, sprout } from "../app/landing/illustrations/focusPlates"
-import { scenes, prisms, prints, sceneLinks, scenePath, sceneSelection } from "../app/landing/illustrations/scenes"
+import { scenes, prisms, prints, encore, sceneLinks, scenePath, sceneSelection } from "../app/landing/illustrations/scenes"
+import EncoreGallery from "../app/preview/encore/page"
+import EncorePreview, { generateStaticParams as encoreParams } from "../app/preview/encore/[scene]/page"
 import PrintGallery from "../app/preview/prints/page"
 import PrintPreview, { generateStaticParams as printParams } from "../app/preview/prints/[scene]/page"
 import PrismGallery from "../app/preview/prisms/page"
@@ -290,10 +293,22 @@ test("the soft edges reuse the ink paths and remain self-contained in a static e
   assert.deepEqual(new Set(edges), ink)
 })
 
+test("the ripple lights only printed marks, with their own shape and contrasting ink", () => {
+  const cells = new Uint8Array(240 * 96)
+  indexMarks(cells, "M0 0h.01M1 0h.01M29 0h.01", "#12234e", false)
+  indexMarks(cells, "M4 0h.01M239 0h.01", "#fff3bc", true)
+  const bands = rippleBands(cells, 0, 0)
+  assert.equal(bands[0][0], "M0 0h.01M1 0h.01")
+  assert.equal(bands[2][3], "M4 0h.01")
+  assert.equal(bands.flat().join(""), "M0 0h.01M1 0h.01M4 0h.01")
+  assert.deepEqual(rippleBands(cells, 15, 0), [])
+})
+
 for (const group of [
   { title: "The Silicon gallery", gallery: SceneGallery, items: scenes, params: sceneParams, preview: ScenePreview },
   { title: "The Prism gallery", gallery: PrismGallery, items: prisms, params: prismParams, preview: PrismPreview },
   { title: "The dot matrix gallery", gallery: PrintGallery, items: prints, params: printParams, preview: PrintPreview },
+  { title: "The bird orchestra", gallery: EncoreGallery, items: encore, params: encoreParams, preview: EncorePreview },
 ]) {
   test(group.title + " supplies five standalone SVGs that cycle in both directions", async () => {
     const gallery = render(group.gallery)
@@ -310,9 +325,11 @@ for (const group of [
       const preview = await group.preview({ params: Promise.resolve({ scene: id }) })
       const html = render(() => preview)
       assert.match(html, /data-home="true".*Build with the models.*you already pay for/)
+      assert.doesNotMatch(html, /loom-gaze|agent-gaze/)
       const svg = html.split('class="duet-art">')[1].split("</div>")[0]
       assert.ok(svg.includes('data-scene="' + id + '"') && svg.includes(alt))
       assert.match(svg, /class="loom-eyes"/)
+      if (svg.includes("data-matrix")) assert.match(svg, /class="pixel-ripple" data-hover=""/)
       assert.doesNotMatch(svg, /<(img|image|canvas|foreignObject)\b|data:|href="[^#]|url\([^#]/i)
       for (const [, ref] of svg.matchAll(/(?:href="#|url\(#)([^)"]+)/g)) {
         assert.ok(svg.includes('id="' + ref + '"'), "Missing local SVG definition " + ref)
@@ -321,25 +338,28 @@ for (const group of [
   })
 }
 
-test("the Orchestra and river prints use the pixel reveal and keep navigation within the five scenes", () => {
-  const gallery = render(PrintGallery)
-  const ids = [...gallery.matchAll(/\bid="([^"]+)"/g)].map(m => m[1])
-  assert.equal(new Set(ids).size, ids.length)
-  for (const { id } of prints) {
-    const svg = gallery.split('data-scene="' + id + '"')[1].split("</svg>")[0]
-    assert.match(svg, /data-matrix=""/)
-    assert.match(svg, /class="focus-unveil"/)
-    assert.match(svg, /data-cells="\d+/)
-    assert.equal(svg.match(/class="focus-brush"/g)?.length, 2)
-    assert.doesNotMatch(svg, /NaN|undefined|<mask|<filter|stroke-dasharray/)
-    const links = sceneLinks(id, "?art=100&motion=off", true)
-    assert.equal(links.selection.gallery, "/preview/prints")
-    assert.equal(links.compare, undefined)
-    for (const url of [links.next, links.previous]) {
-      assert.match(url, /^\/preview\/prints\/\w+\?art=100&motion=off&controls=off#hero$/)
+for (const [page, items, route] of [[PrintGallery, prints, "/preview/prints"], [EncoreGallery, encore, "/preview/encore"]] as const) {
+  test(route + " uses the pixel reveal and keeps navigation within the five scenes", () => {
+    const gallery = render(page)
+    const ids = [...gallery.matchAll(/\bid="([^"]+)"/g)].map(m => m[1])
+    assert.equal(new Set(ids).size, ids.length)
+    for (const { id } of items) {
+      const svg = gallery.split('data-scene="' + id + '"')[1].split("</svg>")[0]
+      assert.match(svg, /data-matrix=""/)
+      assert.match(svg, /class="focus-unveil"/)
+      assert.match(svg, /data-cells="\d+/)
+      assert.equal(svg.match(/class="focus-brush"/g)?.length, 2)
+      assert.doesNotMatch(svg, /NaN|undefined|<mask|<filter|stroke-dasharray/)
+      const links = sceneLinks(id, "?art=100&motion=off", true)
+      assert.equal(links.selection.gallery, route)
+      assert.equal(links.compare, undefined)
+      for (const url of [links.next, links.previous]) {
+        assert.ok(url.startsWith(route + "/"))
+        assert.match(url.slice(route.length), /^\/\w+\?art=100&motion=off&controls=off#hero$/)
+      }
     }
-  }
-})
+  })
+}
 
 test("comparing to Prism keeps the study, settings and hidden controls", () => {
   for (const { id } of prisms) {

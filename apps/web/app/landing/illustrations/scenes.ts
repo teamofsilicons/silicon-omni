@@ -22,16 +22,27 @@ export const prints = [
   { id: "rhapsody", name: "Rhapsody", alt: "Five lines of music pour from a golden French horn and become one river, carrying a Silicon in a paper boat." },
 ] as const
 
-export const allScenes = [...scenes, ...prisms, ...prints]
+export const encore = [
+  { id: "overture", name: "Overture", alt: "Two swallows hold up a curving score while a Silicon gives them the first cue." },
+  { id: "keys", name: "Four hands", alt: "A scarlet finch and a blue jay join a Silicon on a ribbon of piano keys." },
+  { id: "strings", name: "Strings", alt: "A little bird sings from the crown of a golden harp. A Silicon brings in a blue cello from behind its music stand." },
+  { id: "chorus", name: "Dawn chorus", alt: "Four songbirds perch on flowering branches. A Silicon in the center of a camellia cues their morning song." },
+  { id: "jazz", name: "Blue note", alt: "A Silicon sings into a vintage microphone, accompanied by two songbirds on saxophone and drums." },
+] as const
+
+export const allScenes = [...scenes, ...prisms, ...prints, ...encore]
 export type SceneId = typeof allScenes[number]["id"]
-export type PrintId = typeof prints[number]["id"]
+export type PrintId = (typeof prints | typeof encore)[number]["id"]
 export const sceneGallery = "/preview/silicons"
 export const prismGallery = "/preview/prisms"
 export const printGallery = "/preview/prints"
+export const encoreGallery = "/preview/encore"
 export const isPrismStudy = (scene: string) => prisms.some(item => item.id === scene)
-export const isPrint = (scene: string): scene is PrintId => prints.some(item => item.id === scene)
+export const isPrint = (scene: string): scene is PrintId =>
+  prints.some(item => item.id === scene) || encore.some(item => item.id === scene)
 
 function collection(scene: SceneId) {
+  if (encore.some(item => item.id === scene)) return { items: encore, gallery: encoreGallery }
   if (isPrint(scene)) return { items: prints, gallery: printGallery }
   if (isPrismStudy(scene)) return { items: prisms, gallery: prismGallery }
   return { items: scenes, gallery: sceneGallery }

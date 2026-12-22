@@ -1,34 +1,19 @@
 "use client"
 
-import type { PointerEvent, ReactNode } from "react"
+import type { ReactNode } from "react"
 import { useMotion } from "../Edition"
 
-function followPointer({ currentTarget, pointerType, clientX, clientY }: PointerEvent<HTMLButtonElement>) {
-  if (pointerType === "touch") return
-  const box = currentTarget.getBoundingClientRect()
-  currentTarget.style.setProperty("--look-x", String((clientX - box.left) / box.width - .5))
-  currentTarget.style.setProperty("--look-y", String((clientY - box.top) / box.height - .5))
-}
-
-function centerGaze({ currentTarget }: PointerEvent<HTMLButtonElement>) {
-  currentTarget.style.removeProperty("--look-x")
-  currentTarget.style.removeProperty("--look-y")
-}
-
-type IllustrationProps = { label: string; description?: string; children: ReactNode; trackPointer?: boolean }
+type IllustrationProps = { label: string; description?: string; children: ReactNode }
 
 // Keep the hit area still. Only the picture inside it moves, and it always
 // returns to its resting pose. The adjacent word remains ordinary selectable text.
-export function Illustration({ label, description, children, trackPointer }: IllustrationProps) {
+export function Illustration({ label, description, children }: IllustrationProps) {
   const motion = useMotion()
   if (!motion) return <span className="passage-link">
     <span className="mini-holder" role={description ? "img" : undefined} aria-label={description}>{children}</span>
   </span>
   return <button type="button" className="passage-link" aria-label={"Animate " + label}
     aria-description={description}
-    onPointerMove={trackPointer ? followPointer : undefined}
-    onPointerLeave={trackPointer ? centerGaze : undefined}
-    onPointerCancel={trackPointer ? centerGaze : undefined}
     onClick={e => {
       const icon = e.currentTarget
       // A second tap during a reaction leaves it running. Hover is independent.

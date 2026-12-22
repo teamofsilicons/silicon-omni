@@ -112,10 +112,6 @@ button.passage-link:hover .mini.scout { transform: scale(1.16) rotate(-12deg); }
   transform: translateY(calc(-.055em * var(--engaged))) scale(calc(1 + .06 * var(--engaged)));
 }
 .little-silicon svg { scale: 1.15; }
-.agent-gaze {
-  transform: translate(calc(28px * var(--look-x, 0)), calc(20px * var(--look-y, 0) - 4px * var(--engaged)));
-  transition: transform 105ms var(--ease-out);
-}
 .agent-smile { opacity: 0; }
 .agent-stars use {
   --size: 1; transform-origin: 0 0;

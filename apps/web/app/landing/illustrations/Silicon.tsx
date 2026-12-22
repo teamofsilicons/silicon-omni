@@ -2,11 +2,9 @@ export const bodyPath = "M80 60H160V70H180V80H190V100H200V160H190V170H180V180H16
 export const leavesPath = "M110 60V50H90V40H80V20H100V30H110V40H120V30H130V20H150V40H140V50H120V60Z"
 
 export function SiliconEyes({ color = "#091454" }: { color?: string }) {
-  return <g className="loom-gaze">
-    <g className="loom-eyes">
-      <path fill={color} d="M80 110H100V140H80ZM130 110H150V140H130Z"/>
-      <path fill="white" d="M80 110H85V115H80ZM130 110H135V115H130Z"/>
-    </g>
+  return <g className="loom-eyes">
+    <path fill={color} d="M80 110H100V140H80ZM130 110H150V140H130Z"/>
+    <path fill="white" d="M80 110H85V115H80ZM130 110H135V115H130Z"/>
   </g>
 }
 
