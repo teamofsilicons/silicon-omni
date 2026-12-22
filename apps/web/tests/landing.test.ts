@@ -27,6 +27,7 @@ import { portalFrame } from "../app/landing/illustrations/portal"
 import { bloomFrame, bloomRows } from "../app/landing/illustrations/focusBloom"
 import { shimmerFrame, shimmerMarks } from "../app/landing/illustrations/focusShimmer"
 import { bands } from "../app/landing/illustrations/focusInk"
+import { crystal, sprout } from "../app/landing/illustrations/focusPlates"
 import { scenes, prisms, sceneLinks, scenePath, sceneSelection } from "../app/landing/illustrations/scenes"
 import PrismGallery from "../app/preview/prisms/page"
 import PrismPreview, { generateStaticParams as prismParams } from "../app/preview/prisms/[scene]/page"
@@ -171,7 +172,7 @@ test("the homepage reveals Focus as a vector and keeps the original Flying Loom 
   assert.doesNotMatch(home, /passage-session|passage-notes|<footer/)
   assert.match(home, /Build with the models.*you already pay for\..*Silicon Omni SDK routes requests from your agents and apps across your AI subscriptions\./)
   const art = home.split('class="duet-art">')[1].split("</div>")[0]
-  assert.match(art, /<svg class="silicon-art".*data-scene="focus".*role="img".*aria-label="Six ribbons of color/)
+  assert.match(art, /<svg class="silicon-art".*data-scene="focus".*role="img".*aria-label="Six bands of color/)
   assert.match(art, /class="focus-silicon".*class="loom-eyes"/)
   assert.doesNotMatch(art, /<(mask|filter)\b/)
   assert.equal(art.match(/class="focus-brush" opacity="0" clip-path=/g)?.length, 3)
@@ -199,7 +200,7 @@ test("Focus draws whole dots and tiles in the resting SVG, with no repeating tex
   assert.match(art, /class="focus-unveil" data-hover=""/)
 })
 
-test("the six ribbons meet at the center of the print", () => {
+test("the six bands meet at the center of the print", () => {
   const art = render(HomePage).split('class="duet-art">')[1].split("</div>")[0]
   const box = art.match(/viewBox="([^"]+)" data-scene="focus"/)
   assert.ok(box)
@@ -211,6 +212,18 @@ test("the six ribbons meet at the center of the print", () => {
     assert.equal(x, left + width / 2)
     assert.ok(y1 < y2 && Math.abs((y1 + y2) / 2 - (top + height / 2)) < 16)
   }
+})
+
+test("the refracted light fades before it touches the Silicon", () => {
+  function columns(plate: ReturnType<typeof crystal>) {
+    const ink = [...plate.round.values(), ...plate.square.values()].join("")
+    return [...ink.matchAll(/M(\d+) (\d+)h/g)]
+      .filter(([, , y]) => Number(y) >= 43 && Number(y) <= 53)
+      .map(([, x]) => Number(x))
+  }
+  const ray = columns(crystal()), face = columns(sprout())
+  assert.ok(ray.length && face.length)
+  assert.ok(Math.max(...ray) + 1 < Math.min(...face))
 })
 
 test("the idle shimmer changes both cells and symbols independently of the pointer", () => {
@@ -259,7 +272,7 @@ test("the reveal lights each cell once, from the prism out, and reverses with sc
   }
 })
 
-test("the color exchange follows the same six ribbon outlines as the print", () => {
+test("the color exchange follows the same six band outlines as the print", () => {
   const art = render(HomePage).split('class="duet-art">')[1].split("</div>")[0]
   const clip = art.match(/<clipPath [^>]*input"[^>]*>(.*?)<\/clipPath>/)?.[1]
   assert.equal(bands.length, 6)

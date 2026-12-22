@@ -5,7 +5,7 @@ import { glyphs } from "./focusShimmer"
 // grid as the Accounts print. Only the color exchange and eyes track the pointer.
 type Point = [number, number]
 type Transform = (x: number, y: number) => Point
-type Ink = string | ((x: number, y: number, grain: number) => string)
+type Ink = string | ((x: number, y: number, grain: number) => string | null)
 type Plate = {
   round: Map<string, string>
   square: Map<string, string>
@@ -76,7 +76,8 @@ export function matrix(seed: number, transform: Transform = (x, y) => [x, y]) {
       xs.sort((a, b) => a - b)
       for (let i = 0; i < xs.length; i += 2) {
         for (let col = Math.ceil(xs[i]); col < xs[i + 1]; col++) {
-          cells.set(row * 240 + col, typeof ink === "string" ? ink : ink(col * pitch, row * pitch, random()))
+          const color = typeof ink === "string" ? ink : ink(col * pitch, row * pitch, random())
+          if (color) cells.set(row * 240 + col, color)
         }
       }
     }
