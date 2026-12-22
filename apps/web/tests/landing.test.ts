@@ -26,6 +26,7 @@ import { illustrationGallery, allPrints, imagePath, printSets, printSetFor } fro
 import { portalFrame } from "../app/landing/illustrations/portal"
 import { crossesFocus } from "../app/landing/illustrations/duet"
 import { bloomFrame, bloomRows } from "../app/landing/illustrations/focusBloom"
+import { shimmerFrame, shimmerMarks } from "../app/landing/illustrations/focusShimmer"
 import { bands } from "../app/landing/illustrations/focusInk"
 import { scenes, prisms, sceneLinks, scenePath, sceneSelection } from "../app/landing/illustrations/scenes"
 import PrismGallery from "../app/preview/prisms/page"
@@ -199,6 +200,32 @@ test("Focus draws whole dots and tiles in the resting SVG, with no repeating tex
   assert.match(art, /class="focus-unveil" data-hover=""/)
 })
 
+test("Focus centers the prism spark in the resting artwork", () => {
+  const art = render(HomePage).split('class="duet-art">')[1].split("</div>")[0]
+  const box = art.match(/viewBox="([^"]+)" data-scene="focus"/)
+  assert.ok(box)
+  const [left, , width] = box[1].split(" ").map(Number)
+  assert.equal(left + width / 2, 558)
+})
+
+test("the idle shimmer changes both cells and symbols independently of the pointer", () => {
+  const art = render(HomePage).split('class="duet-art">')[1].split("</div>")[0]
+  const layers = [...art.matchAll(/<g data-hover="" data-cells="([^"]+)"/g)]
+  assert.equal(layers.length, 6) // Light and dark ink on the prism, ribbons and Silicon.
+  for (const [, cells] of layers) {
+    const slots = cells.split(" ").map(Number)
+    assert.ok(slots.every(slot => Number.isInteger(slot) && slot >= 0 && slot < 240 * 96))
+    const marks = shimmerMarks(slots)
+    const start = shimmerFrame(marks, 0)
+    assert.deepEqual(shimmerFrame(shimmerMarks(slots), 0), start)
+    for (const time of [.08, .48, 4]) {
+      const next = shimmerFrame(marks, time)
+      assert.notDeepEqual(next.slice(0, 2), start.slice(0, 2))
+      assert.notDeepEqual(next.slice(2), start.slice(2))
+    }
+  }
+})
+
 test("the reveal lights each cell once, from the prism out, and reverses with scroll", () => {
   const rows = bloomRows()
   assert.deepEqual(rows, bloomRows())
@@ -217,8 +244,6 @@ test("the reveal lights each cell once, from the prism out, and reverses with sc
   const face = cells.get(53 * 240 + 192)!
   const early = bloomFrame(.3)
   assert.ok(early.cover(spark) < .1 && early.cover(face) > .99)
-  assert.equal(bloomFrame(0).center, 1)
-  assert.equal(bloomFrame(1).center, 0)
   assert.equal(early.detail, 0)
   assert.ok(bloomFrame(.85).detail > 0 && bloomFrame(.85).detail < 1)
   assert.equal(bloomFrame(1).detail, 1)

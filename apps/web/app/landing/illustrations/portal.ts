@@ -55,6 +55,7 @@ export function bindPortal(track: HTMLElement, story: HTMLElement) {
   const hero = stage.querySelector<HTMLElement>(".duet-hero")!
   const content = hero.querySelector<HTMLElement>(".duet-content")!
   const art = content.querySelector<HTMLElement>(".duet-art")!
+  const focus = art.querySelector('[data-scene="focus"]')
   const [first, second, caption] = content.querySelectorAll<HTMLElement>("h1 > span, p")
   const controller = new AbortController()
   const bloom = bindDuet(art, controller.signal)
@@ -66,6 +67,8 @@ export function bindPortal(track: HTMLElement, story: HTMLElement) {
     offset = Math.min(0, origin)
     travel = Math.max(1, track.offsetHeight - window.innerHeight + offset)
     lift = (content.offsetHeight - art.offsetHeight) / 2 - parseFloat(getComputedStyle(content).paddingBottom)
+    // The focal point sits 27 units below the midpoint of the 480-unit print.
+    if (focus) lift += art.offsetHeight * (27 / 480)
     last = -1
     if (anchored) window.scrollTo(0, origin - offset + travel)
     return Math.max(window.innerHeight * .1, origin - window.innerHeight * .12)
@@ -90,7 +93,9 @@ export function bindPortal(track: HTMLElement, story: HTMLElement) {
     track.toggleAttribute("data-cover", cover >= .5)
     track.toggleAttribute("data-open", entry >= .968)
 
-    art.style.transform = raised ? "translateY(" + (-lift * raised) + "px) scale(" + (1 + .19 * raised) + ")" : ""
+    // Keep every column of Focus in place as the print settles below the copy.
+    const zoom = focus ? "" : " scale(" + (1 + .19 * raised) + ")"
+    art.style.transform = raised ? "translateY(" + (-lift * raised) + "px)" + zoom : ""
     first.style.setProperty("--show", String(frame.first))
     second.style.setProperty("--show", String(frame.second))
     caption.style.setProperty("--show", String(frame.caption))

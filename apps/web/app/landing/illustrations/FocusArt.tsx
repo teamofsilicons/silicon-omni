@@ -48,7 +48,8 @@ function Wash({ d, color }: { d: string; color: string }) {
 
 export function FocusArt() {
   const id = useId()
-  return <svg className="silicon-art" viewBox="0 0 1200 480" data-scene="focus" role="img"
+  // Keep the prism's spark (558, 267) on the page centerline.
+  return <svg className="silicon-art" viewBox="-42 0 1200 480" data-scene="focus" role="img"
     focusable="false" aria-label={sceneSelection("focus").alt}>
     <Screens id={id}/>
     <Wash d={front} color="#419fd8"/>

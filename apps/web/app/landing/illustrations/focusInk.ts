@@ -43,9 +43,9 @@ export const front = "M515 65L722 415Q519 413 306 417Q409 241 515 65Z"
 export const side = "M515 65L589 32Q699 211 791 369L722 415Z"
 export const beam = "M558 267L850 247V288Z"
 // One transform for the printed silhouette, the hover clip and the moving eyes.
-const angle = -4 * Math.PI / 180, scale = 1.72
+const angle = -4 * Math.PI / 180, scale = 1.46
 const c = Math.cos(angle) * scale, s = Math.sin(angle) * scale
-const tx = 762 + (scale - c) * 120 + s * 125, ty = 50 + (scale - c) * 125 - s * 120
+const tx = 771 + (scale - c) * 120 + s * 125, ty = 267 - c * 125 - s * 120
 export const pose = `matrix(${c} ${s} ${-s} ${c} ${tx} ${ty})`
 export function sproutPoint(x: number, y: number): [number, number] {
   return [tx + c * x - s * y, ty + s * x + c * y]

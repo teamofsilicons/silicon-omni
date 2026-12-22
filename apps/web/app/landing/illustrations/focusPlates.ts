@@ -62,10 +62,10 @@ export function sprout() {
   // Rotate the contours into the shared grid, keeping the cells themselves upright.
   const { paint, print } = matrix(118, sproutPoint)
   paint("M111 61L112 40 118 40 118 65Z", "#141949")
-  paint(leaves[0], (x, y, r) => tone(fern, (968 - x) / 83, r))
-  paint("M110 43Q86 45 77 23Z", (x, y, r) => tone(fern, (968 - x) / 150, r))
-  paint(leaves[1], (x, y, r) => tone(fern, (x - 932) / 99, r))
-  paint("M118 42Q145 42 154 18Z", (x, y, r) => tone(fern, (x - 958) / 124, r))
+  paint(leaves[0], (x, y, r) => tone(fern, (946 - x) / 70, r))
+  paint("M110 43Q86 45 77 23Z", (x, y, r) => tone(fern, (946 - x) / 127, r))
+  paint(leaves[1], (x, y, r) => tone(fern, (x - 915) / 84, r))
+  paint("M118 42Q145 42 154 18Z", (x, y, r) => tone(fern, (x - 937) / 105, r))
 
   paint(depth, (x, y, r) => tone(blue, .36 - (y - 120) / 720, r))
   const tops = ["M80 60L97 51H177L160 60Z", "M160 70L177 61H197L180 70Z", "M180 80L197 71H207L190 80Z", "M190 100L207 91H217L200 100Z"]

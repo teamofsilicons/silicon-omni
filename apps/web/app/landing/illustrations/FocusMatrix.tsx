@@ -1,3 +1,5 @@
+import { glyphs } from "./focusShimmer"
+
 // Focus is a server component. Lay the marks out once on the same 240 × 96
 // grid as the Accounts print. Only the color exchange and eyes track the pointer.
 type Point = [number, number]
@@ -8,6 +10,7 @@ type Plate = {
   square: Map<string, string>
   dust: Map<string, string>
   letters: string[]
+  shimmer: number[][]
 }
 const pitch = 5
 
@@ -57,15 +60,6 @@ function rowsOf(outline: string, transform: Transform) {
   return rows
 }
 
-// A few letters and figures drawn as strokes so the SVG is font-independent.
-const glyphs = [
-  "m-1-1v-.5l1-.5v4m-1 0h2", "m-1-1.7 2 3.4m0-3.4-2 3.4",
-  "m-1.2 2 2.4-4", "m-1.2-1.4 2.4 1.4-2.4 1.4", "m-1.3-.7h2.6m-2.6 1.4h2.6",
-  "m-1-2v2h2m-.5-1v3", "m0-2q-1.2 0-1.2 2t1.2 2 1.2-2-1.2-2m-1 3 2-2",
-  "m-.3-2-.6 4m2-4-.6 4m-2-2.7h3m-3 1.5h3", "m0-1h.1m-.1 2h.1",
-  "m1-1.6q-2.2-1.1-2.2 1.6t2.2 1.6", "m-1 0h2m-1-1v2",
-]
-
 export function tone(colors: string[], light: number, grain: number) {
   // The occasional jump to the opposite end of the palette gives the bright
   // squares in the shadows and the deep red pinpoints in the sunlight.
@@ -87,35 +81,38 @@ export function matrix(seed: number, transform: Transform = (x, y) => [x, y]) {
     }
   }
 
-  function print(roundness: (x: number) => number, density = .105): Plate {
+  function print(roundness: (x: number) => number, density = .073): Plate {
     // A short stroke with a round or square cap produces one whole mark.
     // Pack all marks of the same color and shape into a single path.
     const round = new Map<string, string>(), square = new Map<string, string>()
-    const letters = ["", "", "", "", ""]
+    const letters = ["", "", ""]
+    const shimmer: number[][] = [[], []]
     const dust = new Map<string, string>()
     for (const [slot, color] of cells) {
       const col = slot % 240, row = Math.floor(slot / 240)
       const x = col * pitch, y = row * pitch
       const strokes = random() < roundness(x) ? round : square
       strokes.set(color, (strokes.get(color) ?? "") + "M" + col + " " + row + "h.01")
-      if (random() < density) {
+      const detail = random()
+      if (density && detail < density + .115) {
         const rgb = parseInt(color.slice(1), 16)
-        const dark = .3 * (rgb >> 16) + .59 * (rgb >> 8 & 255) + .11 * (rgb & 255) < 146
-        const group = (dark ? 0 : 1) + (random() < .35 ? 2 : 0)
-        letters[group] += "M" + x + " " + y + glyphs[Math.floor(random() * glyphs.length)]
+        const light = .3 * (rgb >> 16) + .59 * (rgb >> 8 & 255) + .11 * (rgb & 255)
+        const group = light < 146 ? 0 : 1
+        if (detail < density) letters[group] += "M" + x + " " + y + glyphs[Math.floor(random() * glyphs.length)]
+        else if (light < 215) shimmer[group].push(slot)
       }
       if (random() < .19) {
         const dx = Math.round((random() - .5) * 25), dy = Math.round((random() - .5) * 25)
         if (!cells.has(slot + dx + dy * 240) && col + dx > 1 && col + dx < 239 && row + dy > 1 && row + dy < 95) {
           if (random() < .13) {
-            letters[4] += "M" + (x + pitch * dx) + " " + (y + pitch * dy) + glyphs[Math.floor(random() * glyphs.length)]
+            letters[2] += "M" + (x + pitch * dx) + " " + (y + pitch * dy) + glyphs[Math.floor(random() * glyphs.length)]
           } else {
             dust.set(color, (dust.get(color) ?? "") + "M" + (col + dx) + " " + (row + dy) + "h.01")
           }
         }
       }
     }
-    return { round, square, dust, letters }
+    return { round, square, dust, letters, shimmer }
   }
   return { paint, print }
 }
@@ -132,8 +129,11 @@ export function FocusMatrix({ plate }: { plate: Plate }) {
       <g className="focus-square" strokeLinecap="square" strokeWidth=".965">{strokes(plate.square)}</g>
     </g>
     <g className="focus-detail" strokeWidth=".56" strokeLinecap="round" strokeLinejoin="round">
-      {plate.letters.map((d, i) => d && <path key={i} className={i === 2 || i === 3 ? "focus-type" : undefined}
-        stroke={i === 4 ? "#485078" : i % 2 ? "#16193e" : "#fffbea"} opacity={i >= 2 ? ".5" : ".76"} d={d}/>)}
+      {plate.letters.map((d, i) => d && <path key={i} stroke={["#fffbea", "#16193e", "#485078"][i]}
+        opacity={i === 2 ? ".5" : ".68"} d={d}/>)}
     </g>
+    {plate.shimmer.map((slots, i) => slots.length > 0 &&
+      <g key={i} data-hover="" data-cells={slots.join(" ")} stroke={i ? "#162050" : "#fffaec"}
+        strokeLinejoin="round" transform="scale(1.666667)"/>)}
   </g>
 }
