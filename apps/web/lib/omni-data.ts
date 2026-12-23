@@ -43,8 +43,8 @@ export interface UpstreamCategoriesPayload {
   categories: UpstreamWorkCategory[]
 }
 
-export const CATEGORIES_REVISION = "2026-12-23.1"
-export const CATEGORIES_UPDATED_AT = "2026-12-23T20:45:38Z"
+export const CATEGORIES_REVISION = "2026-12-23.2"
+export const CATEGORIES_UPDATED_AT = "2026-12-23T21:00:00Z"
 
 /**
  * Canonical Omni-maintained work-based categories served at:
@@ -115,11 +115,13 @@ export const UPSTREAM_CATEGORIES: UpstreamWorkCategory[] = [
     label: "General",
     description: "Balanced everyday assistant for mixed work without max-effort overhead.",
     models: [
-      "claude/sonnet/latest/medium",
-      "gemini/neon/latest/medium",
-      "gpt/sol/latest/medium",
+      "gpt/astra/latest/medium",
+      "gpt/terra/latest/medium",
       "claude/opus/latest/medium",
-      "gemini/hydrogen/latest/medium",
+      "gemini/neon/latest/high",
+      "gpt/sol/latest/medium",
+      "claude/sonnet/latest/medium",
+      "claude/haiku/latest/low",
     ],
     maintained: true,
   },

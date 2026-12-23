@@ -87,11 +87,13 @@ pub fn default_work_categories() -> BTreeMap<String, WorkCategory> {
             description: "Balanced everyday assistant for mixed work without max-effort overhead."
                 .into(),
             models: vec![
-                "claude/sonnet/latest/medium".into(),
-                "gemini/neon/latest/medium".into(),
-                "gpt/sol/latest/medium".into(),
+                "gpt/astra/latest/medium".into(),
+                "gpt/terra/latest/medium".into(),
                 "claude/opus/latest/medium".into(),
-                "gemini/hydrogen/latest/medium".into(),
+                "gemini/neon/latest/high".into(),
+                "gpt/sol/latest/medium".into(),
+                "claude/sonnet/latest/medium".into(),
+                "claude/haiku/latest/low".into(),
             ],
             maintained: true,
         },
@@ -161,7 +163,7 @@ pub fn default_routing_config() -> RoutingConfig {
     RoutingConfig {
         schema_version: ROUTING_SCHEMA_VERSION,
         upstream_url,
-        upstream_revision: Some("2026-12-23.1".into()),
+        upstream_revision: Some("2026-12-23.2".into()),
         last_synced_at: None,
         default_tier_order: PlanTier::default_order(),
         account_tier_overrides: BTreeMap::new(),
