@@ -101,9 +101,10 @@ pub fn default_work_categories() -> BTreeMap<String, WorkCategory> {
             description: "Low-latency interactive turns using priority fast tiers where supported."
                 .into(),
             models: vec![
+                "gpt/astra/latest/medium/fast".into(),
                 "gpt/terra/latest/medium/fast".into(),
                 "claude/opus/latest/medium/fast".into(),
-                "gemini/hydrogen/latest/medium".into(),
+                "gemini/neon/latest/high".into(),
                 "gpt/sol/latest/medium/fast".into(),
                 "claude/sonnet/latest/medium".into(),
                 "claude/haiku/latest/low".into(),
@@ -160,7 +161,7 @@ pub fn default_routing_config() -> RoutingConfig {
     RoutingConfig {
         schema_version: ROUTING_SCHEMA_VERSION,
         upstream_url,
-        upstream_revision: Some("2026-12-14.1".into()),
+        upstream_revision: Some("2026-12-23.1".into()),
         last_synced_at: None,
         default_tier_order: PlanTier::default_order(),
         account_tier_overrides: BTreeMap::new(),

@@ -43,8 +43,8 @@ export interface UpstreamCategoriesPayload {
   categories: UpstreamWorkCategory[]
 }
 
-export const CATEGORIES_REVISION = "2026-12-14.1"
-export const CATEGORIES_UPDATED_AT = "2026-12-14T15:16:00Z"
+export const CATEGORIES_REVISION = "2026-12-23.1"
+export const CATEGORIES_UPDATED_AT = "2026-12-23T20:45:38Z"
 
 /**
  * Canonical Omni-maintained work-based categories served at:
@@ -128,9 +128,10 @@ export const UPSTREAM_CATEGORIES: UpstreamWorkCategory[] = [
     label: "Fast",
     description: "Low-latency interactive turns using priority fast tiers where supported.",
     models: [
+      "gpt/astra/latest/medium/fast",
       "gpt/terra/latest/medium/fast",
       "claude/opus/latest/medium/fast",
-      "gemini/hydrogen/latest/medium",
+      "gemini/neon/latest/high",
       "gpt/sol/latest/medium/fast",
       "claude/sonnet/latest/medium",
       "claude/haiku/latest/low",
