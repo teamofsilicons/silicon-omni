@@ -1,6 +1,8 @@
 # Changelog
 
-## v2.3.1 — 2026-12-25
+## v2.3.2 — 2026-12-25
+
+Includes everything prepared for 2.3.1, which was tagged but not published.
 
 - Running sessions follow their route. Omni resolves a session's categories and model selectors again before every turn, so an edited category, a new model, an added or removed provider and an exhausted or recovered account apply to the next prompt. Before this, a session kept the model it was created with, or its last fallback, until a new session was started.
 - A session stays on its account while that account is among the best matches. Setting the same route again no longer moves it to another account of the same tier. A failed or slow usage or model check never moves it.
@@ -8,7 +10,9 @@
 - A route or model changed during a turn is used if that turn then fails. The old backups no longer replace it.
 - Effort and fast mode set during a session stay when it moves to another model. Setting a new route starts from what the route says.
 - A session whose first prompt failed works again on the next prompt. Omni kept resuming a conversation that the provider had never saved, which failed with `No conversation found with session ID`. Sessions that are already stuck recover by themselves.
-- When a provider no longer has a conversation, Omni rebuilds it from its own history in the same turn. Before this, some providers continued without any history and Claude Code failed. This needs the Claude Code plugin 2.3.1 or newer.
+- When a provider no longer has a conversation, Omni rebuilds it from its own history in the same turn. Before this, some providers continued without any history and Claude Code failed. This needs the Claude Code plugin 2.3.2 or newer.
+- A session that moves to a provider without its own system prompt setting (Antigravity) is told its system prompt there, and told again when it changes. Before this, only a session that started there was told.
+- `session/set_config_option` accepts the thinking levels only the current model has, such as `ultra`, `persistent` or `minimal`. The effort option lists them. Before this, only `session/new` took them.
 
 ## v2.3.0 — 2026-12-15
 
