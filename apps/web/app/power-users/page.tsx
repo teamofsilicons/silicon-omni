@@ -116,7 +116,7 @@ export default function PowerUsersPage() {
             <span className="kicker">Multiple accounts</span>
             <h2>Can I use both subscriptions and see what’s left?</h2>
             <p>Create a separate local account for each subscription, even on the same plugin. Give each an unused name and sign in to each separately. This example adds a second Claude Code account with the plugin and its CLI already installed.</p>
-            <p>If both accounts have the same tier and offer the same model, ask for the model by name, like <code>claude/opus</code>. Omni uses round-robin to give each account a turn starting new sessions. It stays with that choice until you switch or the account fails. <Link href="#fallback">Add fallback models</Link> to give your agent more options.</p>
+            <p>If both accounts have the same tier and offer the same model, ask for the model by name, like <code>claude/opus</code>. Omni uses round-robin to give each account a turn starting new sessions. A session stays with that account while it’s among the best matches. If you change a category or add a better account, the session uses it from the next message. <Link href="#fallback">Add fallback models</Link> to give your agent more options.</p>
             <p>Run <code>omni limits</code> for all accounts or name one. Quota windows and reset times depend on what the provider reports. An empty result doesn’t mean unlimited usage.</p>
             <Link className="text-link" href="/docs#family-tiers">How Omni ranks account tiers <ArrowRight /></Link>
           </div>

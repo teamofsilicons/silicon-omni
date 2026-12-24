@@ -7,8 +7,8 @@ use std::sync::Mutex;
 use omni_protocol::{
     AccountLimitsReport, BillingModel, CanonicalModelInfo, CategoriesSyncReport,
     CategoryMergeEntry, CategoryMergeOutcome, DEFAULT_UPSTREAM_CATEGORIES_URL, EffortSpec,
-    FamilyRoutingPolicy, FastSpec, MeterState, ModelDescriptor, ModelQuery, ModelVersion, PlanTier,
-    ROUTING_SCHEMA_VERSION, ReplacementRule, ResolvedCandidate, RouteResolution, RouteStepTrace,
+    FamilyRoutingPolicy, FastSpec, MeterState, ModelDescriptor, ModelQuery, ModelTarget, ModelVersion,
+    PlanTier, ROUTING_SCHEMA_VERSION, ReplacementRule, ResolvedCandidate, RouteResolution, RouteStepTrace,
     RoutingConfig, UpstreamCategoriesPayload, VersionConstraint, WorkCategory, normalize_family,
 };
 
@@ -1052,6 +1052,35 @@ pub fn resolve_route(
     routing_store: &RoutingStore,
     advance_round_robin: bool,
 ) -> RouteResolution {
+    resolve_route_from(
+        None,
+        selectors,
+        explicit_effort_override,
+        explicit_fast_override,
+        models,
+        known_account_ids,
+        limits_by_account,
+        config,
+        routing_store,
+        advance_round_robin,
+    )
+}
+
+/// Like [`resolve_route`] for a session already on `current`: equally good accounts keep the
+/// session where it is instead of taking turns.
+#[allow(clippy::too_many_arguments)]
+pub fn resolve_route_from(
+    current: Option<&ModelTarget>,
+    selectors: &[String],
+    explicit_effort_override: Option<&str>,
+    explicit_fast_override: Option<bool>,
+    models: &[AccountModelEntry],
+    known_account_ids: &HashSet<String>,
+    limits_by_account: &HashMap<String, AccountLimitsReport>,
+    config: &RoutingConfig,
+    routing_store: &RoutingStore,
+    advance_round_robin: bool,
+) -> RouteResolution {
     if selectors.is_empty() {
         return RouteResolution {
             matched: false,
@@ -1209,6 +1238,7 @@ pub fn resolve_route(
 
         // 4. Resolve against live available catalog (never installs local models!).
         let mut matched_for_selector = resolve_canonical_query(
+            current,
             &effective_query,
             &requested_effort,
             requested_fast,
@@ -1353,6 +1383,7 @@ fn variant_suffix_penalty(model_id: &str) -> usize {
 
 #[allow(clippy::too_many_arguments)]
 fn resolve_canonical_query(
+    current: Option<&ModelTarget>,
     query: &ModelQuery,
     requested_effort: &str,
     requested_fast: bool,
@@ -1597,7 +1628,8 @@ fn resolve_canonical_query(
         });
 
         // Round-robin per new session across multiple accounts at the SAME tier & top version!
-        if policy.round_robin_same_tier && bucket.len() > 1 {
+        // A running session stays on its account when that is one of them.
+        if bucket.len() > 1 {
             // Rotate only equally good matches. A lower effort must not displace native Max.
             let mut i = 0;
             while i < bucket.len() {
@@ -1610,7 +1642,10 @@ fn resolve_canonical_query(
                     j += 1;
                 }
                 let slice = &mut bucket[i..j];
-                if slice.len() > 1 {
+                let here = slice.iter().map(|s| (&s.entry.account_id, &s.entry.model.id));
+                if let Some(at) = position_of(current, here) {
+                    slice[..=at].rotate_right(1);
+                } else if policy.round_robin_same_tier && slice.len() > 1 {
                     let rr_key = (query.family.clone(), tier);
                     let offset = *rr_used.entry(rr_key).or_insert_with(|| {
                         routing_store.next_rr_offset(&query.family, tier, advance_round_robin)
@@ -1651,6 +1686,14 @@ fn resolve_canonical_query(
             healthy: s.healthy,
         })
         .collect()
+}
+
+fn position_of<'a>(
+    current: Option<&ModelTarget>,
+    mut targets: impl Iterator<Item = (&'a String, &'a String)>,
+) -> Option<usize> {
+    let current = current?;
+    targets.position(|(account, model)| *account == current.account_id && *model == current.model)
 }
 
 fn effort_rank(level: &str) -> isize {

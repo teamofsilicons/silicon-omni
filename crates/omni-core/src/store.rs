@@ -10,8 +10,8 @@ use std::time::SystemTime;
 use base64::Engine;
 use chrono::Utc;
 use omni_protocol::{
-    Block, DeliveryMode, Event, McpServerConfig, ModelTarget, PermissionMode, SessionMeta,
-    SessionSummary, SystemPromptConfig, validate_session_id,
+    Block, DeliveryMode, Event, McpServerConfig, ModelTarget, PermissionMode, RouteOptions,
+    SessionMeta, SessionSummary, SystemPromptConfig, validate_session_id,
 };
 use sha2::{Digest, Sha256};
 
@@ -115,6 +115,7 @@ impl SessionStore {
             active_target,
             fallback_targets,
             Vec::new(),
+            None,
             mcp_servers,
         )
     }
@@ -131,6 +132,7 @@ impl SessionStore {
         active_target: Option<ModelTarget>,
         fallback_targets: Vec<ModelTarget>,
         route_chain: Vec<String>,
+        route_options: Option<RouteOptions>,
         mcp_servers: Vec<McpServerConfig>,
     ) -> Result<SessionMeta, StoreError> {
         self.paths.ensure_layout()?;
@@ -157,6 +159,7 @@ impl SessionStore {
             active_target,
             fallback_targets,
             route_chain,
+            route_options,
             mcp_servers,
             bindings: BTreeMap::new(),
             next_seq: 1,
@@ -342,6 +345,18 @@ impl SessionStore {
                 .map(|t| format!("{t} (fork)"))
         });
 
+        // A model given to the fork leads its route. The source's route stays as the backup.
+        let (route_chain, route_options) = match &new_target {
+            Some(target) if !source.route_chain.is_empty() => (
+                std::iter::once(target.to_spec()).chain(source.route_chain).collect(),
+                Some(RouteOptions {
+                    effort: target.effort.clone(),
+                    fast_mode: Some(target.fast_mode),
+                    ..Default::default()
+                }),
+            ),
+            _ => (source.route_chain, source.route_options),
+        };
         let meta = SessionMeta {
             session_id: new_id.clone(),
             title,
@@ -353,7 +368,8 @@ impl SessionStore {
             delivery_mode: source.delivery_mode,
             active_target: new_target.or(source.active_target),
             fallback_targets: source.fallback_targets,
-            route_chain: source.route_chain,
+            route_chain,
+            route_options,
             mcp_servers: source.mcp_servers,
             // Clean bindings so any target harness seeds full canonical history on first turn.
             bindings: BTreeMap::new(),

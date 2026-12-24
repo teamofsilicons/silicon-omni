@@ -10,8 +10,6 @@
 //!   native delta seeding, and re-attachment to `acct-a`'s original `native_session_id`
 //! - Immediate mid-turn injection (cancel-and-resend preemption without waiting for slow turn)
 
-use std::fs;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -21,59 +19,8 @@ use omni_protocol::{AuthStatus, AuthStep, EventPayload, RpcMessage};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
-fn mock_plugin_binary() -> PathBuf {
-    // Workspace target/debug/omni-plugin-mock built alongside integration tests.
-    let exe = std::env::current_exe().unwrap();
-    let mut candidates = Vec::new();
-    for ancestor in exe.ancestors().skip(1) {
-        candidates.push(ancestor.join("omni-plugin-mock"));
-        if ancestor.file_name().and_then(|n| n.to_str()) == Some("target") {
-            candidates.push(ancestor.join("debug").join("omni-plugin-mock"));
-            break;
-        }
-    }
-    if let Ok(target_dir) = std::env::var("CARGO_TARGET_DIR") {
-        candidates.push(PathBuf::from(target_dir).join("debug").join("omni-plugin-mock"));
-    }
-    candidates.push(
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target/debug/omni-plugin-mock"),
-    );
-    if let Some(bin) = candidates.iter().find(|p| p.is_file()) {
-        return bin.clone();
-    }
-    panic!(
-        "expected compiled mock plugin binary (checked {:?}); run `cargo build --bin omni-plugin-mock` first",
-        candidates
-    );
-}
-
-fn stage_mock_plugin_dir(root: &std::path::Path) -> PathBuf {
-    let dir = root.join("mock-plugin-pkg");
-    fs::create_dir_all(&dir).unwrap();
-    let bin = mock_plugin_binary();
-    let dest_bin = dir.join("omni-plugin-mock");
-    fs::copy(&bin, &dest_bin).unwrap();
-    let manifest = r#"
-id = "mock"
-name = "Mock ACP Harness"
-version = "0.1.0"
-protocol_version = 1
-entrypoint = "./omni-plugin-mock"
-isolation = "account_dir"
-
-[capabilities]
-multi_account = true
-multi_auth_slots = false
-system_prompt_override = true
-mid_turn_steer = false
-native_seed = true
-custom_block_transform = true
-limits = true
-"#;
-    fs::write(dir.join("plugin.toml"), manifest).unwrap();
-    dir
-}
+mod common;
+use common::stage_mock_plugin_dir;
 
 async fn rpc_call(
     conn: &Arc<AcpConnection>,
@@ -1334,9 +1281,8 @@ async fn canonical_routing_tiers_round_robin_replacements_categories_and_restart
     //    - When session is created, `claude/sonnet` is unavailable (no match), so Omni lands on
     //      index 1 (`acct-1x/mock-fail-429`).
     //    - Before the turn runs, `claude/sonnet` becomes available (via replacement rule -> `mock/smart`).
-    //    - When `acct-1x/mock-fail-429` fails with 429, Omni re-runs `route_chain` FROM THE START
-    //      (index 0), picks the newly available `claude/sonnet` (`mock-smart` on a 20x account),
-    //      and completes the turn seamlessly!
+    //    - The next prompt re-runs `route_chain` FROM THE START (index 0) and goes straight to the
+    //      newly available `claude/sonnet` (`mock-smart` on a 20x account), without failing first.
     let (s_fo, _) = rpc_call(
         &conn,
         &mut out_rx,
@@ -1371,8 +1317,6 @@ async fn canonical_routing_tiers_round_robin_replacements_categories_and_restart
     ]);
     let _ = rpc_call(&conn, &mut out_rx, 10, "_omni/routing/update", json!({ "config": cfg2 })).await;
 
-    // Sending a prompt hits 429 on `acct-1x/mock-fail-429` -> restarts `route_chain` from index 0
-    // -> succeeds on `acct-20x-*/mock-smart`!
     let (t1, _) = rpc_call(
         &conn,
         &mut out_rx,
@@ -1385,10 +1329,12 @@ async fn canonical_routing_tiers_round_robin_replacements_categories_and_restart
     )
     .await;
     assert_eq!(t1["stopReason"], "end_turn");
-    let fo_to = t1["_meta"]["omni"]["failover"]["to"].as_str().unwrap();
+    assert!(t1["_meta"]["omni"]["failover"].is_null(), "nothing had to fail: {t1}");
+    let target = engine.load_session(&fo_sid).await.unwrap().meta_snapshot().await.active_target.unwrap();
     assert!(
-        fo_to.ends_with("/mock-smart") && fo_to.starts_with("acct-20x-"),
-        "expected restart-from-start failover to 20x mock-smart, got: {fo_to}"
+        target.model == "mock-smart" && target.account_id.starts_with("acct-20x-"),
+        "expected the newly available 20x mock-smart, got: {}",
+        target.to_spec()
     );
 
     // 6. Reset `design` category back to upstream/default via `_omni/routing/reset_category`.

@@ -14,8 +14,8 @@ use std::time::{Duration, Instant};
 use futures::future::join_all;
 use omni_protocol::{
     ACP_PROTOCOL_VERSION, DeliveryMode, ImplementationInfo, InitializeResult, ModelTarget,
-    OmniSessionOptions, PermissionMode, PermissionOutcome, RequestPermissionParams, RoutingConfig,
-    RequestPermissionResult, RpcError, RpcId, RpcMessage, RpcNotification, RpcRequest, RpcResponse,
+    OmniSessionOptions, PermissionMode, PermissionOutcome, RequestPermissionParams, RouteOptions,
+    RoutingConfig, RequestPermissionResult, RpcError, RpcId, RpcMessage, RpcNotification, RpcRequest, RpcResponse,
     SessionCancelParams, SessionLoadParams, SessionLoadResult, SessionNewParams, SessionNewResult,
     SessionPromptParams, SessionSetConfigOptionParams, SessionSetConfigOptionResult,
     SystemPromptConfig, SystemPromptMode, acp_method, omni_method,
@@ -407,6 +407,7 @@ impl AcpConnection {
                     let (primary, fallbacks, resolution) = self
                         .engine
                         .resolve_session_targets(
+                            None,
                             &selectors,
                             omni_opts.effort.as_deref(),
                             omni_opts.fast_mode,
@@ -441,6 +442,11 @@ impl AcpConnection {
                         target,
                         fallback_targets,
                         route_chain,
+                        Some(RouteOptions {
+                            effort: omni_opts.effort,
+                            fast_mode: omni_opts.fast_mode,
+                            ..Default::default()
+                        }),
                         p.mcp_servers,
                     )
                     .await
@@ -522,9 +528,7 @@ impl AcpConnection {
                     .map_err(|e| RpcError::new(RpcError::NOT_FOUND, e))?;
                 let meta = match p.config_id.as_str() {
                     "model" => {
-                        let existing_target = conductor.meta_snapshot().await.active_target;
-                        let prev_effort = existing_target.as_ref().and_then(|t| t.effort.clone());
-                        let prev_fast = existing_target.as_ref().map(|t| t.fast_mode);
+                        let before = conductor.meta_snapshot().await;
                         let accounts = self.engine.list_accounts().unwrap_or_default();
                         let is_explicit_known = p
                             .value
@@ -533,20 +537,24 @@ impl AcpConnection {
                         if is_explicit_known {
                             let mut target = ModelTarget::parse_spec(&p.value)
                                 .map_err(RpcError::invalid_params)?;
-                            target.effort = prev_effort;
-                            target.fast_mode = prev_fast.unwrap_or(false);
+                            if let Some(prev) = before.active_target {
+                                target.effort = prev.effort;
+                                target.fast_mode = prev.fast_mode;
+                            }
                             conductor
                                 .set_model_target(target)
                                 .await
                                 .map_err(RpcError::invalid_params)?
                         } else {
                             let chain = vec![p.value.clone()];
+                            let (effort, fast) = before.route_defaults();
                             let (primary, fallbacks, _) = self
                                 .engine
                                 .resolve_session_targets(
+                                    before.active_target.as_ref(),
                                     &chain,
-                                    prev_effort.as_deref(),
-                                    prev_fast,
+                                    effort.as_deref(),
+                                    fast,
                                     true,
                                 )
                                 .await
@@ -577,15 +585,15 @@ impl AcpConnection {
                                 "`route` requires at least one model selector or work category",
                             ));
                         }
-                        let existing_target = conductor.meta_snapshot().await.active_target;
-                        let prev_effort = existing_target.as_ref().and_then(|t| t.effort.clone());
-                        let prev_fast = existing_target.as_ref().map(|t| t.fast_mode);
+                        let before = conductor.meta_snapshot().await;
+                        let (effort, fast) = before.route_defaults();
                         let (primary, fallbacks, _) = self
                             .engine
                             .resolve_session_targets(
+                                before.active_target.as_ref(),
                                 &specs,
-                                prev_effort.as_deref(),
-                                prev_fast,
+                                effort.as_deref(),
+                                fast,
                                 true,
                             )
                             .await
@@ -1223,7 +1231,7 @@ impl AcpConnection {
                         let fast = p.get("fastMode").and_then(Value::as_bool);
                         let (primary, _, _) = self
                             .engine
-                            .resolve_session_targets(&[spec.to_owned()], effort, fast, true)
+                            .resolve_session_targets(None, &[spec.to_owned()], effort, fast, true)
                             .await
                             .map_err(RpcError::invalid_params)?;
                         Some(primary)

@@ -11,7 +11,8 @@ use std::time::{Duration, Instant};
 
 use omni_protocol::{
     AccountBinding, AcpContentBlock, AcpSessionUpdate, Block, DeliveryMode, ErrorKind, Event,
-    EventPayload, MetaKind, ModelTarget, PermissionMode, SeedSessionParams, SeedSessionResult,
+    EventPayload, MetaKind, ModelTarget, PermissionMode, RouteOptions, RpcError,
+    SeedSessionParams, SeedSessionResult,
     SessionMeta, SessionPromptResult, SessionUpdateParams, SteerParams, SystemPromptConfig,
     SystemPromptMode, ToolKind, ToolLocation, ToolStatus, TransformBlocksParams, TurnStopReason,
     TurnUsage, acp_block_to_canonical, acp_tool_content_to_blocks, canonical_block_to_acp,
@@ -21,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::{Mutex, Notify, RwLock, broadcast, mpsc};
 
-use crate::acp_client::{AcpClient, PermissionCallback};
+use crate::acp_client::{AcpClient, AcpClientError, PermissionCallback};
 use crate::plugin_client::PluginClientPool;
 use crate::registry::{LoadedPlugin, Registry};
 use crate::store::{SessionStore, now_iso};
@@ -37,14 +38,20 @@ pub enum SessionBroadcast {
     CanonicalEvent(Event),
 }
 
-/// Callback invoked by [`SessionConductor`] on failover to re-evaluate the session's
-/// `route_chain` from the very start against live models, limits, replacement rules, and tiers.
+/// A session's route, to be resolved against live models, limits, replacement rules, and tiers.
+pub struct RouteRequest {
+    pub selectors: Vec<String>,
+    pub effort: Option<String>,
+    pub fast_mode: Option<bool>,
+    /// The target a session is on, before a turn: it stays there unless something is better.
+    /// `None` after a failure, when it has to move.
+    pub current: Option<ModelTarget>,
+}
+
+/// Callback invoked by [`SessionConductor`] before a turn and on failover to re-evaluate the
+/// session's `route_chain` from the very start. Returns targets in order, best first.
 pub type RouteResolverFn = Arc<
-    dyn Fn(
-            Vec<String>,
-            Option<String>,
-            Option<bool>,
-        ) -> Pin<Box<dyn Future<Output = Result<Vec<ModelTarget>, String>> + Send>>
+    dyn Fn(RouteRequest) -> Pin<Box<dyn Future<Output = Result<Vec<ModelTarget>, String>> + Send>>
         + Send
         + Sync,
 >;
@@ -149,6 +156,8 @@ struct TurnRoute {
     attempted: HashSet<(String, String)>,
     last_failover: Option<Value>,
     continuing: bool,
+    /// Accounts whose lost conversation was already rebuilt during this turn.
+    rebuilt: HashSet<String>,
 }
 
 struct ActiveTurn {
@@ -177,6 +186,9 @@ pub struct SessionConductor {
     tx: broadcast::Sender<SessionBroadcast>,
     permission_forwarder: RwLock<Option<PermissionCallback>>,
     route_resolver: RwLock<Option<RouteResolverFn>>,
+    /// Targets that failed recently and when to try them in their usual place again
+    /// (`None`: once the route changes). Until then they come last.
+    failures: std::sync::Mutex<HashMap<(String, String), Option<Instant>>>,
     turn_settled: Notify,
 }
 
@@ -204,6 +216,7 @@ impl SessionConductor {
             tx,
             permission_forwarder: RwLock::new(None),
             route_resolver: RwLock::new(None),
+            failures: std::sync::Mutex::new(HashMap::new()),
             turn_settled: Notify::new(),
         })
     }
@@ -388,6 +401,7 @@ impl SessionConductor {
             return Ok(json!({ "warmed": false, "busy": true }));
         }
         let _guard = self.turn_lock.lock().await;
+        self.follow_route().await;
         let target = {
             let meta = self.meta.lock().await;
             meta.active_target.clone().ok_or_else(|| {
@@ -409,18 +423,8 @@ impl SessionConductor {
             .to_string();
 
         let started = Instant::now();
-        let (_, native_seed_id, needs_reload) = self
-            .prepare_delta_seed(&account.id, &plugin, &account_dir, &target.model, None)
-            .await?;
-        let (_, native_session_id, _) = self
-            .ensure_harness(
-                &account.id,
-                &plugin,
-                &account_dir,
-                &target,
-                native_seed_id,
-                needs_reload,
-            )
+        let (_, _, native_session_id, _) = self
+            .attach(&account.id, &plugin, &account_dir, &target, None)
             .await?;
         Ok(json!({
             "warmed": true,
@@ -461,10 +465,16 @@ impl SessionConductor {
                 .get_account(&t.account_id)
                 .map_err(|e| e.to_string())?;
         }
+        self.forget_failures(None);
         let mut meta = self.meta.lock().await;
-        // A retry resolves route_chain again. Never resurrect a replaced or cleared backup.
+        // The route is resolved again later. Never resurrect a replaced or cleared backup.
         meta.route_chain = meta.active_target.iter().map(ModelTarget::to_spec)
             .chain(selectors).collect();
+        meta.route_options = meta.active_target.as_ref().map(|active| RouteOptions {
+            effort: active.effort.clone(),
+            fast_mode: Some(active.fast_mode),
+            ..Default::default()
+        });
         meta.fallback_targets = targets;
         meta.updated_at = now_iso();
         self.store.save_meta(&meta).map_err(|e| e.to_string())?;
@@ -478,6 +488,7 @@ impl SessionConductor {
             .registry
             .get_account(&target.account_id)
             .map_err(|e| e.to_string())?;
+        self.forget_failures(None);
         let mut meta = self.meta.lock().await;
         let prev = meta.active_target.clone();
         meta.active_target = Some(target.clone());
@@ -533,7 +544,23 @@ impl SessionConductor {
                 .get_account(&fb.account_id)
                 .map_err(|e| e.to_string())?;
         }
+        self.forget_failures(None);
         let mut meta = self.meta.lock().await;
+        let (effort, fast_mode) = meta.route_defaults();
+        meta.route_options = Some(RouteOptions { effort, fast_mode, ..Default::default() });
+        self.move_to(&mut meta, &account.plugin_id, route_chain, target, fallback_targets)?;
+        Ok(meta.clone())
+    }
+
+    /// Save where the route now leads and tell subscribers.
+    fn move_to(
+        &self,
+        meta: &mut SessionMeta,
+        plugin_id: &str,
+        route_chain: Vec<String>,
+        target: ModelTarget,
+        fallback_targets: Vec<ModelTarget>,
+    ) -> Result<(), String> {
         let prev = meta.active_target.clone();
         meta.route_chain = route_chain.clone();
         meta.active_target = Some(target.clone());
@@ -542,7 +569,7 @@ impl SessionConductor {
         let seq = meta.next_seq;
         meta.next_seq += 1;
         let turn = meta.next_turn;
-        self.store.save_meta(&meta).map_err(|e| e.to_string())?;
+        self.store.save_meta(meta).map_err(|e| e.to_string())?;
 
         let meta_kind = if prev
             .as_ref()
@@ -571,20 +598,106 @@ impl SessionConductor {
                     "previous": prev,
                     "current": target,
                     "routeChain": route_chain,
-                    "pluginId": account.plugin_id,
+                    "pluginId": plugin_id,
                 }),
             },
         )
-        .with_origin(&target.account_id, &account.plugin_id, &target.model);
+        .with_origin(&target.account_id, plugin_id, &target.model);
         let _ = self.store.append_event(&ev);
         let _ = self.tx.send(SessionBroadcast::CanonicalEvent(ev));
-        Ok(meta.clone())
+        Ok(())
+    }
+
+    /// Before a turn, move the session to wherever its route leads now. Categories, models,
+    /// providers and limits may all have changed since the last turn, and a provider the session
+    /// had to leave may be back. On any doubt the session stays where it is.
+    async fn follow_route(&self) {
+        let before = self.meta.lock().await.clone();
+        if before.route_chain.is_empty() || before.active_target.is_none() {
+            return;
+        }
+        let Some(resolve) = self.route_resolver.read().await.clone() else {
+            return;
+        };
+        let (effort, fast_mode) = before.route_defaults();
+        let resolved = resolve(RouteRequest {
+            selectors: before.route_chain.clone(),
+            effort,
+            fast_mode,
+            current: before.active_target.clone(),
+        })
+        .await;
+        let mut targets = match resolved {
+            Ok(targets) if !targets.is_empty() => targets,
+            Ok(_) => return,
+            Err(err) => {
+                tracing::debug!(session_id = %self.session_id(), "keeping the current target: {err}");
+                return;
+            }
+        };
+        for target in &mut targets {
+            before.apply_session_choices(target);
+        }
+        self.put_failures_last(&mut targets);
+        let target = targets.remove(0);
+        let Ok(account) = self.registry.get_account(&target.account_id) else {
+            return;
+        };
+
+        let mut meta = self.meta.lock().await;
+        // Whoever changed the session in the meantime has already decided where it goes.
+        if meta.route_chain != before.route_chain
+            || meta.route_options != before.route_options
+            || meta.active_target != before.active_target
+        {
+            return;
+        }
+        if meta.active_target.as_ref() == Some(&target) {
+            meta.fallback_targets = targets;
+        } else if let Err(err) =
+            self.move_to(&mut meta, &account.plugin_id, before.route_chain, target, targets)
+        {
+            tracing::warn!(session_id = %self.session_id(), "could not save the new target: {err}");
+        }
+    }
+
+    /// Try targets that failed earlier in their usual place again: all of them, or one account's.
+    pub fn forget_failures(&self, account_id: Option<&str>) {
+        self.failures
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|(account, _), _| account_id.is_some_and(|id| id != account));
+    }
+
+    fn remember_failure(&self, target: &ModelTarget, kind: &ErrorKind) {
+        let retry_after = match kind {
+            // The conversation will not get shorter.
+            ErrorKind::ContextLimit => None,
+            ErrorKind::Limit | ErrorKind::Auth => Some(Duration::from_secs(300)),
+            _ => Some(Duration::from_secs(120)),
+        };
+        self.failures.lock().unwrap_or_else(|e| e.into_inner()).insert(
+            (target.account_id.clone(), target.model.clone()),
+            retry_after.map(|wait| Instant::now() + wait),
+        );
+    }
+
+    fn put_failures_last(&self, targets: &mut [ModelTarget]) {
+        let mut failures = self.failures.lock().unwrap_or_else(|e| e.into_inner());
+        let now = Instant::now();
+        failures.retain(|_, retry_at| retry_at.is_none_or(|at| at > now));
+        targets.sort_by_key(|t| failures.contains_key(&(t.account_id.clone(), t.model.clone())));
     }
 
     pub async fn set_effort(&self, effort: Option<String>) -> Result<SessionMeta, String> {
         let mut meta = self.meta.lock().await;
+        let options = meta.route_options_mut();
+        options.session_effort = effort.clone();
+        if effort.is_none() {
+            options.effort = None;
+        }
         if let Some(target) = meta.active_target.as_mut() {
-            target.effort = effort.clone();
+            target.effort = effort;
         }
         meta.updated_at = now_iso();
         self.store.save_meta(&meta).map_err(|e| e.to_string())?;
@@ -593,6 +706,7 @@ impl SessionConductor {
 
     pub async fn set_fast_mode(&self, fast_mode: bool) -> Result<SessionMeta, String> {
         let mut meta = self.meta.lock().await;
+        meta.route_options_mut().session_fast_mode = Some(fast_mode);
         if let Some(target) = meta.active_target.as_mut() {
             target.fast_mode = fast_mode;
         }
@@ -828,6 +942,7 @@ impl SessionConductor {
         canonical_blocks: Vec<Block>,
         raw_acp_blocks: Vec<AcpContentBlock>,
     ) -> Result<SessionPromptResult, String> {
+        self.follow_route().await;
         let (primary_target, fallback_targets, route_chain) = {
             let meta = self.meta.lock().await;
             let primary = meta.active_target.clone().ok_or_else(|| {
@@ -878,13 +993,14 @@ impl SessionConductor {
             attempted: HashSet::new(),
             last_failover: None,
             continuing: false,
+            rebuilt: HashSet::new(),
         };
         while let Some(target) = route.candidates.pop_front() {
             if self.cancel_requested.load(Ordering::Acquire) {
                 return self.cancelled_turn(turn_id).await;
             }
             let target_key = (target.account_id.clone(), target.model.clone());
-            if !route.attempted.insert(target_key) {
+            if !route.attempted.insert(target_key.clone()) {
                 continue;
             }
             let idx = route.attempted.len() - 1;
@@ -905,24 +1021,13 @@ impl SessionConductor {
                     .display()
                     .to_string();
 
-                let (preamble, native_seed_id, needs_reload) = self
-                    .prepare_delta_seed(
-                        &account.id,
-                        &plugin,
-                        &account_dir,
-                        &target.model,
-                        (!route.continuing).then_some(user_seq),
-                    )
-                    .await?;
-
-                let (client, native_session_id, system_prompt_applied) = self
-                    .ensure_harness(
+                let (preamble, client, native_session_id, system_prompt_applied) = self
+                    .attach(
                         &account.id,
                         &plugin,
                         &account_dir,
                         &target,
-                        native_seed_id,
-                        needs_reload,
+                        (!route.continuing).then_some(user_seq),
                     )
                     .await?;
                 Ok((account, plugin, preamble, client, native_session_id, system_prompt_applied))
@@ -1341,6 +1446,34 @@ impl SessionConductor {
                         dead.client.shutdown().await;
                     }
                     let msg = err.to_string();
+                    // The provider no longer has this conversation. Omni does, so start a new one
+                    // from its history and send the prompt again.
+                    if matches!(&err, AcpClientError::Rpc { code: RpcError::NOT_FOUND, .. })
+                        && collected_payloads.is_empty()
+                        && route.rebuilt.insert(account.id.clone())
+                    {
+                        self.traces.finish(
+                            &trace_id, duration_ms, "failover", Some("error"), None, None, Some(&msg),
+                        );
+                        self.meta.lock().await.bindings.remove(&account.id);
+                        let event = self.commit_event_for_turn(
+                            turn_id,
+                            EventPayload::Meta {
+                                kind: MetaKind::Warning,
+                                message: format!(
+                                    "`{}` no longer has this conversation; continuing from Omni's history",
+                                    account.id
+                                ),
+                                detail: json!({ "nativeSessionId": native_session_id, "reason": msg }),
+                            },
+                            Some((&account.id, &plugin.manifest.id, &target.model)),
+                            false,
+                        ).await?;
+                        let _ = self.tx.send(SessionBroadcast::CanonicalEvent(event));
+                        route.attempted.remove(&target_key);
+                        route.candidates.push_front(target);
+                        continue;
+                    }
                     let outcome = self.failed_attempt(
                         turn_id, &target, &mut route, msg.clone(), collected_payloads, streamed_usage,
                     ).await;
@@ -1388,13 +1521,8 @@ impl SessionConductor {
     ) -> Result<(), String> {
         let kind = classify_error(&message);
         if is_failover_error(&kind) {
-            self.refresh_candidates_from_route_start(
-                &route.selectors,
-                target.effort.clone(),
-                Some(target.fast_mode),
-                &route.attempted,
-                &mut route.candidates,
-            ).await;
+            self.remember_failure(target, &kind);
+            self.refresh_candidates_from_route_start(target, route).await;
         } else {
             route.candidates.clear();
         }
@@ -1429,6 +1557,13 @@ impl SessionConductor {
             tracing::warn!(session_id = %self.session_id(), from = %target.to_spec(),
                 to = %next.to_spec(), error = %message, "switching to fallback target");
         } else {
+            // Keep a conversation worth resuming. One that never finished a turn is not: the
+            // provider may not even have saved it, and resuming it would fail from now on.
+            let mut meta = self.meta.lock().await;
+            if meta.bindings.get(&target.account_id).is_some_and(|b| b.synced_seq == 0) {
+                meta.bindings.remove(&target.account_id);
+            }
+            drop(meta);
             let stop_reason = if cancelled { TurnStopReason::Cancelled } else { TurnStopReason::Error };
             progress.push(EventPayload::TurnEnd { stop_reason, usage });
         }
@@ -1454,38 +1589,69 @@ impl SessionConductor {
     /// Re-run the session's `route_chain` from the start on failure so any higher-priority
     /// provider/model that recovered since an earlier turn is retried first, while avoiding
     /// repeating candidates already attempted during this turn.
-    async fn refresh_candidates_from_route_start(
-        &self,
-        route_chain: &[String],
-        effort: Option<String>,
-        fast_mode: Option<bool>,
-        attempted_this_turn: &HashSet<(String, String)>,
-        candidates: &mut VecDeque<ModelTarget>,
-    ) {
-        if route_chain.is_empty() {
-            return;
+    async fn refresh_candidates_from_route_start(&self, failed: &ModelTarget, route: &mut TurnRoute) {
+        let meta = self.meta.lock().await.clone();
+        // The route or model was changed while this turn was running: continue with that.
+        if meta.route_chain != route.selectors || meta.active_target.as_ref() != Some(failed) {
+            route.selectors = meta.route_chain.clone();
+            route.candidates =
+                meta.active_target.iter().chain(&meta.fallback_targets).cloned().collect();
         }
-        let resolver = self.route_resolver.read().await.clone();
-        let Some(resolve_fn) = resolver else {
-            return;
-        };
-        if let Ok(fresh) = resolve_fn(route_chain.to_vec(), effort, fast_mode).await {
-            let mut rebuilt: VecDeque<ModelTarget> = VecDeque::new();
-            let mut seen: HashSet<(String, String)> = HashSet::new();
-            for cand in fresh {
-                let key = (cand.account_id.clone(), cand.model.clone());
-                if !attempted_this_turn.contains(&key) && seen.insert(key) {
-                    rebuilt.push_back(cand);
-                }
+        let mut targets = Vec::new();
+        if !route.selectors.is_empty()
+            && let Some(resolve) = self.route_resolver.read().await.clone()
+        {
+            let (effort, fast_mode) = meta.route_defaults();
+            targets = resolve(RouteRequest {
+                selectors: route.selectors.clone(),
+                effort,
+                fast_mode,
+                current: None,
+            })
+            .await
+            .unwrap_or_default();
+            for target in &mut targets {
+                meta.apply_session_choices(target);
             }
-            // Keep any remaining static fallback candidates that weren't in `fresh` at the tail.
-            for existing in candidates.drain(..) {
-                let key = (existing.account_id.clone(), existing.model.clone());
-                if !attempted_this_turn.contains(&key) && seen.insert(key) {
-                    rebuilt.push_back(existing);
-                }
+        }
+        // Keep any remaining static fallback candidates that weren't resolved again at the tail.
+        targets.extend(route.candidates.drain(..));
+        self.put_failures_last(&mut targets);
+        let mut seen = route.attempted.clone();
+        targets.retain(|t| seen.insert((t.account_id.clone(), t.model.clone())));
+        route.candidates = targets.into();
+    }
+
+    /// Bring the target's native conversation up to date with Omni's history and make sure its
+    /// harness is running. Returns `(preamble, client, native_session_id, system_prompt_applied)`.
+    async fn attach(
+        &self,
+        account_id: &str,
+        plugin: &LoadedPlugin,
+        account_dir: &str,
+        target: &ModelTarget,
+        exclude_seq: Option<u64>,
+    ) -> Result<(Option<String>, Arc<AcpClient>, String, bool), String> {
+        let mut rebuilt = false;
+        loop {
+            let known = {
+                let meta = self.meta.lock().await;
+                meta.bindings.get(account_id).is_some_and(|b| b.synced_seq > 0)
+            };
+            let (preamble, native_seed_id, needs_reload) = self
+                .prepare_delta_seed(account_id, plugin, account_dir, &target.model, exclude_seq)
+                .await?;
+            let expected = native_seed_id.clone();
+            let (client, native_session_id, system_prompt_applied) = self
+                .ensure_harness(account_id, plugin, account_dir, target, native_seed_id, needs_reload)
+                .await?;
+            // The provider could not resume the conversation and started an empty one, but was
+            // only given what is new. Go around once more to give it the whole history.
+            if known && !rebuilt && expected.as_ref() != Some(&native_session_id) {
+                rebuilt = true;
+                continue;
             }
-            *candidates = rebuilt;
+            return Ok((preamble, client, native_session_id, system_prompt_applied));
         }
     }
 
@@ -1498,8 +1664,20 @@ impl SessionConductor {
         target_model: &str,
         exclude_seq: Option<u64>,
     ) -> Result<(Option<String>, Option<String>, bool), String> {
+        let running = {
+            let warm = self.warm.lock().await;
+            warm.get(account_id)
+                .filter(|h| h.client.is_alive())
+                .map(|h| h.native_session_id.clone())
+        };
         let (cwd, binding, system_prompt) = {
-            let meta = self.meta.lock().await;
+            let mut meta = self.meta.lock().await;
+            // A conversation that never finished a turn only exists while its process runs.
+            if meta.bindings.get(account_id).is_some_and(|b| {
+                b.synced_seq == 0 && running.as_ref() != Some(&b.native_session_id)
+            }) {
+                meta.bindings.remove(account_id);
+            }
             (
                 meta.cwd.clone(),
                 meta.bindings.get(account_id).cloned(),
@@ -1753,6 +1931,15 @@ impl SessionConductor {
             old.client.shutdown().await;
         }
 
+        // The same goes for one whose process was just replaced, unless it has been seeded.
+        let native_session_hint = if needs_reload {
+            native_session_hint
+        } else {
+            let meta = self.meta.lock().await;
+            let known = meta.bindings.get(account_id).is_some_and(|b| b.synced_seq > 0);
+            native_session_hint.filter(|_| known)
+        };
+
         // Prepare fresh spawn spec from plugin.
         let spec = self
             .plugins
@@ -1859,7 +2046,12 @@ impl SessionConductor {
                     originated_seqs: Vec::new(),
                     updated_at: now_iso(),
                 });
-            entry.native_session_id = native_session_id.clone();
+            if entry.native_session_id != native_session_id {
+                // What the previous conversation had seen says nothing about this one.
+                entry.native_session_id = native_session_id.clone();
+                entry.synced_seq = 0;
+                entry.originated_seqs.clear();
+            }
             entry.updated_at = now_iso();
             meta.updated_at = now_iso();
             self.store.save_meta(&meta).map_err(|e| e.to_string())?;

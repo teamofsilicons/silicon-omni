@@ -174,7 +174,7 @@ my-claude-max/claude-opus-5-5`,
     number: "04",
     title: "Ordered fallbacks",
     summary:
-      "Supply a priority-ordered list of canonical queries; on failure, Omni re-evaluates from index 0.",
+      "Supply a priority-ordered list of canonical queries; Omni re-evaluates it from index 0 before every turn and on failure.",
     blocks: [
       {
         type: "p",
@@ -183,6 +183,10 @@ my-claude-max/claude-opus-5-5`,
       {
         type: "p",
         text: "When an active provider fails mid-session (rate limit, 429, exhausted quota, or dropped backend), Omni does NOT blindly march forward past earlier tiers. Instead, it re-evaluates the entire list from the start (index 0) while excluding the specific target(s) that already failed in the current turn. That way, if your first-choice model has another healthy account—or recovered since an earlier turn—it runs immediately.",
+      },
+      {
+        type: "p",
+        text: "Running sessions follow the same list. Before every turn Omni resolves it again, so an edited category, a new model, an added provider or a recovered account applies to the next prompt. You don't need a new session, and the conversation moves along. A session stays on its account while that account is among the best matches. A target that failed is tried again after a few minutes, or right away once you sign in again or set the route again. A model you pick by hand stays until you change it.",
       },
       {
         type: "code",

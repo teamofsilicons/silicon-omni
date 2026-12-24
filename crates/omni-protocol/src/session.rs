@@ -211,6 +211,22 @@ impl AccountBinding {
     }
 }
 
+/// Effort and fast-mode choices that go with a session's `route_chain`.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RouteOptions {
+    /// Defaults given with the route. A selector that names its own effort or speed wins.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fast_mode: Option<bool>,
+    /// Changed during the session. These win over the route until a new route is set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_fast_mode: Option<bool>,
+}
+
 /// Durable metadata stored alongside `~/.omni/sessions/<id>.jsonl`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -233,9 +249,13 @@ pub struct SessionMeta {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fallback_targets: Vec<ModelTarget>,
     /// Original ordered route selectors (canonical queries, work categories, or explicit targets)
-    /// re-evaluated from the start on failure so newly available higher-priority models are tried first.
+    /// re-evaluated before every turn and on failure, so changes to categories, models and
+    /// providers reach running sessions. Empty when a model was picked by hand.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub route_chain: Vec<String>,
+    /// `None` in sessions saved before 2.3.1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route_options: Option<RouteOptions>,
     #[serde(default)]
     pub mcp_servers: Vec<McpServerConfig>,
     /// Map from `account_id` -> native session binding + sync watermark.
@@ -249,6 +269,41 @@ pub struct SessionMeta {
     pub next_turn: u64,
     #[serde(default, skip_serializing_if = "Value::is_null")]
     pub extra: Value,
+}
+
+impl SessionMeta {
+    /// Effort and fast mode to resolve the session's route with.
+    pub fn route_defaults(&self) -> (Option<String>, Option<bool>) {
+        match (&self.route_options, &self.active_target) {
+            (Some(o), _) => (
+                o.session_effort.clone().or_else(|| o.effort.clone()),
+                o.session_fast_mode.or(o.fast_mode),
+            ),
+            (None, Some(t)) => (t.effort.clone(), Some(t.fast_mode)),
+            (None, None) => (None, None),
+        }
+    }
+
+    /// The options, created from the active target for sessions saved before they existed.
+    pub fn route_options_mut(&mut self) -> &mut RouteOptions {
+        if self.route_options.is_none() {
+            let (effort, fast_mode) = self.route_defaults();
+            self.route_options = Some(RouteOptions { effort, fast_mode, ..Default::default() });
+        }
+        self.route_options.as_mut().unwrap()
+    }
+
+    /// Apply what was changed during the session to a target its route resolved to.
+    pub fn apply_session_choices(&self, target: &mut ModelTarget) {
+        if let Some(options) = &self.route_options {
+            if options.session_effort.is_some() {
+                target.effort = options.session_effort.clone();
+            }
+            if let Some(fast) = options.session_fast_mode {
+                target.fast_mode = fast;
+            }
+        }
+    }
 }
 
 fn default_next_seq() -> u64 {

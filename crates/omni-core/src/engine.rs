@@ -12,18 +12,20 @@ use omni_protocol::{
     AuthStartParams, AuthStep, AuthSubmitParams, CanonicalModelInfo, CategoriesSyncReport,
     ConfigOptionChoice, CustomModelHint, DeliveryMode, Event, InstalledPluginView, McpServerConfig,
     MeterState, ModelDescriptor, ModelTarget, PermissionMode, PlanTier, PluginActionDescriptor,
-    QuotaKind, RouteResolution, RoutingConfig, RunActionParams, RunActionResult,
+    QuotaKind, RouteOptions, RouteResolution, RoutingConfig, RunActionParams, RunActionResult,
     SessionConfigOption, SessionMeta, SessionSummary, SessionUpdateParams, SystemPromptConfig,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::{Mutex, broadcast};
 
-use crate::conductor::{RouteResolverFn, SessionBroadcast, SessionConductor};
+use crate::conductor::{RouteRequest, RouteResolverFn, SessionBroadcast, SessionConductor};
 use crate::paths::{OmniPaths, atomic_write_private};
 use crate::plugin_client::PluginClientPool;
 use crate::registry::{LoadedPlugin, Registry};
-use crate::routing::{RoutingStore, classify_model_descriptor, detect_plan_tier, resolve_route};
+use crate::routing::{
+    RoutingStore, classify_model_descriptor, detect_plan_tier, resolve_route_from,
+};
 use crate::store::SessionStore;
 use crate::trace::{RequestTrace, TraceStore};
 
@@ -145,6 +147,8 @@ pub struct OmniEngine {
     models_cache: Mutex<HashMap<String, CachedModelsEntry>>,
     models_fetch_lock: Mutex<()>,
     limits_cache: Mutex<HashMap<String, CachedLimitsEntry>>,
+    /// Last usage report that said something, per signed-in account. Stands in while checks fail.
+    last_good_limits: Mutex<HashMap<String, AccountLimitsReport>>,
     limits_fetch_lock: Mutex<()>,
     dashboard_tx: broadcast::Sender<DashboardEvent>,
     /// OAuth / device-code sign-ins waiting for a person, keyed by account and step. The plugin
@@ -154,6 +158,9 @@ pub struct OmniEngine {
 
 /// How long a started sign-in keeps the daemon awake: plugins keep a login session this long.
 const PENDING_AUTH_TTL: Duration = Duration::from_secs(15 * 60);
+
+/// How long a turn waits for models and usage that need refreshing before it goes with what is known.
+const TURN_ROUTE_WAIT: Duration = Duration::from_secs(2);
 
 /// The step id of a sign-in step that a plugin process holds open while a person acts on it.
 fn held_auth_step_id(step: &AuthStep) -> Option<&str> {
@@ -182,6 +189,10 @@ impl OmniEngine {
         let traces = TraceStore::open(&paths)?;
         let routing = Arc::new(RoutingStore::open(paths.clone()));
         let persisted_limits = load_persisted_limits_cache(&paths);
+        let mut last_good_limits = HashMap::new();
+        for entry in persisted_limits.values() {
+            remember_good_limits(&mut last_good_limits, &entry.report);
+        }
         let (dashboard_tx, _) = broadcast::channel(1024);
 
         let engine = Arc::new(Self {
@@ -205,6 +216,7 @@ impl OmniEngine {
             models_fetch_lock: Mutex::new(()),
             pending_auth: std::sync::Mutex::new(HashMap::new()),
             limits_cache: Mutex::new(persisted_limits),
+            last_good_limits: Mutex::new(last_good_limits),
             limits_fetch_lock: Mutex::new(()),
             dashboard_tx,
         });
@@ -805,6 +817,11 @@ impl OmniEngine {
         if !is_poll || matches!(step, AuthStep::Done { .. }) {
             self.notify_state("auth");
         }
+        if matches!(step, AuthStep::Done { .. }) {
+            for conductor in self.conductors.lock().await.values() {
+                conductor.forget_failures(Some(account_id));
+            }
+        }
         Ok(step)
     }
 
@@ -977,8 +994,10 @@ impl OmniEngine {
                 )
             });
             let fresh = join_all(futs).await;
+            let mut last_good = self.last_good_limits.lock().await;
             let mut cache = self.limits_cache.lock().await;
             for (id, entry) in fresh {
+                remember_good_limits(&mut last_good, &entry.report);
                 freshly_fetched_ids.insert(id.clone());
                 cache.insert(id, entry);
             }
@@ -1189,7 +1208,7 @@ impl OmniEngine {
         if !stale_accounts.is_empty() {
             let futs = stale_accounts.into_iter().map(|acct| async move {
                 let Ok(plugin) = self.registry.get_plugin(&acct.plugin_id) else {
-                    return (acct.id, 30u64, Vec::new(), false, Vec::new());
+                    return (acct.id, Some((30u64, Vec::new(), false, Vec::new())));
                 };
                 let dir = self.registry.account_dir(&acct.id).display().to_string();
                 match self.plugins.models_list(&plugin, &dir, force).await {
@@ -1216,16 +1235,24 @@ impl OmniEngine {
                                 }
                             })
                             .collect();
-                        (acct.id, ttl, entries, allows_custom, custom_hints)
+                        (acct.id, Some((ttl, entries, allows_custom, custom_hints)))
                     }
-                    Err(_) => (acct.id, 30u64, Vec::new(), false, Vec::new()),
+                    Err(_) => (acct.id, None),
                 }
             });
             let refreshed = join_all(futs).await;
             let now_done = Instant::now();
             let mut cache = self.models_cache.lock().await;
-            for (acct_id, ttl_secs, entries, allows_custom_models, custom_model_hints) in refreshed
-            {
+            for (acct_id, found) in refreshed {
+                // A failed lookup says nothing about the models: keep the known ones for now.
+                if found.is_none()
+                    && let Some(known) = cache.get_mut(&acct_id)
+                {
+                    known.expires_at = now_done + Duration::from_secs(30);
+                    continue;
+                }
+                let (ttl_secs, entries, allows_custom_models, custom_model_hints) =
+                    found.unwrap_or((30, Vec::new(), false, Vec::new()));
                 cache.insert(
                     acct_id,
                     CachedModelsEntry {
@@ -1290,6 +1317,18 @@ impl OmniEngine {
         fast: Option<bool>,
         advance_rr: bool,
     ) -> Result<RouteResolution, String> {
+        self.resolve_route_from(None, selectors, effort, fast, advance_rr).await
+    }
+
+    /// Like [`Self::resolve_route`], keeping a session on `current` when nothing beats it.
+    pub async fn resolve_route_from(
+        &self,
+        current: Option<&ModelTarget>,
+        selectors: &[String],
+        effort: Option<&str>,
+        fast: Option<bool>,
+        advance_rr: bool,
+    ) -> Result<RouteResolution, String> {
         let accounts = self.list_accounts()?;
         let known_ids: HashSet<String> = accounts
             .iter()
@@ -1307,7 +1346,8 @@ impl OmniEngine {
         let models = self.list_models_cached(None, false).await.unwrap_or_default();
         let cfg = self.routing.get_config();
 
-        Ok(resolve_route(
+        Ok(resolve_route_from(
+            current,
             selectors,
             effort,
             fast,
@@ -1320,17 +1360,85 @@ impl OmniEngine {
         ))
     }
 
+    /// Resolve a running session's route right before a turn. The session stays on `current`
+    /// unless something better is known, so a slow or failing provider check never moves it.
+    async fn resolve_route_for_turn(
+        self: &Arc<Self>,
+        current: &ModelTarget,
+        selectors: &[String],
+        effort: Option<&str>,
+        fast: Option<bool>,
+    ) -> Result<RouteResolution, String> {
+        // The refresh carries on after the wait, ready for the next turn.
+        let eng = Arc::clone(self);
+        let refresh = tokio::spawn(async move {
+            let _ = tokio::join!(eng.limits_cached(None, false), eng.list_models_cached(None, false));
+        });
+        let _ = tokio::time::timeout(TURN_ROUTE_WAIT, refresh).await;
+
+        let mut limits = self.cached_limits_snapshot().await;
+        {
+            let last_good = self.last_good_limits.lock().await;
+            for (id, report) in limits.iter_mut() {
+                if !says_something(report)
+                    && let Some(good) = last_good.get(id)
+                {
+                    *report = good.clone();
+                }
+            }
+        }
+        if limits.get(&current.account_id).is_some_and(|r| r.error.is_some()) {
+            limits.remove(&current.account_id);
+        }
+
+        let accounts: Vec<AccountRecord> =
+            self.list_accounts()?.into_iter().filter(|a| a.enabled).collect();
+        let cfg = self.routing.get_config();
+        let models = {
+            let cache = self.models_cache.lock().await;
+            if let Some(unknown) = accounts.iter().find(|a| !cache.contains_key(&a.id)) {
+                return Err(format!("the models of `{}` are not known yet", unknown.id));
+            }
+            build_models_catalog(&accounts, &cache, &limits, &cfg).models
+        };
+        let known_ids = accounts.into_iter().map(|a| a.id).collect();
+        let mut resolution = resolve_route_from(
+            Some(current),
+            selectors,
+            effort,
+            fast,
+            &models,
+            &known_ids,
+            &limits,
+            &cfg,
+            &self.routing,
+            false,
+        );
+        // With every account exhausted there is nothing better to move to.
+        let found = &mut resolution.candidates;
+        if found.first().is_some_and(|best| !best.healthy)
+            && let Some(at) = found
+                .iter()
+                .position(|c| c.account_id == current.account_id && c.model == current.model)
+        {
+            found[..=at].rotate_right(1);
+        }
+        Ok(resolution)
+    }
+
     /// Resolve selectors into `(primary_target, fallback_targets, full_resolution)`.
+    /// A session that is already running passes its `current` target.
     /// Returns a descriptive error if nothing in the list matches any available model/account.
     pub async fn resolve_session_targets(
         &self,
+        current: Option<&ModelTarget>,
         selectors: &[String],
         effort: Option<&str>,
         fast: Option<bool>,
         advance_rr: bool,
     ) -> Result<(ModelTarget, Vec<ModelTarget>, RouteResolution), String> {
         let res = self
-            .resolve_route(selectors, effort, fast, advance_rr)
+            .resolve_route_from(current, selectors, effort, fast, advance_rr)
             .await?;
         if !res.matched || res.candidates.is_empty() {
             return Err(res.error.unwrap_or_else(|| {
@@ -1401,6 +1509,7 @@ impl OmniEngine {
             active_target,
             fallback_targets,
             Vec::new(),
+            None,
             mcp_servers,
         )
         .await
@@ -1418,6 +1527,7 @@ impl OmniEngine {
         mut active_target: Option<ModelTarget>,
         fallback_targets: Vec<ModelTarget>,
         route_chain: Vec<String>,
+        route_options: Option<RouteOptions>,
         mcp_servers: Vec<McpServerConfig>,
     ) -> Result<Arc<SessionConductor>, String> {
         let cwd = crate::conductor::resolve_cwd(&cwd, false).unwrap_or(cwd);
@@ -1452,6 +1562,7 @@ impl OmniEngine {
                 active_target,
                 fallback_targets,
                 route_chain,
+                route_options,
                 mcp_servers,
             )
             .map_err(|e| e.to_string())?;
@@ -1572,15 +1683,22 @@ impl OmniEngine {
             self.traces.clone(),
         );
         if let Some(weak_eng) = self.self_weak.get().cloned() {
-            let resolver: RouteResolverFn = Arc::new(move |selectors, effort, fast| {
+            let resolver: RouteResolverFn = Arc::new(move |req: RouteRequest| {
                 let weak_eng = weak_eng.clone();
                 Box::pin(async move {
                     let Some(eng) = weak_eng.upgrade() else {
                         return Err("omni engine shut down".to_owned());
                     };
-                    let res = eng
-                        .resolve_route(&selectors, effort.as_deref(), fast, false)
-                        .await?;
+                    let RouteRequest { current, selectors, effort, fast_mode } = req;
+                    let res = match &current {
+                        Some(current) => {
+                            eng.resolve_route_for_turn(current, &selectors, effort.as_deref(), fast_mode)
+                                .await?
+                        }
+                        None => {
+                            eng.resolve_route(&selectors, effort.as_deref(), fast_mode, false).await?
+                        }
+                    };
                     if !res.matched || res.candidates.is_empty() {
                         return Err(res
                             .error
@@ -1869,6 +1987,26 @@ fn build_models_catalog(
         }
     }
     ModelsCatalogReport { models, providers }
+}
+
+/// False for a check that failed, or that came back signed in but without a plan or any usage.
+fn says_something(report: &AccountLimitsReport) -> bool {
+    report.error.is_none()
+        && (!report.authenticated || report.plan.is_some() || !report.meters.is_empty())
+}
+
+fn remember_good_limits(
+    last_good: &mut HashMap<String, AccountLimitsReport>,
+    report: &AccountLimitsReport,
+) {
+    if !says_something(report) {
+        return;
+    }
+    if report.authenticated {
+        last_good.insert(report.account_id.clone(), report.clone());
+    } else {
+        last_good.remove(&report.account_id);
+    }
 }
 
 fn load_persisted_limits_cache(paths: &OmniPaths) -> HashMap<String, CachedLimitsEntry> {

@@ -6,7 +6,7 @@
 //!   native re-attachment, delta seeding, custom block transforms, permissions,
 //!   system prompt override, and immediate mid-turn cancel-and-resend.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -316,6 +316,9 @@ impl PluginHandler for MockPlugin {
     }
 
     async fn limits_get(&self, params: AccountDirParams) -> Result<LimitsGetResult, RpcError> {
+        if Path::new(&params.account_dir).join("mock_limits_down").exists() {
+            return Err(RpcError::internal("usage check failed"));
+        }
         let auth = read_auth(&params.account_dir);
         let now = Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
         let used_5h = fs::read_to_string(Path::new(&params.account_dir).join("mock_quota_5h"))
@@ -496,6 +499,8 @@ struct HarnessState {
     system_prompt: Option<String>,
     sessions: HashMap<String, MockNativeSession>,
     cancels: HashMap<String, Arc<Notify>>,
+    /// Conversations that were "resumed" but do not exist.
+    missing: HashSet<String>,
 }
 
 fn flag_val(args: &[String], name: &str) -> Option<String> {
@@ -513,6 +518,7 @@ async fn run_acp_harness(args: &[String]) -> std::io::Result<()> {
             .and_then(|p| fs::read_to_string(p).ok()),
         sessions: HashMap::new(),
         cancels: HashMap::new(),
+        missing: HashSet::new(),
     }));
 
     let (out_tx, mut out_rx) = mpsc::unbounded_channel::<String>();
@@ -648,6 +654,11 @@ async fn handle_acp_request(
                     format!("native session `{}` not found", p.session_id),
                 )
             });
+            if loaded.is_err() && Path::new(&st.account_dir).join("mock_late_resume").exists() {
+                // Claude Code only reports a missing conversation once its process has started.
+                st.missing.insert(p.session_id);
+                return RpcResponse::ok(req.id, json!({ "configOptions": [] }));
+            }
             match loaded {
                 Ok(mut sess) => {
                     if sess.system_prompt.is_none() {
@@ -711,6 +722,22 @@ async fn handle_acp_request(
                 })
                 .collect::<Vec<_>>()
                 .join("\n");
+
+            {
+                let st = state.lock().await;
+                if st.missing.contains(&p.session_id) {
+                    return RpcResponse::err(
+                        req.id,
+                        RpcError::new(
+                            RpcError::NOT_FOUND,
+                            format!("No conversation found with session ID: {}", p.session_id),
+                        ),
+                    );
+                }
+                if Path::new(&st.account_dir).join("mock_down").exists() {
+                    return RpcResponse::err(req.id, RpcError::internal("503 service unavailable"));
+                }
+            }
 
             let cancel_notify = Arc::new(Notify::new());
             let (account_id, model, system_prompt, prior_history, seeded_count) = {

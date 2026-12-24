@@ -773,8 +773,10 @@ impl PluginHandler for ClaudeCodePlugin {
                 cache_ttl_secs: Some(600),
             })
         } else {
+            // A failed lookup must not make models disappear: keep the last list that worked.
+            let known = self.models_cache.lock().await.get(&params.account_dir).cloned();
             Ok(ModelsListResult {
-                models: fallback_claude_models(),
+                models: known.map_or_else(fallback_claude_models, |(_, models)| models),
                 allows_custom_models: is_api_key,
                 custom_model_hints: custom_hints,
                 cache_ttl_secs: Some(15),
@@ -1509,6 +1511,8 @@ struct ClaudeBridge {
     claude_stdin: Option<Arc<Mutex<ChildStdin>>>,
     session_id: Option<String>,
     turn_done_tx: Arc<Mutex<Option<oneshot::Sender<Result<SessionPromptResult, RpcError>>>>>,
+    /// Why the current Claude process ended, once it has. It may end before the first prompt.
+    ended: Arc<Mutex<Option<RpcError>>>,
     pending_client_reqs: Arc<Mutex<HashMap<i64, oneshot::Sender<Result<Value, RpcError>>>>>,
     next_client_req_id: Arc<AtomicI64>,
     out_tx: mpsc::UnboundedSender<String>,
@@ -1559,6 +1563,7 @@ async fn run_acp_bridge(args: &[String]) -> std::io::Result<()> {
         claude_stdin: None,
         session_id: None,
         turn_done_tx: Arc::new(Mutex::new(None)),
+        ended: Arc::new(Mutex::new(None)),
         pending_client_reqs: Arc::new(Mutex::new(HashMap::new())),
         next_client_req_id: Arc::new(AtomicI64::new(10_000)),
         out_tx: out_tx.clone(),
@@ -1616,6 +1621,19 @@ async fn run_acp_bridge(args: &[String]) -> std::io::Result<()> {
     drop(out_tx);
     let _ = writer.await;
     Ok(())
+}
+
+/// Claude Code could not resume because it has no such conversation. Omni rebuilds it on
+/// `NOT_FOUND`, so say it that way.
+fn turn_error(result: Option<&Value>, message: String) -> RpcError {
+    let reason = result.and_then(|r| r.get("startup_failure_reason")).and_then(Value::as_str);
+    if reason == Some("resume_target_not_found")
+        || message.contains("No conversation found with session ID")
+    {
+        RpcError::new(RpcError::NOT_FOUND, message)
+    } else {
+        RpcError::internal(message)
+    }
 }
 
 async fn spawn_claude_proc(
@@ -1740,7 +1758,9 @@ async fn spawn_claude_proc(
 
     bridge.claude_stdin = Some(Arc::clone(&stdin));
     bridge.session_id = Some(sid.clone());
+    bridge.ended = Arc::new(Mutex::new(None));
 
+    let ended = Arc::clone(&bridge.ended);
     let out_tx = bridge.out_tx.clone();
     let done_tx = Arc::clone(&bridge.turn_done_tx);
     let pending_reqs = Arc::clone(&bridge.pending_client_reqs);
@@ -1754,6 +1774,7 @@ async fn spawn_claude_proc(
         let mut streamed_text_in_msg = false;
         let mut streamed_thought_in_msg = false;
         let mut synthetic_error: Option<String> = None;
+        let mut startup_error: Option<RpcError> = None;
 
         while let Ok(Some(line)) = lines.next_line().await {
             let Ok(v) = serde_json::from_str::<Value>(&line) else {
@@ -2040,6 +2061,15 @@ async fn spawn_claude_proc(
                         context_size: None,
                     });
                     let synth_err = synthetic_error.take();
+                    if v.get("startup_failure_reason").is_some_and(|r| !r.is_null()) {
+                        // Claude is about to exit, maybe before any prompt was sent to it.
+                        let errors = v.get("errors").and_then(Value::as_array);
+                        let message = errors
+                            .and_then(|e| e.iter().find_map(Value::as_str))
+                            .unwrap_or("claude could not start");
+                        startup_error = Some(turn_error(Some(&v), message.to_owned()));
+                        continue;
+                    }
                     if let Some(tx) = done_tx.lock().await.take() {
                         if (is_err || synth_err.is_some()) && subtype != "interrupted" {
                             let err_msg = v
@@ -2058,7 +2088,7 @@ async fn spawn_claude_proc(
                                 })
                                 .filter(|s| !s.is_empty())
                                 .unwrap_or_else(|| "claude turn failed".into());
-                            let _ = tx.send(Err(RpcError::internal(err_msg)));
+                            let _ = tx.send(Err(turn_error(Some(&v), err_msg)));
                         } else {
                             let _ = tx.send(Ok(SessionPromptResult {
                                 stop_reason: if subtype == "interrupted" || is_err {
@@ -2076,14 +2106,23 @@ async fn spawn_claude_proc(
                 _ => {}
             }
         }
+        let error = match startup_error {
+            Some(error) => error,
+            None => {
+                let detail = stderr_tail.lock().await.join(" | ");
+                let message = if detail.is_empty() {
+                    "claude exited unexpectedly".to_owned()
+                } else {
+                    format!("claude exited: {detail}")
+                };
+                turn_error(None, message)
+            }
+        };
+        // Set this before looking for a waiting prompt. A prompt does the reverse, so one of the
+        // two always notices the other.
+        *ended.lock().await = Some(error.clone());
         if let Some(tx) = done_tx.lock().await.take() {
-            let detail = stderr_tail.lock().await.join(" | ");
-            let message = if detail.is_empty() {
-                "claude exited unexpectedly".to_owned()
-            } else {
-                format!("claude exited: {detail}")
-            };
-            let _ = tx.send(Err(RpcError::internal(message)));
+            let _ = tx.send(Err(error));
         }
     });
 
@@ -2250,15 +2289,19 @@ async fn handle_bridge_req(req: RpcRequest, bridge: Arc<Mutex<ClaudeBridge>>) ->
                 .collect::<Vec<_>>()
                 .join("\n");
 
-            let (stdin, done_slot) = {
+            let (stdin, done_slot, ended) = {
                 let b = bridge.lock().await;
-                (b.claude_stdin.clone(), Arc::clone(&b.turn_done_tx))
+                (b.claude_stdin.clone(), Arc::clone(&b.turn_done_tx), Arc::clone(&b.ended))
             };
             let Some(stdin) = stdin else {
                 return RpcResponse::err(req.id, RpcError::internal("claude process not started"));
             };
             let (tx, rx) = oneshot::channel();
             *done_slot.lock().await = Some(tx);
+            if let Some(error) = ended.lock().await.clone() {
+                done_slot.lock().await.take();
+                return RpcResponse::err(req.id, error);
+            }
 
             let msg = json!({
                 "type": "user",
@@ -2266,19 +2309,40 @@ async fn handle_bridge_req(req: RpcRequest, bridge: Arc<Mutex<ClaudeBridge>>) ->
             });
             let mut line = serde_json::to_string(&msg).unwrap();
             line.push('\n');
-            {
+            let written = {
                 let mut w = stdin.lock().await;
-                if w.write_all(line.as_bytes()).await.is_err() || w.flush().await.is_err() {
-                    return RpcResponse::err(req.id, RpcError::internal("claude stdin closed"));
-                }
-            }
-            match rx.await {
-                Ok(Ok(res)) => RpcResponse::ok(req.id, serde_json::to_value(res).unwrap()),
-                Ok(Err(err)) => RpcResponse::err(req.id, err),
-                Err(_) => RpcResponse::err(req.id, RpcError::internal("claude turn interrupted")),
+                w.write_all(line.as_bytes()).await.is_ok() && w.flush().await.is_ok()
+            };
+            // When Claude is gone, the reader is about to say why.
+            let wait = if written { Duration::MAX } else { Duration::from_secs(5) };
+            match tokio::time::timeout(wait, rx).await {
+                Err(_) => RpcResponse::err(req.id, RpcError::internal("claude stdin closed")),
+                Ok(Ok(Ok(res))) => RpcResponse::ok(req.id, serde_json::to_value(res).unwrap()),
+                Ok(Ok(Err(err))) => RpcResponse::err(req.id, err),
+                Ok(Err(_)) => RpcResponse::err(req.id, RpcError::internal("claude turn interrupted")),
             }
         }
 
         other => RpcResponse::err(req.id, RpcError::method_not_found(other)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_conversation_is_reported_as_not_found() {
+        // Claude Code 2.1.346, `--resume` with an unknown id.
+        let result = json!({
+            "type": "result", "subtype": "error_during_execution", "is_error": true,
+            "errors": ["No conversation found with session ID: 1111"],
+            "startup_failure_reason": "resume_target_not_found"
+        });
+        assert_eq!(turn_error(Some(&result), "x".into()).code, RpcError::NOT_FOUND);
+        // Older versions only say so on stderr.
+        let exited = "claude exited: No conversation found with session ID: 1111";
+        assert_eq!(turn_error(None, exited.into()).code, RpcError::NOT_FOUND);
+        assert_eq!(turn_error(None, "claude exited unexpectedly".into()).code, RpcError::INTERNAL_ERROR);
     }
 }
