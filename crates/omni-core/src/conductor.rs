@@ -20,6 +20,7 @@ use omni_protocol::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use tokio::sync::{Mutex, Notify, RwLock, broadcast, mpsc};
 
 use crate::acp_client::{AcpClient, AcpClientError, PermissionCallback};
@@ -36,6 +37,27 @@ pub enum SessionBroadcast {
     AcpUpdate(SessionUpdateParams),
     /// Durable canonical event committed to `<session_id>.jsonl`.
     CanonicalEvent(Event),
+}
+
+/// The message that brings a conversation's system prompt up to date, with the digest to remember
+/// once it was delivered. `None` when the conversation already knows the prompt.
+fn system_prompt_message(
+    prompt: Option<&SystemPromptConfig>,
+    told: Option<&str>,
+) -> Option<(String, Option<String>)> {
+    let Some(sp) = prompt.filter(|sp| !sp.text.is_empty()) else {
+        return told.map(|_| {
+            let text = "<system_instructions>\nThe earlier system instructions no longer apply.\n</system_instructions>\n\n";
+            (text.to_owned(), None)
+        });
+    };
+    let tag = match sp.mode {
+        SystemPromptMode::Overwrite => "system_instructions_override",
+        SystemPromptMode::Append => "system_instructions",
+    };
+    let text = format!("<{tag}>\n{}\n</{tag}>\n\n", sp.text);
+    let digest = hex::encode(Sha256::digest(&text));
+    (told != Some(&digest)).then_some((text, Some(digest)))
 }
 
 /// A session's route, to be resolved against live models, limits, replacement rules, and tiers.
@@ -1079,19 +1101,13 @@ impl SessionConductor {
 
             // 3. Assemble outbound ACP prompt (prepending any preamble or fallback system prompt).
             let mut outbound_prompt = Vec::new();
+            let mut newly_told = None;
             if !system_prompt_applied {
-                let sp = self.meta.lock().await.system_prompt.clone();
-                if let Some(sp) = sp
-                    && !sp.text.is_empty()
-                    && turn_id == 0
-                {
-                    let tag = match sp.mode {
-                        SystemPromptMode::Overwrite => "system_instructions_override",
-                        SystemPromptMode::Append => "system_instructions",
-                    };
-                    outbound_prompt.push(AcpContentBlock::Text {
-                        text: format!("<{tag}>\n{}\n</{tag}>\n\n", sp.text),
-                    });
+                let meta = self.meta.lock().await;
+                let told = meta.bindings.get(&account.id).and_then(|b| b.told_system_prompt.clone());
+                if let Some((text, digest)) = system_prompt_message(meta.system_prompt.as_ref(), told.as_deref()) {
+                    outbound_prompt.push(AcpContentBlock::Text { text });
+                    newly_told = Some(digest);
                 }
             }
             if let Some(prefix) = preamble
@@ -1355,10 +1371,17 @@ impl SessionConductor {
             });
 
             let prompt_res = if self.cancel_requested.load(Ordering::Acquire) {
+                newly_told = None;
                 Ok(cancelled_result())
             } else {
                 client.prompt(native_session_id.clone(), outbound_prompt).await
             };
+            if prompt_res.is_ok()
+                && let Some(digest) = newly_told
+                && let Some(binding) = self.meta.lock().await.bindings.get_mut(&account.id)
+            {
+                binding.told_system_prompt = digest;
+            }
 
             // Close update sink and drain collector.
             client.set_update_sink(None).await;
@@ -2044,6 +2067,7 @@ impl SessionConductor {
                     native_session_id: native_session_id.clone(),
                     synced_seq: 0,
                     originated_seqs: Vec::new(),
+                    told_system_prompt: None,
                     updated_at: now_iso(),
                 });
             if entry.native_session_id != native_session_id {
@@ -2051,6 +2075,7 @@ impl SessionConductor {
                 entry.native_session_id = native_session_id.clone();
                 entry.synced_seq = 0;
                 entry.originated_seqs.clear();
+                entry.told_system_prompt = None;
             }
             entry.updated_at = now_iso();
             meta.updated_at = now_iso();

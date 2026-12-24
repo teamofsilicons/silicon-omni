@@ -186,6 +186,10 @@ pub struct AccountBinding {
     /// used to skip re-seeding events this provider already produced.
     #[serde(default)]
     pub originated_seqs: Vec<SeqRange>,
+    /// Digest of the system prompt this conversation was told in a message, for providers that
+    /// cannot take one at launch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub told_system_prompt: Option<String>,
     /// Last updated RFC3339 timestamp.
     pub updated_at: String,
 }
@@ -253,7 +257,7 @@ pub struct SessionMeta {
     /// providers reach running sessions. Empty when a model was picked by hand.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub route_chain: Vec<String>,
-    /// `None` in sessions saved before 2.3.1.
+    /// `None` in sessions saved before 2.3.2.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub route_options: Option<RouteOptions>,
     #[serde(default)]
@@ -356,6 +360,7 @@ mod tests {
             native_session_id: "ns-1".into(),
             synced_seq: 0,
             originated_seqs: Vec::new(),
+            told_system_prompt: None,
             updated_at: "2026-01-01T00:00:00Z".into(),
         };
         binding.record_originated(1);

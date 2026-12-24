@@ -367,8 +367,12 @@ impl PluginHandler for MockPlugin {
         })
     }
 
-    async fn models_list(&self, _params: AccountDirParams) -> Result<ModelsListResult, RpcError> {
-        let smart_eff = ["low", "medium", "high"];
+    async fn models_list(&self, params: AccountDirParams) -> Result<ModelsListResult, RpcError> {
+        let mut smart_eff = vec!["low", "medium", "high"];
+        // A level only this provider has.
+        if Path::new(&params.account_dir).join("mock_own_effort").exists() {
+            smart_eff.push("persistent");
+        }
         let fast_eff = ["low", "medium"];
         Ok(ModelsListResult {
             models: vec![
@@ -418,7 +422,9 @@ impl PluginHandler for MockPlugin {
             "--model".into(),
             params.model.clone(),
         ];
-        if let Some(sp) = &params.system_prompt {
+        // Some harnesses have no way to take a system prompt at launch.
+        let takes_prompt = !Path::new(&params.account_dir).join("mock_no_system_prompt").exists();
+        if takes_prompt && let Some(sp) = &params.system_prompt {
             let prompts_dir = Path::new(&params.account_dir).join("prompts");
             fs::create_dir_all(&prompts_dir).map_err(|e| RpcError::internal(e.to_string()))?;
             let path = prompts_dir.join(format!("{}.txt", params.session_id));
@@ -431,7 +437,7 @@ impl PluginHandler for MockPlugin {
             args,
             env: Default::default(),
             cwd: Some(params.cwd),
-            system_prompt_applied: true,
+            system_prompt_applied: takes_prompt,
             acp_model_config_id: Some("model".into()),
             acp_model_value: Some(params.model),
             acp_effort_config_id: None,
@@ -618,6 +624,7 @@ async fn handle_acp_request(
             let sp = p
                 .system_prompt
                 .map(|s| s.into_config().text)
+                .filter(|_| !Path::new(&st.account_dir).join("mock_no_system_prompt").exists())
                 .or_else(|| st.system_prompt.clone());
             let sess = MockNativeSession {
                 native_id: native_id.clone(),

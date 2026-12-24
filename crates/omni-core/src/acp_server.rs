@@ -612,9 +612,15 @@ impl AcpConnection {
                             "none" | "off" => Some("none".into()),
                             "low" | "medium" | "high" | "xhigh" | "max" => Some(normalized),
                             other => {
-                                return Err(RpcError::invalid_params(format!(
-                                    "unknown effort `{other}`; expected none, low, medium, high, xhigh, or max"
-                                )));
+                                let target = conductor.meta_snapshot().await.active_target;
+                                let accepted = self.engine.effort_levels(target.as_ref()).await;
+                                if !accepted.iter().any(|level| level == other) {
+                                    return Err(RpcError::invalid_params(format!(
+                                        "unknown effort `{other}`; expected one of: {}",
+                                        accepted.join(", ")
+                                    )));
+                                }
+                                Some(normalized)
                             }
                         };
                         conductor

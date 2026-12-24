@@ -370,6 +370,7 @@ mod tests {
             native_session_id: "cc-1".into(),
             synced_seq: 5,
             originated_seqs: vec![SeqRange { start: 1, end: 5 }],
+            told_system_prompt: None,
             updated_at: "2026-01-01T00:00:00Z".into(),
         };
         assert!(slice_delta(&events, Some(&binding)).is_empty());

@@ -69,6 +69,12 @@ impl Lab {
     }
 
     async fn rpc(&self, method: &str, params: Value) -> Value {
+        let msg = self.call(method, params).await;
+        assert!(msg.get("error").is_none(), "{method}: {}", msg["error"]);
+        msg["result"].clone()
+    }
+
+    async fn call(&self, method: &str, params: Value) -> Value {
         let (tx, mut rx) = mpsc::unbounded_channel::<String>();
         let conn = AcpConnection::new(Arc::clone(&self.engine), tx);
         conn.handle_line(json!({"jsonrpc":"2.0","id":1,"method":method,"params":params}).to_string());
@@ -76,8 +82,7 @@ impl Lab {
             loop {
                 let msg: Value = serde_json::from_str(&rx.recv().await.unwrap()).unwrap();
                 if msg["id"] == 1 {
-                    assert!(msg.get("error").is_none(), "{method}: {}", msg["error"]);
-                    return msg["result"].clone();
+                    return msg;
                 }
             }
         })
@@ -317,4 +322,64 @@ async fn a_route_changed_during_a_turn_wins_over_the_old_backups() {
     let meta = session.meta_snapshot().await;
     assert_eq!(meta.active_target.unwrap().to_spec(), "b/mock-fast");
     assert_eq!(meta.route_chain, ["b/mock-fast"]);
+}
+
+#[tokio::test]
+async fn a_provider_that_cannot_take_a_system_prompt_is_told_it_when_a_session_moves_there() {
+    let lab = Lab::new(&["a", "b"]).await;
+    lab.set("b", "mock_no_system_prompt", "");
+    lab.category(&["a/mock-smart"]);
+    let session = lab.session(&["code"], None).await;
+    lab.option(&session, "system_prompt", "Speak like a pirate").await;
+    // What the provider was sent for the last message, without the history it repeats.
+    let sent = |reply: String| {
+        let start = reply.find("reply_to: ").unwrap();
+        reply[start..reply.find(" | known: ").unwrap()].to_owned()
+    };
+    let reply = lab.ask(&session, "one").await.1;
+    assert!(reply.contains("sp=Speak like a pirate"), "{reply}");
+    assert!(!sent(reply).contains("system_instructions"));
+
+    lab.category(&["b/mock-smart"]);
+    let (target, reply) = lab.ask(&session, "two").await;
+    assert_eq!(target, "b/mock-smart");
+    assert!(sent(reply).contains("Speak like a pirate"));
+    assert!(!sent(lab.ask(&session, "three").await.1).contains("system_instructions"), "told once");
+
+    // A changed prompt, then none at all.
+    lab.option(&session, "system_prompt", "Speak plainly").await;
+    let now = sent(lab.ask(&session, "four").await.1);
+    assert!(now.contains("Speak plainly") && !now.contains("pirate"), "{now}");
+    lab.option(&session, "system_prompt", "").await;
+    assert!(sent(lab.ask(&session, "five").await.1).contains("no longer apply"));
+    assert!(!sent(lab.ask(&session, "six").await.1).contains("system_instructions"));
+
+    // A new conversation there has not heard it yet.
+    lab.option(&session, "system_prompt", "Speak softly").await;
+    lab.ask(&session, "seven").await;
+    let fork = lab.rpc("_omni/sessions/fork", json!({ "sessionId": session.session_id() })).await;
+    let fork = lab.engine.load_session(fork["sessionId"].as_str().unwrap()).await.unwrap();
+    assert!(sent(lab.ask(&fork, "eight").await.1).contains("Speak softly"));
+}
+
+#[tokio::test]
+async fn an_open_session_takes_the_levels_only_its_model_has() {
+    let lab = Lab::new(&["a"]).await;
+    lab.set("a", "mock_own_effort", "");
+    lab.engine.list_models_cached(None, true).await.unwrap();
+    let session = lab.session(&["a/mock-smart"], None).await;
+    lab.option(&session, "effort", "persistent").await;
+    lab.ask(&session, "hello").await;
+    assert_eq!(effort(&session).await.as_deref(), Some("persistent"));
+    let options = lab.engine.session_config_options(&session.meta_snapshot().await).await;
+    let levels = &options.iter().find(|o| o.id == "effort").unwrap().options;
+    assert!(levels.iter().any(|l| l.value == "persistent" && l.name == "Persistent"));
+
+    let refused = lab
+        .call("session/set_config_option", json!({
+            "sessionId": session.session_id(), "configId": "effort", "value": "bogus"
+        }))
+        .await;
+    let message = refused["error"]["message"].as_str().unwrap();
+    assert!(message.contains("bogus") && message.contains("max, persistent"), "{message}");
 }

@@ -1767,8 +1767,18 @@ impl OmniEngine {
             .map_err(|e| e.to_string())
     }
 
+    /// The thinking levels a target takes: Omni's own, then those only its model has.
+    pub async fn effort_levels(&self, target: Option<&ModelTarget>) -> Vec<String> {
+        let models = match target {
+            Some(t) => self.list_models(Some(&t.account_id)).await.unwrap_or_default(),
+            None => Vec::new(),
+        };
+        effort_levels(target, &models)
+    }
+
     pub async fn session_config_options(&self, meta: &SessionMeta) -> Vec<SessionConfigOption> {
         let models = self.list_models(None).await.unwrap_or_default();
+        let efforts = effort_levels(meta.active_target.as_ref(), &models);
         let mut model_choices: Vec<ConfigOptionChoice> = Vec::new();
         let routing_cfg = self.routing.get_config();
         for cat in routing_cfg.categories.values() {
@@ -1837,26 +1847,19 @@ impl OmniEngine {
                 id: "effort".into(),
                 name: "Thinking Effort".into(),
                 description: Some(
-                    "Model-agnostic thinking effort (none..max); unsupported levels fall back deterministically per model".into(),
+                    "Model-agnostic thinking effort (none..max), plus the levels only this model has; unsupported levels fall back deterministically per model".into(),
                 ),
                 category: Some("thought_level".into()),
                 option_type: "select".into(),
                 current_value: current_effort,
-                options: [
-                    ("none", "No thinking"),
-                    ("low", "Low"),
-                    ("medium", "Medium"),
-                    ("high", "High"),
-                    ("xhigh", "XHigh"),
-                    ("max", "Max"),
-                ]
-                .into_iter()
-                .map(|(v, n)| ConfigOptionChoice {
-                    value: v.into(),
-                    name: n.into(),
-                    description: None,
-                })
-                .collect(),
+                options: efforts
+                    .into_iter()
+                    .map(|value| ConfigOptionChoice {
+                        name: effort_name(&value),
+                        value,
+                        description: None,
+                    })
+                    .collect(),
             },
             SessionConfigOption {
                 id: "fast_mode".into(),
@@ -1987,6 +1990,31 @@ fn build_models_catalog(
         }
     }
     ModelsCatalogReport { models, providers }
+}
+
+fn effort_levels(target: Option<&ModelTarget>, models: &[AccountModelEntry]) -> Vec<String> {
+    let mut levels: Vec<String> =
+        ["none", "low", "medium", "high", "xhigh", "max"].map(String::from).to_vec();
+    let model = target
+        .and_then(|t| models.iter().find(|m| m.account_id == t.account_id && m.model.id == t.model));
+    for level in model.into_iter().flat_map(|m| &m.model.efforts) {
+        let level = level.to_lowercase();
+        if !levels.contains(&level) {
+            levels.push(level);
+        }
+    }
+    levels
+}
+
+fn effort_name(level: &str) -> String {
+    match level {
+        "none" => "No thinking".into(),
+        "xhigh" => "XHigh".into(),
+        _ => {
+            let mut chars = level.chars();
+            chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
+        }
+    }
 }
 
 /// False for a check that failed, or that came back signed in but without a plan or any usage.

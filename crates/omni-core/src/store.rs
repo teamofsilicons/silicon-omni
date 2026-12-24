@@ -716,6 +716,7 @@ mod tests {
                 native_session_id: "native-claude-uuid".into(),
                 synced_seq: 1,
                 originated_seqs: vec![],
+                told_system_prompt: None,
                 updated_at: now_iso(),
             },
         );
