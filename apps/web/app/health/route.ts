@@ -6,7 +6,7 @@ export function GET() {
     {
       ok: true,
       service: "omni.teamofsilicons.com",
-      version: "2.3.0",
+      version: "2.3.1",
       categoriesRevision: CATEGORIES_REVISION,
     },
     {

@@ -1,5 +1,15 @@
 # Changelog
 
+## v2.3.1 — 2026-12-25
+
+- Running sessions follow their route. Omni resolves a session's categories and model selectors again before every turn, so an edited category, a new model, an added or removed provider and an exhausted or recovered account apply to the next prompt. Before this, a session kept the model it was created with, or its last fallback, until a new session was started.
+- A session stays on its account while that account is among the best matches. Setting the same route again no longer moves it to another account of the same tier. A failed or slow usage or model check never moves it.
+- After a failover the session returns to its first choice. A target that failed is tried last for 2 to 5 minutes, or until its account signs in again or the route is set again.
+- A route or model changed during a turn is used if that turn then fails. The old backups no longer replace it.
+- Effort and fast mode set during a session stay when it moves to another model. Setting a new route starts from what the route says.
+- A session whose first prompt failed works again on the next prompt. Omni kept resuming a conversation that the provider had never saved, which failed with `No conversation found with session ID`. Sessions that are already stuck recover by themselves.
+- When a provider no longer has a conversation, Omni rebuilds it from its own history in the same turn. Before this, some providers continued without any history and Claude Code failed. This needs the Claude Code plugin 2.3.1 or newer.
+
 ## v2.3.0 — 2026-12-15
 
 - `omni init [name]` creates a no-build Python plugin with an offline response, text sessions and optional per-account API keys. No plugin is installed or published automatically.
