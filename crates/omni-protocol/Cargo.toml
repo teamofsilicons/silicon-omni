@@ -7,7 +7,6 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
-readme.workspace = true
 keywords = ["acp", "ai", "agents", "llm", "routing"]
 categories = ["development-tools", "api-bindings"]
 
