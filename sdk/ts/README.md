@@ -1,5 +1,7 @@
 # `@teamofsilicons/omni-acp`
 
+Last updated: 2026-12-26
+
 Zero-dependency TypeScript / Node.js ACP v1 client SDK for **Silicon Omni** — the multi-harness agent orchestrator with predictable 4-key model routing.
 
 Full documentation: **[omni.teamofsilicons.com/docs](https://omni.teamofsilicons.com/docs)**
@@ -108,3 +110,17 @@ if (step.kind === "oauth") {
 ```
 
 See [`docs/remote-auth.md`](../../docs/remote-auth.md) for the complete integration guide, raw JSON-RPC wire protocol, and custom-language examples.
+
+## Working on this SDK
+
+The whole SDK is `src/index.ts`. `OmniClient` opens a connection (`connectSocket`, `connectStdio` or `connectWebSocket`), sends JSON-RPC requests to the Omni daemon, and hands events back to your app. It has no settings of its own and saves nothing.
+
+```bash
+npm ci && npm run build
+node --test test/remote_oauth.test.mjs
+npm run test:e2e
+```
+
+The second command needs no account. The last one uses your running Omni daemon and makes a real model call.
+
+The types are written by hand to match `crates/omni-protocol`, so change both together. The npm version is separate from Omni's own version.

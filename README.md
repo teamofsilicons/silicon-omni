@@ -110,6 +110,8 @@ To test a plugin built from this checkout, use an isolated `OMNI_HOME` and run `
 
 ## Workspace Layout
 
+Each folder below has its own `README.md` with how it works, how to run it and what to watch out for. When you change code in a folder, update its README and its Last updated date.
+
 - `crates/omni-protocol` — Canonical `Event`/`Block` vocabulary, 4-key routing & replacement types, ACP v1 + `_omni/*` wire schemas, Plugin Control Protocol, `AuthStep`, and `QuotaMeter` types.
 - `crates/omni-plugin-sdk` — Lightweight Rust SDK (`PluginHandler` + `serve_stdio`) for writing out-of-process plugins.
 - `crates/omni-core` — Session store, canonical routing & 3-way merge engine, Omni-owned block transform pipeline, plugin host, southbound ACP client, per-session conductor with restart-from-start failover, SQLite trace store, and northbound ACP server.

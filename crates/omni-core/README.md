@@ -1,0 +1,54 @@
+# omni-core
+
+Last updated: 2026-12-26
+
+The engine of Omni. It keeps sessions, picks the provider and model for each turn, runs plugins and agent programs, and answers clients. `omni-cli` runs it as a daemon, and `omni-dashboard` shows it.
+
+## How it works
+
+One prompt, from start to end:
+
+1. A client connects over the socket, over standard input and output, or through the dashboard. `src/acp_server.rs` reads the request.
+2. `src/engine.rs` (`OmniEngine`) finds the session and its `SessionConductor` in `src/conductor.rs`. Each session runs one turn at a time. A new message during a turn stops that turn and is sent right away.
+3. Before the turn, `follow_route` asks `src/routing.rs` where the session's route leads now. It weighs live models, limits, plan ranking, replacement rules and categories.
+4. The message is saved first. Then `attach` brings that provider's conversation up to date with what it missed (`src/transform.rs`) and starts the agent program if needed (`src/acp_client.rs`, using the start command from the plugin through `src/plugin_client.rs`).
+5. The answer streams to every connected client and is saved as events (`src/store.rs`).
+6. If the provider fails, the turn goes on with the next target on the route. If none is left, the client gets one clear error.
+
+Other files: `registry.rs` (installed plugins and accounts), `plugin_store.rs` (calls the plugin store), `trace.rs` (request history for the dashboard), `env.rs` (reads your login shell so agent programs are found), `paths.rs` (where files live).
+
+## Run and test
+
+```bash
+cargo build --locked --bin omni-plugin-mock
+cargo test --locked -p omni-core
+```
+
+The first command is needed: `tests/` drives the real mock plugin. No account or network is used.
+
+## Settings and addresses
+
+| Setting | What it does |
+| --- | --- |
+| `OMNI_HOME` | Where everything is kept. Default `~/.omni` |
+| `OMNI_PLUGINS_DIR` | An extra folder with shared plugins. A person's own plugins win |
+| `OMNI_WARM_IDLE_SECS` | How long an idle agent program stays running. Default 60 |
+| `OMNI_SKIP_SHELL_ENV` | Do not read the login shell |
+| `OMNI_BASE_URL` | Another plugin store. The default is in `src/plugin_store.rs` |
+| `OMNI_CATEGORIES_URL` | Another categories feed, used when `routing.json` does not exist yet |
+
+## Where data is kept
+
+All in `OMNI_HOME`, readable only by its owner:
+
+- `sessions/<id>.jsonl` (the events, only ever added to) and `<id>.meta.json`, with large content in `blobs/`
+- `accounts.json`, and `accounts/<id>/` with each account's own sign-in
+- `plugins/<id>/`, `routing.json`, `traces.db`, `limits-cache.json`
+
+## Things that surprise people
+
+- Omni's saved session is the real one. Provider conversations are copies that can be rebuilt, so a session can move between providers.
+- A running session follows its route. Changing a category moves open sessions on their next turn, unless they were set to one exact `account/model`.
+- Private reasoning is never passed from one provider to another.
+- After 10 minutes without clients or work the daemon stops all child processes. The next request wakes it.
+- The built-in categories in `src/routing.rs` and the website's in `apps/web/lib/omni-data.ts` are two copies. Change both, with the same revision.

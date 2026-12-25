@@ -1,0 +1,49 @@
+# Website and plugin store
+
+Last updated: 2026-12-26
+
+The public site `omni.teamofsilicons.com`: the home page, the documentation, and the plugin store that `omni search`, `omni add` and `omni publish` use. Next.js, running on Vercel. Omni has no other server: this is its whole online part.
+
+## How it works
+
+- **Pages** are in `app/`: home (`page.tsx` and `landing/`), `docs/`, `models/`, `power-users/`, `routing/` and `plugins/`. `preview/` holds design studies that search engines are told to skip.
+- **Feeds** are fixed data from `lib/omni-data.ts`: `/categories.json` (also `/api/categories`) and `/registry.json`. `/health` says that the site is up.
+- **The store** is `app/api/`, with the work done in `lib/`:
+
+| Request | What happens |
+| --- | --- |
+| `GET /api/plugins`, `/api/plugins/{id}`, `/api/plugins/org/{id}` | Lists what the caller may see (`plugin-store.ts`, ranked by `plugin-search.ts`) |
+| `GET /api/plugins/{id}/download` | Returns the checksum and a download link that lasts five minutes |
+| `POST /api/auth/slt` | Trades a one-time Silicon Accounts token for a store session (`store-auth.ts`) |
+| `POST`, then `PUT /api/plugins/{id}/publish` | Gives an upload link, then checks the uploaded file and adds it to the store |
+| `POST /api/plugins/{id}/access` | Makes a plugin public or private and changes who is invited |
+
+Every signed-in request asks Silicon Accounts whether the sign-in is still valid. Publishing for a team also asks Silicon Organizations. The full description is in [docs/plugin-store.md](../../docs/plugin-store.md).
+
+## Run and test
+
+```bash
+npm ci
+npm run dev
+npm run check && npm test && npm run build
+```
+
+From the main folder, `./scripts/store-e2e.sh` tests the whole store with the real `omni` command and no AWS.
+
+## Settings and addresses
+
+[.env.example](.env.example) lists them all. `SILICON_APP_SECRET` is secret and stays on the server. The Accounts and Organizations addresses are in `lib/store-auth.ts`, and the AWS names in `lib/marketplace-aws.ts`.
+
+`OMNI_STORE_DIR` keeps the store in a local folder and accepts made-up sign-ins. It is for your own computer only, and is ignored on Vercel.
+
+## Where data is kept
+
+In a private S3 bucket made by `infra/store.yml`: `store.json` lists all plugins, and `plugins/` holds the files. Sign-ins are not saved: the session is sealed into the token that the command keeps.
+
+## Things that surprise people
+
+- Every merge to `main` puts this site live.
+- `store.json` is one file. Each write checks that nobody changed it in between, and earlier copies are kept by S3.
+- A published version can never be replaced, only followed by a newer one.
+- The categories here and those built into `crates/omni-core/src/routing.rs` are two copies. Change both, with the same revision.
+- `lib/legacy-catalog.json` is a frozen list of early releases. Nothing updates it.

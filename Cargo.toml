@@ -21,7 +21,6 @@ rust-version = "1.88"
 license = "MIT"
 repository = "https://github.com/teamofsilicons/silicon-omni"
 homepage = "https://omni.teamofsilicons.com"
-readme = "README.md"
 
 [workspace.dependencies]
 anyhow = "1.0"
