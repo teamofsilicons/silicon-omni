@@ -109,7 +109,7 @@ The default origin is `https://omni.teamofsilicons.com`. Use `OMNI_BASE_URL` for
 | PUT /api/plugins/{id}/publish | Required | Verified listing |
 | POST /api/plugins/{id}/access | Owner | Visibility and invite list |
 
-Publish requests include `version`, `target`, `sha256`, `size`, `name`, `description` and optionally `organization` and `visibility`. Upload the exact archive with PUT, `If-None-Match: *` and its content length. Complete the publish with the same fields plus `upload_id`. S3 enforces the signed payload checksum. The server reads the verified checksum and size and conditionally updates a versioned private index. Signed downloads last five minutes. Abandoned uploads may require administrative cleanup.
+Publish requests include `version`, `target`, `sha256`, `size`, `name`, `description` and optionally `organization` and `visibility`. Upload the exact archive with PUT, `If-None-Match: *` and its content length. Complete the publish with the same fields plus `upload_id`. The signed URL fixes the size and refuses to replace an existing upload. On completion the server reads the archive back, checks its SHA-256 and size against the request, and conditionally updates a versioned private index. Signed downloads last five minutes. Abandoned uploads may require administrative cleanup.
 
 ## Release and deployment
 

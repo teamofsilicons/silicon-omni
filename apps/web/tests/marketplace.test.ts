@@ -1,5 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
+import { createHash } from "node:crypto"
+import { Readable } from "node:stream"
 import { S3Client } from "@aws-sdk/client-s3"
 import { LambdaClient } from "@aws-sdk/client-lambda"
 
@@ -122,7 +124,9 @@ test("release metadata is ranked locally, linked to its intended organization wi
 test("an actual organization publication needs current admin access and preserves previous artifacts", async (t) => {
   const { beginPublish, completePublish, publisherCatalog, resolveDownload, publicView } = await import("../lib/plugin-store")
   const viewer = { account: { id: "si:example", kind: "silicon" as const, uuid: "example", display_name: "Example" }, accessToken: "fixture" }
-  const request = { version: "2.3.0", target: "linux-aarch64", size: 1, sha256: "ab".repeat(32), name: "Harness", description: "Fixture", organization: "tos" }
+  const archive = Buffer.from("plugin archive")
+  const request = { version: "2.3.0", target: "linux-aarch64", size: archive.length, sha256: createHash("sha256").update(archive).digest("hex"), name: "Harness", description: "Fixture", organization: "tos" }
+  let uploaded: Buffer | null = null
   const origin = "https://example.com"
   let admin = false
   let index = '{"plugins":{}}'
@@ -132,7 +136,11 @@ test("an actual organization publication needs current admin access and preserve
   ] }))
   t.mock.method(S3Client.prototype, "send", async (command: { input: { Key: string; Body?: string } }) => {
     const { Key, Body } = command.input
-    if (Key !== "store.json") return { ContentLength: 1, ChecksumSHA256: Buffer.from(request.sha256, "hex").toString("base64") }
+    // Like S3 after a presigned upload: the bytes and its own CRC64, never a SHA-256.
+    if (Key !== "store.json") {
+      if (!uploaded) throw Object.assign(new Error(), { name: "NoSuchKey" })
+      return { ContentLength: uploaded.length, ChecksumCRC64NVME: "fixture", Body: Readable.from([uploaded.subarray(0, 5), uploaded.subarray(5)]) }
+    }
     if (Body) index = Body
     return { Body: { transformToString: async () => index }, ETag: "fixture" }
   })
@@ -149,6 +157,10 @@ test("an actual organization publication needs current admin access and preserve
   admin = false
   await assert.rejects(completePublish("pi", { ...request, upload_id }, viewer), /owners and admins/)
   admin = true
+  await assert.rejects(completePublish("pi", { ...request, upload_id }, viewer), /Upload the archive/)
+  uploaded = Buffer.from("other  archive")
+  await assert.rejects(completePublish("pi", { ...request, upload_id }, viewer), /does not match/)
+  uploaded = archive
   const plugin = await completePublish("pi", { ...request, upload_id }, viewer)
   const published = publicView(plugin)
   assert.equal(published.owner.type, "organization")

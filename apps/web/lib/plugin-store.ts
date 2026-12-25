@@ -4,7 +4,8 @@ import { createHash, randomBytes } from "node:crypto"
 import { createReadStream } from "node:fs"
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
 import path from "node:path"
-import { HeadObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3"
+import type { Readable } from "node:stream"
+import { GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3"
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner"
 import { aws, storeBucket } from "./marketplace-aws"
 import { indexPublic, rankPlugins } from "./plugin-search"
@@ -142,7 +143,9 @@ function blobUrl(key: string, origin: string, upload?: PublishRequest): Promise<
   if (devStoreDir()) return Promise.resolve(`${origin}/api/dev-blob/${key}`)
   const location = { Bucket: bucket(), Key: key }
   if (!upload) return getSignedUrl(client, new GetObjectCommand(location), { expiresIn: 300 })
-  // Bind the signed PUT to this exact payload. A replay cannot overwrite a build.
+  // Binds the signed PUT to this size and to a key that does not exist yet, so a replay cannot
+  // overwrite a build. The checksum ends up in the query string, where S3 does not check it:
+  // `hashBlob` is what verifies the bytes.
   const command = new PutObjectCommand({
     ...location,
     IfNoneMatch: "*",
@@ -154,16 +157,14 @@ function blobUrl(key: string, origin: string, upload?: PublishRequest): Promise<
 
 async function hashBlob(key: string): Promise<{ sha256: string; size: number } | null> {
   try {
-    if (!devStoreDir()) {
-      // S3 verifies the checksum on PUT. Read that verified value back so large
-      // packages never pass through the web function's request or memory limits.
-      const head = await client.send(new HeadObjectCommand({ Bucket: bucket(), Key: key, ChecksumMode: "ENABLED" }))
-      if (!head.ChecksumSHA256 || !head.ContentLength) return null
-      return { sha256: Buffer.from(head.ChecksumSHA256, "base64").toString("hex"), size: head.ContentLength }
-    }
+    // Read the stored bytes back, a chunk at a time so large archives never sit in memory.
+    const stream = devStoreDir()
+      ? createReadStream(devBlobPath(key))
+      : ((await client.send(new GetObjectCommand({ Bucket: bucket(), Key: key }))).Body as Readable | undefined)
+    if (!stream) return null
     const hash = createHash("sha256")
     let size = 0
-    for await (const chunk of createReadStream(devBlobPath(key))) {
+    for await (const chunk of stream) {
       hash.update(chunk)
       size += chunk.length
     }
@@ -421,11 +422,12 @@ export async function completePublish(id: string, body: Record<string, unknown>,
     throw bad("`upload_id` from the first publish step is required.")
   }
   const key = blobKey(id, request.version, request.target, body.upload_id)
+  let stored: Awaited<ReturnType<typeof hashBlob>> = null
   const published = await updateIndex(async (index) => {
     const existing = existingPlugin(index, id)
     const owner = await authorize(existing, id, request, viewer)
     if (existing?.versions[request.version]?.targets[request.target]) throw alreadyPublished(id, request)
-    const stored = await hashBlob(key)
+    stored ??= await hashBlob(key) // The key is never rewritten, so a retry can reuse the result.
     if (!stored) throw new StoreError(400, "upload_missing", "Upload the archive before completing the publish.")
     if (stored.sha256 !== request.sha256 || stored.size !== request.size) {
       throw new StoreError(400, "checksum_mismatch", "The uploaded archive does not match the declared checksum and size.")
