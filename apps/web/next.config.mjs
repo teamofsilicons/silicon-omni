@@ -31,7 +31,8 @@ export default {
       ...["/plugins", "/plugins/:path*"].map((source) => ({
         source,
         missing: [{ type: "header", key: "authorization" }],
-        headers: [{ key: "Cache-Control", value: "public, max-age=0, s-maxage=60" }],
+        // Next.js overwrites Cache-Control on these pages, so this uses the header only Vercel reads.
+        headers: [{ key: "Vercel-CDN-Cache-Control", value: "max-age=60" }],
       })),
     ]
   },
