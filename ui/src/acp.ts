@@ -470,7 +470,7 @@ export interface SessionDetail {
     cwd: string;
     systemPrompt?: { mode: "overwrite" | "append"; text: string };
     permissionMode: "allow_all" | "forward" | "deny_all";
-    deliveryMode: "inject" | "queue";
+    deliveryMode: "inject" | "steer" | "queue";
     activeTarget?: ModelTarget;
     fallbackTargets?: ModelTarget[];
     routeChain?: string[];

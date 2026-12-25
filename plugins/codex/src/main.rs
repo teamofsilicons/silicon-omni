@@ -37,7 +37,7 @@ use omni_protocol::{
     RunActionResult, SessionLoadParams, SessionLoadResult, SessionNewParams, SessionNewResult,
     SessionPromptParams, SessionPromptResult, SessionSetConfigOptionParams,
     SessionSetConfigOptionResult, SessionUpdateParams, SpawnSpec, ToolKind, ToolStatus, TurnUsage,
-    acp_method,
+    acp_method, omni_method,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -1605,6 +1605,17 @@ impl AppServerConn {
     }
 }
 
+fn prompt_text(blocks: &[AcpContentBlock]) -> String {
+    blocks
+        .iter()
+        .filter_map(|b| match b {
+            AcpContentBlock::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn emit_acp_update(tx: &mpsc::UnboundedSender<String>, session_id: &str, update: AcpSessionUpdate) {
     let notif = RpcNotification::new(
         acp_method::SESSION_UPDATE,
@@ -1882,15 +1893,7 @@ async fn handle_codex_bridge_req(req: RpcRequest, state: Arc<Mutex<CodexBridgeSt
                         return RpcResponse::err(req.id, RpcError::invalid_params(e.to_string()));
                     }
                 };
-            let text: String = p
-                .prompt
-                .iter()
-                .filter_map(|b| match b {
-                    AcpContentBlock::Text { text } => Some(text.as_str()),
-                    _ => None,
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
+            let text = prompt_text(&p.prompt);
 
             let (conn, model, effort, fast_mode) = {
                 let st = state.lock().await;
@@ -1927,6 +1930,34 @@ async fn handle_codex_bridge_req(req: RpcRequest, state: Arc<Mutex<CodexBridgeSt
                 Ok(Ok(res)) => RpcResponse::ok(req.id, serde_json::to_value(res).unwrap()),
                 Ok(Err(err)) => RpcResponse::err(req.id, err),
                 Err(_) => RpcResponse::err(req.id, RpcError::internal("codex turn interrupted")),
+            }
+        }
+
+        omni_method::SESSION_STEER => {
+            let p: SessionPromptParams =
+                match serde_json::from_value(req.params.unwrap_or(Value::Null)) {
+                    Ok(p) => p,
+                    Err(e) => {
+                        return RpcResponse::err(req.id, RpcError::invalid_params(e.to_string()));
+                    }
+                };
+            let (conn, turn_id) = {
+                let st = state.lock().await;
+                (st.conn.clone(), st.active_turn_id.clone())
+            };
+            let (Some(conn), Some(turn_id)) = (conn, turn_id) else {
+                return RpcResponse::err(req.id, RpcError::internal("no codex turn to steer"));
+            };
+            // Codex refuses unless `expectedTurnId` is still the in-flight turn, so a steer that
+            // loses the race with turn completion errors out and Omni falls back.
+            let steer = json!({
+                "threadId": p.session_id,
+                "expectedTurnId": turn_id,
+                "input": [{ "type": "text", "text": prompt_text(&p.prompt) }],
+            });
+            match conn.call("turn/steer", steer).await {
+                Ok(_) => RpcResponse::ok(req.id, json!({})),
+                Err(err) => RpcResponse::err(req.id, err),
             }
         }
 

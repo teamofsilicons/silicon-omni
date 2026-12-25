@@ -15,11 +15,15 @@ categories = ["web-programming::http-server"]
 [dependencies]
 anyhow.workspace = true
 axum.workspace = true
+flate2.workspace = true
 futures.workspace = true
 omni-core.workspace = true
 tokio.workspace = true
 tower-http.workspace = true
 tracing.workspace = true
+
+[build-dependencies]
+flate2.workspace = true
 
 [dev-dependencies]
 reqwest.workspace = true

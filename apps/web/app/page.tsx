@@ -355,7 +355,7 @@ export default function HomePage() {
           <div className="section-grid">
             <div style={{ display: "flex", flexDirection: "column", gap: "1.15rem" }}>
               <div className="eyebrow">06 · Pure ACP &amp; Application SDK</div>
-              <h2>One daemon, five first-party plugins, zero vendor lock-in.</h2>
+              <h2>One daemon, the plugins you choose, zero vendor lock-in.</h2>
               <p>
                 Applications connect over standard Agent Client Protocol (ACP) Unix Socket
                 (<code>~/.omni/omni.sock</code>), WebSocket (<code>ws://127.0.0.1:4242/acp</code>),

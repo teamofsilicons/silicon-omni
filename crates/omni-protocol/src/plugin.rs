@@ -29,7 +29,6 @@ pub mod pcp_method {
     pub const PREPARE_SPAWN: &str = "session/prepare_spawn";
     pub const TRANSFORM_BLOCKS: &str = "session/transform_blocks";
     pub const SEED: &str = "session/seed";
-    pub const STEER: &str = "session/steer";
 }
 
 /// How credentials/state are isolated for a plugin.
@@ -51,6 +50,7 @@ pub struct PluginCapabilities {
     pub multi_account: bool,
     pub multi_auth_slots: bool,
     pub system_prompt_override: bool,
+    /// The spawned ACP agent answers `_omni/session/steer` (see `omni_method::SESSION_STEER`).
     pub mid_turn_steer: bool,
     pub native_seed: bool,
     pub custom_block_transform: bool,
@@ -457,15 +457,6 @@ pub struct AuthLogoutParams {
     pub account_dir: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slot: Option<String>,
-}
-
-/// Request params for optional `session/steer`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SteerParams {
-    pub account_dir: String,
-    pub native_session_id: String,
-    pub blocks: Vec<Block>,
 }
 
 /// Convenience wrappers for RPC results.

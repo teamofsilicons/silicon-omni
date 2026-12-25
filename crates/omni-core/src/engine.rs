@@ -616,6 +616,28 @@ impl OmniEngine {
         Ok(res)
     }
 
+    /// Downloads a plugin from the Omni plugin store (`id` or `id@version`) and installs it.
+    /// `session` is a store session token, needed only for private plugins.
+    pub async fn add_plugin(
+        &self,
+        spec: &str,
+        session: Option<&str>,
+    ) -> Result<InstalledPluginView, String> {
+        let (id, version) = match spec.split_once('@') {
+            Some((id, version)) => (id, Some(version)),
+            None => (spec, None),
+        };
+        let (_tmp, dir) = crate::plugin_store::fetch(id, version, session).await?;
+        let found = crate::registry::load_plugin_dir(&dir).map_err(|e| e.to_string())?;
+        if found.manifest.id != id {
+            return Err(format!(
+                "the archive published as `{id}` contains plugin `{}`; nothing was installed",
+                found.manifest.id
+            ));
+        }
+        self.install_plugin(&dir.display().to_string()).await
+    }
+
     pub async fn install_plugin(&self, source: &str) -> Result<InstalledPluginView, String> {
         let loaded = self.registry.install_plugin(source).map_err(|e| e.to_string())?;
         self.plugins.evict(&loaded.manifest.id).await;
@@ -1773,18 +1795,24 @@ impl OmniEngine {
             SessionConfigOption {
                 id: "delivery_mode".into(),
                 name: "Mid-turn Delivery".into(),
-                description: Some("Immediate inject/cancel vs. wait in queue".into()),
+                description: Some("Cancel and send, steer the running turn, or wait in queue".into()),
                 category: Some("mode".into()),
                 option_type: "select".into(),
                 current_value: match meta.delivery_mode {
                     DeliveryMode::Inject => "inject",
+                    DeliveryMode::Steer => "steer",
                     DeliveryMode::Queue => "queue",
                 }
                 .into(),
                 options: vec![
                     ConfigOptionChoice {
                         value: "inject".into(),
-                        name: "Inject immediately (default)".into(),
+                        name: "Cancel the turn and send (default)".into(),
+                        description: None,
+                    },
+                    ConfigOptionChoice {
+                        value: "steer".into(),
+                        name: "Steer the running turn (else cancel and send)".into(),
                         description: None,
                     },
                     ConfigOptionChoice {

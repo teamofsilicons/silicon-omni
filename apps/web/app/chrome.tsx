@@ -9,6 +9,7 @@ import { Mark } from "./mark"
 const HERE = [
   { href: "/", label: "Overview" },
   { href: "/routing", label: "Routing & Categories" },
+  { href: "/plugins", label: "Plugins" },
   { href: "/docs", label: "Docs" },
 ]
 
@@ -110,6 +111,7 @@ export function Chrome({ children }: { children: React.ReactNode }) {
         <div className="row">
           <span>silicon omni</span>
           <Link href="/routing">routing workbench</Link>
+          <Link href="/plugins">plugin store</Link>
           <Link href="/docs">documentation</Link>
           <a href="/categories.json">categories.json</a>
           <a href="/registry.json">registry.json</a>

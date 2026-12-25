@@ -4,6 +4,7 @@
 //! genuine **ACP v1 JSON-RPC 2.0 client** talking over `ws://<host>/acp`, bridged
 //! directly to Omni's ACP Unix socket (`~/.omni/omni.sock`) or an embedded `OmniEngine`.
 
+use std::io::Read;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -11,7 +12,7 @@ use std::sync::Arc;
 use axum::Router;
 use axum::extract::State;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::http::{HeaderValue, StatusCode, Uri, header};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use futures::{SinkExt, StreamExt};
@@ -138,17 +139,20 @@ async fn bridge_ws_to_embedded(socket: WebSocket, engine: Arc<OmniEngine>) {
     let _ = writer.await;
 }
 
-async fn serve_ui_asset(uri: Uri) -> Response {
+async fn serve_ui_asset(uri: Uri, headers: HeaderMap) -> Response {
     let raw = uri.path().trim_start_matches('/');
     let target = if raw.is_empty() { "index.html" } else { raw };
+    let accepts_gzip = headers
+        .get(header::ACCEPT_ENCODING)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.contains("gzip"));
 
-    if let Some((mime, bytes)) = embedded::get_asset(target) {
-        return asset_response(mime, bytes);
-    }
-    if !target.contains('.')
-        && let Some((mime, bytes)) = embedded::get_asset("index.html")
-    {
-        return asset_response(mime, bytes);
+    let asset = embedded::get_asset(target).or_else(|| {
+        // Extensionless paths are client-side routes: serve the SPA shell.
+        (!target.contains('.')).then(|| embedded::get_asset("index.html")).flatten()
+    });
+    if let Some((mime, bytes, gzipped)) = asset {
+        return asset_response(mime, bytes, gzipped, accepts_gzip);
     }
 
     (
@@ -161,11 +165,20 @@ async fn serve_ui_asset(uri: Uri) -> Response {
         .into_response()
 }
 
-fn asset_response(mime: &'static str, bytes: &'static [u8]) -> Response {
-    (
-        StatusCode::OK,
-        [(header::CONTENT_TYPE, HeaderValue::from_static(mime))],
-        bytes,
-    )
-        .into_response()
+fn asset_response(mime: &'static str, bytes: &'static [u8], gzipped: bool, accepts_gzip: bool) -> Response {
+    let content_type = (header::CONTENT_TYPE, HeaderValue::from_static(mime));
+    if !gzipped {
+        return ([content_type], bytes).into_response();
+    }
+    let vary = (header::VARY, HeaderValue::from_static("accept-encoding"));
+    if accepts_gzip {
+        let encoding = (header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+        return ([content_type, vary, encoding], bytes).into_response();
+    }
+    // Rare client without gzip support (e.g. plain curl): inflate on the fly.
+    let mut inflated = Vec::new();
+    if flate2::read::GzDecoder::new(bytes).read_to_end(&mut inflated).is_err() {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
+    ([content_type, vary], inflated).into_response()
 }

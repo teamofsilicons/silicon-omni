@@ -9,6 +9,8 @@
 //! - Mid-conversation switching `acct-a -> acct-b -> acct-a` with Omni-owned block transform,
 //!   native delta seeding, and re-attachment to `acct-a`'s original `native_session_id`
 //! - Immediate mid-turn injection (cancel-and-resend preemption without waiting for slow turn)
+//! - The three mid-turn delivery modes: `inject` (cancel and send, default), `steer` (native,
+//!   falling back to cancel and send) and `queue`
 
 use std::fs;
 use std::path::PathBuf;
@@ -1466,5 +1468,219 @@ async fn pending_sign_in_keeps_daemon_awake_until_it_finishes() {
         }
     }
     assert!(slept, "Omni should sleep once no sign-in is pending");
+    engine.shutdown().await;
+}
+
+/// A mock session ready for prompts, on a plugin that does or does not declare `mid_turn_steer`.
+async fn open_mock_session(
+    mid_turn_steer: bool,
+) -> (
+    tempfile::TempDir,
+    Arc<OmniEngine>,
+    Arc<AcpConnection>,
+    mpsc::UnboundedReceiver<String>,
+    String,
+) {
+    let tmp = tempfile::tempdir().unwrap();
+    let engine = OmniEngine::open(OmniPaths::new(tmp.path().join("omni-home"))).unwrap();
+    let pkg_dir = stage_mock_plugin_dir(tmp.path());
+    if mid_turn_steer {
+        let manifest = pkg_dir.join("plugin.toml");
+        let toml = fs::read_to_string(&manifest).unwrap();
+        let toml = toml.replace("mid_turn_steer = false", "mid_turn_steer = true");
+        fs::write(&manifest, toml).unwrap();
+    }
+    engine.install_plugin(pkg_dir.to_str().unwrap()).await.unwrap();
+    engine
+        .create_account("acct-s".into(), "mock".into(), None)
+        .unwrap();
+    let step = engine
+        .auth_start("acct-s", "mock".into(), "api_key".into())
+        .await
+        .unwrap();
+    let AuthStep::Form { step_id, .. } = step else {
+        panic!("expected form");
+    };
+    engine
+        .auth_submit("acct-s", step_id, json!({ "api_key": "sk-steer" }))
+        .await
+        .unwrap();
+
+    let (out_tx, mut out_rx) = mpsc::unbounded_channel::<String>();
+    let conn = AcpConnection::new(Arc::clone(&engine), out_tx);
+    rpc_call(
+        &conn,
+        &mut out_rx,
+        1,
+        "initialize",
+        json!({ "protocolVersion": 1, "clientCapabilities": {} }),
+    )
+    .await;
+    let (new_res, _) = rpc_call(
+        &conn,
+        &mut out_rx,
+        2,
+        "session/new",
+        json!({
+            "cwd": tmp.path().display().to_string(),
+            "mcpServers": [],
+            "_meta": { "omni": { "model": "acct-s/mock-smart" } }
+        }),
+    )
+    .await;
+    let session_id = new_res["sessionId"].as_str().unwrap().to_owned();
+    (tmp, engine, conn, out_rx, session_id)
+}
+
+async fn set_delivery_mode(
+    conn: &Arc<AcpConnection>,
+    rx: &mut mpsc::UnboundedReceiver<String>,
+    session_id: &str,
+    mode: &str,
+) {
+    rpc_call(
+        conn,
+        rx,
+        3,
+        "session/set_config_option",
+        json!({ "sessionId": session_id, "configId": "delivery_mode", "value": mode }),
+    )
+    .await;
+}
+
+struct MidTurn {
+    /// Request ids in the order their responses arrived.
+    order: Vec<i64>,
+    slow: Value,
+    urgent: Value,
+    streamed: String,
+}
+
+/// Start a slow (3s) turn as request `id`, then send `urgent` as `id + 1` while it is running.
+async fn slow_then_urgent(
+    conn: &Arc<AcpConnection>,
+    rx: &mut mpsc::UnboundedReceiver<String>,
+    session_id: &str,
+    id: i64,
+    urgent: &str,
+) -> MidTurn {
+    mid_turn(conn, rx, session_id, id, "do a slow task", urgent).await
+}
+
+async fn mid_turn(
+    conn: &Arc<AcpConnection>,
+    rx: &mut mpsc::UnboundedReceiver<String>,
+    session_id: &str,
+    id: i64,
+    slow: &str,
+    urgent: &str,
+) -> MidTurn {
+    let prompt = |id: i64, text: &str| {
+        json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "session/prompt",
+            "params": { "sessionId": session_id, "prompt": [{ "type": "text", "text": text }] }
+        })
+        .to_string()
+    };
+    conn.handle_line(prompt(id, slow));
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    conn.handle_line(prompt(id + 1, urgent));
+
+    let mut out = MidTurn {
+        order: Vec::new(),
+        slow: Value::Null,
+        urgent: Value::Null,
+        streamed: String::new(),
+    };
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while out.order.len() < 2 {
+            match RpcMessage::parse_line(&rx.recv().await.unwrap()) {
+                Ok(RpcMessage::Response(r)) if r.id == id.into() => {
+                    out.order.push(id);
+                    out.slow = r.result.unwrap();
+                }
+                Ok(RpcMessage::Response(r)) if r.id == (id + 1).into() => {
+                    out.order.push(id + 1);
+                    out.urgent = r.result.unwrap();
+                }
+                Ok(RpcMessage::Notification(n)) => {
+                    let update = &n.params.unwrap_or_default()["update"];
+                    if update["sessionUpdate"] == "agent_message_chunk" {
+                        out.streamed
+                            .push_str(update["content"]["text"].as_str().unwrap_or(""));
+                    }
+                }
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("both prompts should answer");
+    out
+}
+
+#[track_caller]
+fn assert_cancelled_and_sent(r: &MidTurn) {
+    assert_eq!(r.slow["stopReason"], "cancelled", "{}", r.slow);
+    assert_eq!(r.slow["_meta"]["omni"]["reason"], "preempted_by_inject");
+    assert_eq!(r.urgent["stopReason"], "end_turn");
+    assert!(
+        r.urgent["_meta"]["omni"]["mode"].is_null(),
+        "the message should have run as its own turn: {}",
+        r.urgent
+    );
+}
+
+#[tokio::test]
+async fn delivery_modes_cancel_by_default_steer_on_request_and_fall_back() {
+    let (_tmp, engine, conn, mut rx, session_id) = open_mock_session(true).await;
+
+    // Default (`inject`): cancel and send, even though this plugin could steer.
+    let r = slow_then_urgent(&conn, &mut rx, &session_id, 10, "urgent immediate message").await;
+    assert_cancelled_and_sent(&r);
+
+    // `steer`: the running turn takes the message and is not cancelled.
+    set_delivery_mode(&conn, &mut rx, &session_id, "steer").await;
+    let r = slow_then_urgent(&conn, &mut rx, &session_id, 20, "urgent immediate message").await;
+    assert_eq!(r.order, [21, 20], "the steer is acknowledged while the slow turn keeps running");
+    assert_eq!(r.urgent["_meta"]["omni"]["mode"], "steer");
+    assert_eq!(r.slow["stopReason"], "end_turn");
+    assert!(
+        r.slow["_meta"]["omni"]["reason"].is_null(),
+        "the slow turn must not be preempted: {}",
+        r.slow
+    );
+    assert!(
+        r.streamed.contains("[steered: urgent immediate message]"),
+        "the running turn should have consumed the steer; streamed: {}",
+        r.streamed
+    );
+    let events = engine.read_session_events(&session_id, None).unwrap();
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(&e.payload, EventPayload::User { injected: true, .. }))
+    );
+
+    // `steer`, but the agent refuses it: the message is still delivered, by cancel and send.
+    let r = slow_then_urgent(&conn, &mut rx, &session_id, 30, "refuse-steer urgent").await;
+    assert_cancelled_and_sent(&r);
+
+    // An agent that reports its own cancel as an error still yields a clean preempted turn.
+    let slow = "do a slow task, cancel-as-error";
+    let r = mid_turn(&conn, &mut rx, &session_id, 40, slow, "refuse-steer urgent").await;
+    assert_cancelled_and_sent(&r);
+
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn steer_mode_cancels_and_sends_when_the_plugin_cannot_steer() {
+    let (_tmp, engine, conn, mut rx, session_id) = open_mock_session(false).await;
+    set_delivery_mode(&conn, &mut rx, &session_id, "steer").await;
+    let r = slow_then_urgent(&conn, &mut rx, &session_id, 10, "urgent immediate message").await;
+    assert_cancelled_and_sent(&r);
     engine.shutdown().await;
 }

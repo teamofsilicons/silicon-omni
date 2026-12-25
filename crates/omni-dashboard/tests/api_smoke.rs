@@ -100,6 +100,16 @@ async fn standalone_dashboard_bridges_pure_acp_over_unix_socket() {
     assert!(js.contains("_omni/plugins/list"), "expected ACP _omni/* methods in bundle");
     assert!(!js.contains("\"/api/"), "dashboard UI must speak pure ACP, not /api/* REST");
 
+    // Browsers get the bundle exactly as embedded: gzip-compressed.
+    let gz = http
+        .get(format!("http://{addr}{script_src}"))
+        .header("accept-encoding", "gzip")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(gz.headers().get("content-encoding").unwrap(), "gzip");
+    assert!(gz.bytes().await.unwrap().len() < js.len() / 2);
+
     // 4. Connect as a pure ACP WebSocket client on `ws://<addr>/acp` (exact same path the browser uses).
     let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/acp"))
         .await

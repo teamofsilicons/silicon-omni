@@ -15,10 +15,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { runner: ubuntu-24.04, target: x86_64-unknown-linux-gnu }
-          - { runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu }
-          - { runner: macos-15-intel, target: x86_64-apple-darwin }
-          - { runner: macos-15, target: aarch64-apple-darwin }
+          # `store` is the plugin store's name for the same platform.
+          - { runner: ubuntu-24.04, target: x86_64-unknown-linux-gnu, store: linux-x86_64 }
+          - { runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, store: linux-aarch64 }
+          - { runner: macos-15-intel, target: x86_64-apple-darwin, store: macos-x86_64 }
+          - { runner: macos-15, target: aarch64-apple-darwin, store: macos-aarch64 }
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
@@ -43,7 +44,7 @@ jobs:
           "$binary" accounts --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["app_id"] == "omni", d'
           "$binary" login status --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["authenticated"] is False, d'
 
-      - name: Package release archive with bundled plugins
+      - name: Package release archive
         shell: bash
         run: |
           set -euo pipefail
@@ -55,31 +56,34 @@ jobs:
 
           stage="$RUNNER_TEMP/stage-${{ matrix.target }}"
           rm -rf "$stage"
-          mkdir -p "$stage/plugins"
+          mkdir -p "$stage"
           cp "target/${{ matrix.target }}/release/omni" "$stage/omni"
           chmod 0755 "$stage/omni"
           cp LICENSE "$stage/LICENSE"
 
-          for plugin in claude-code codex antigravity opencode pi mock; do
-            mkdir -p "$stage/plugins/$plugin"
-            cp "plugins/$plugin/plugin.toml" "$stage/plugins/$plugin/plugin.toml"
-            cp "target/${{ matrix.target }}/release/omni-plugin-$plugin" "$stage/plugins/$plugin/omni-plugin-$plugin"
-            chmod 0755 "$stage/plugins/$plugin/omni-plugin-$plugin"
-          done
-
-          # Verify bundled plugin discovery from staged directory
-          export OMNI_HOME="$RUNNER_TEMP/omni-bundled-check"
+          # No plugin ships with omni: a fresh install must list none.
+          export OMNI_HOME="$RUNNER_TEMP/omni-empty-check"
           mkdir -p "$OMNI_HOME"
           "$stage/omni" plugin list --json | python3 -c '
           import json, sys
           items = json.load(sys.stdin)
-          ids = {p["manifest"]["id"] for p in items}
-          expected = {"claude-code", "codex", "antigravity", "opencode", "pi", "mock"}
-          assert expected.issubset(ids), f"missing bundled plugins: {expected - ids}"
+          assert items == [], f"release archive must not bundle plugins: {items}"
           '
 
           mkdir -p dist
           COPYFILE_DISABLE=1 tar -czf "dist/omni-$version-${{ matrix.target }}.tar.gz" -C "$stage" .
+
+          # First-party plugins are separate assets, laid out the way `omni publish` expects a plugin
+          # folder. scripts/publish-first-party.sh sends them to the plugin store after the release.
+          for plugin in claude-code codex antigravity opencode pi; do
+            pdir="$RUNNER_TEMP/plugin-$plugin-${{ matrix.store }}"
+            rm -rf "$pdir"
+            mkdir -p "$pdir"
+            cp "plugins/$plugin/plugin.toml" "$pdir/plugin.toml"
+            cp "target/${{ matrix.target }}/release/omni-plugin-$plugin" "$pdir/omni-plugin-$plugin"
+            chmod 0755 "$pdir/omni-plugin-$plugin"
+            COPYFILE_DISABLE=1 tar -czf "dist/omni-plugin-$plugin-$version-${{ matrix.store }}.tar.gz" -C "$pdir" .
+          done
 
       - uses: actions/upload-artifact@v4
         with:

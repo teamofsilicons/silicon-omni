@@ -80,12 +80,16 @@ pub enum PermissionMode {
 }
 
 /// How Omni handles a new prompt arriving while a turn is already running.
-/// Defaults to [`DeliveryMode::Inject`] (immediate steer or cancel-and-resend).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum DeliveryMode {
+    /// Cancel the running turn, then send the new prompt.
     #[default]
     Inject,
+    /// Add the prompt to the running turn without stopping it. Falls back to [`Self::Inject`]
+    /// when the plugin cannot steer or the steer fails.
+    Steer,
+    /// Wait for the running turn to finish, then send the new prompt.
     Queue,
 }
 

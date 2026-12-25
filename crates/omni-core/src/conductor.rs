@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use omni_protocol::{
     AccountBinding, AcpContentBlock, AcpSessionUpdate, Block, DeliveryMode, ErrorKind, Event,
     EventPayload, MetaKind, ModelTarget, PermissionMode, SeedSessionParams, SeedSessionResult,
-    SessionMeta, SessionPromptResult, SessionUpdateParams, SteerParams, SystemPromptConfig,
+    SessionMeta, SessionPromptResult, SessionUpdateParams, SystemPromptConfig,
     SystemPromptMode, ToolKind, ToolLocation, ToolStatus, TransformBlocksParams, TurnStopReason,
     TurnUsage, acp_block_to_canonical, acp_tool_content_to_blocks, canonical_block_to_acp,
     classify_error,
@@ -687,11 +687,12 @@ impl SessionConductor {
 
     /// Send a user prompt into the session.
     ///
-    /// By default (`DeliveryMode::Inject`), if a turn is currently running:
-    /// - If the active plugin supports native mid-turn steering (`capabilities.mid_turn_steer`),
-    ///   Omni injects immediately without stopping the turn.
-    /// - Otherwise, Omni cancels the active turn immediately, waits for it to settle and commit
-    ///   its partial progress, and immediately sends the new message.
+    /// If a turn is currently running, the session's delivery mode decides:
+    /// - `Inject` (default): cancel the turn, wait for it to settle and commit its partial
+    ///   progress, then send the new message.
+    /// - `Steer`: hand the message to the running turn natively when the active plugin declares
+    ///   `capabilities.mid_turn_steer`; if it cannot or the steer fails, do what `Inject` does.
+    /// - `Queue`: wait for the turn to finish, then send.
     pub async fn prompt(
         &self,
         acp_blocks: Vec<AcpContentBlock>,
@@ -704,12 +705,12 @@ impl SessionConductor {
 
         let delivery_mode = self.meta.lock().await.delivery_mode.clone();
 
-        // Check if a turn is already active when DeliveryMode::Inject is set.
-        if delivery_mode == DeliveryMode::Inject {
+        // `Queue` just waits on the turn lock below; the other two act on a running turn now.
+        if delivery_mode != DeliveryMode::Queue {
             let steering_or_cancel = {
                 let mut active = self.active.lock().await;
                 if let Some(turn) = active.as_mut() {
-                    if turn.supports_native_steer {
+                    if delivery_mode == DeliveryMode::Steer && turn.supports_native_steer {
                         Some((
                             true,
                             turn.account_id.clone(),
@@ -736,25 +737,9 @@ impl SessionConductor {
                 steering_or_cancel
             {
                 if can_steer {
-                    let plugin = self
-                        .registry
-                        .get_plugin(&plugin_id)
-                        .map_err(|e| e.to_string())?;
-                    let account_dir = self
-                        .registry
-                        .account_dir(&account_id)
-                        .display()
-                        .to_string();
-                    let steer_res = self
-                        .plugins
-                        .steer(
-                            &plugin,
-                            &SteerParams {
-                                account_dir,
-                                native_session_id: native_session_id.clone(),
-                                blocks: canonical_blocks.clone(),
-                            },
-                        )
+                    // The agent process that owns the running turn is the only one that can steer it.
+                    let steer_res = client
+                        .steer(native_session_id.clone(), acp_blocks.clone())
                         .await;
                     if steer_res.is_ok() {
                         let ev = self
@@ -1274,6 +1259,18 @@ impl SessionConductor {
             self.turn_settled.notify_waiters();
 
             let duration_ms = started.elapsed().as_millis() as i64;
+
+            // A turn Omni cancelled to make way for a new prompt ended as intended, even when the
+            // agent reports its own interrupt as an error (Claude Code mid-tool, Pi). Keep the
+            // live harness and report it as preempted instead of failing the prompt.
+            let prompt_res = match prompt_res {
+                Err(_) if was_preempted && client.is_alive() => Ok(SessionPromptResult {
+                    stop_reason: "cancelled".into(),
+                    usage: None,
+                    meta: None,
+                }),
+                other => other,
+            };
 
             match prompt_res {
                 Ok(mut res) => {

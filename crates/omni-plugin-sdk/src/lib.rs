@@ -14,7 +14,7 @@ use omni_protocol::{
     AuthMethodsResult, AuthStartParams, AuthStep, AuthSubmitParams, LimitsGetResult,
     ModelsListResult, PluginActionDescriptor, PluginActionsResult, PluginHealth, PluginPong,
     PrepareSpawnParams, RpcError, RpcMessage, RpcResponse, RunActionParams, RunActionResult,
-    SeedSessionParams, SeedSessionResult, SpawnSpec, SteerParams, TransformBlocksParams,
+    SeedSessionParams, SeedSessionResult, SpawnSpec, TransformBlocksParams,
     TransformBlocksResult, TransformedBlock, pcp_method,
 };
 use serde::de::DeserializeOwned;
@@ -97,11 +97,6 @@ pub trait PluginHandler: Send + Sync {
             custom_preamble: None,
         })
     }
-
-    /// Optional native mid-turn steer hook outside standard ACP.
-    async fn steer(&self, _params: SteerParams) -> Result<Value, RpcError> {
-        Err(RpcError::method_not_found(pcp_method::STEER))
-    }
 }
 
 fn parse_params<T: DeserializeOwned>(params: Option<Value>) -> Result<T, RpcError> {
@@ -155,7 +150,6 @@ async fn dispatch_request_with_start<H: PluginHandler>(
             to_value(handler.transform_blocks(parse_params(params)?).await?)
         }
         pcp_method::SEED => to_value(handler.seed_session(parse_params(params)?).await?),
-        pcp_method::STEER => handler.steer(parse_params(params)?).await,
         _ => Err(RpcError::method_not_found(method)),
     }
 }

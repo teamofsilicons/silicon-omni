@@ -1,0 +1,15 @@
+import { listPlugins, publicView } from "@/lib/plugin-store"
+import { errorResponse, json, optionalAccount } from "@/lib/store-auth"
+
+export const runtime = "nodejs"
+export const dynamic = "force-dynamic"
+
+/** Every public plugin, optionally filtered with `?q=`. Signed-in callers also see the private ones they can use. */
+export async function GET(request: Request): Promise<Response> {
+  try {
+    const query = new URL(request.url).searchParams.get("q") || ""
+    return json({ plugins: (await listPlugins(query, await optionalAccount(request))).map(publicView) })
+  } catch (error) {
+    return errorResponse(error)
+  }
+}

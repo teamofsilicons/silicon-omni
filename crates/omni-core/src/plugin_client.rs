@@ -14,7 +14,7 @@ use omni_protocol::{
     AuthMethodsResult, AuthStartParams, AuthStep, AuthSubmitParams, LimitsGetResult,
     ModelsListResult, PluginActionDescriptor, PluginActionsResult, PluginHealth, PluginPong,
     PrepareSpawnParams, RpcError, RpcMessage, RpcRequest, RunActionParams, RunActionResult,
-    SeedSessionParams, SeedSessionResult, SpawnSpec, SteerParams, TransformBlocksParams,
+    SeedSessionParams, SeedSessionResult, SpawnSpec, TransformBlocksParams,
     TransformBlocksResult, pcp_method,
 };
 use serde::Serialize;
@@ -539,19 +539,5 @@ impl PluginClientPool {
     ) -> Result<SeedSessionResult, PluginClientError> {
         self.call_with_retry(plugin, pcp_method::SEED, Some(params), DEFAULT_RPC_TIMEOUT)
             .await
-    }
-
-    pub async fn steer(
-        &self,
-        plugin: &LoadedPlugin,
-        params: &SteerParams,
-    ) -> Result<Value, PluginClientError> {
-        self.call_with_retry(
-            plugin,
-            pcp_method::STEER,
-            Some(params),
-            Duration::from_secs(15),
-        )
-        .await
     }
 }

@@ -15,7 +15,12 @@ import * as path from "node:path";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 
 export type PermissionMode = "allow_all" | "forward" | "deny_all";
-export type DeliveryMode = "inject" | "queue";
+/**
+ * What happens to a prompt sent while a turn is running: `inject` (default) cancels the turn
+ * and sends it; `steer` adds it to the running turn, falling back to `inject` when the harness
+ * cannot steer; `queue` waits for the turn to finish.
+ */
+export type DeliveryMode = "inject" | "steer" | "queue";
 export type SystemPromptMode = "overwrite" | "append";
 
 export type CanonicalEffort = "none" | "low" | "medium" | "high" | "xhigh" | "max";

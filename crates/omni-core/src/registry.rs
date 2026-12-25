@@ -174,7 +174,7 @@ impl Registry {
         };
 
         let validated = load_plugin_dir(&source_dir)?;
-        let dest_dir = self.paths.plugins_dir().join(&validated.manifest.id);
+        let dest_dir = self.plugin_dir(&validated.manifest.id)?;
         if dest_dir.exists() {
             fs::remove_dir_all(&dest_dir)?;
         }
@@ -182,9 +182,23 @@ impl Registry {
         load_plugin_dir(&dest_dir)
     }
 
+    /// `~/.omni/plugins/<id>`. Ids come from manifests we did not write, and this path is later
+    /// deleted and overwritten, so anything but one plain folder name (`../x`, `/abs`) is refused.
+    fn plugin_dir(&self, plugin_id: &str) -> Result<PathBuf, RegistryError> {
+        let mut parts = Path::new(plugin_id).components();
+        match (parts.next(), parts.next()) {
+            (Some(std::path::Component::Normal(_)), None) => {
+                Ok(self.paths.plugins_dir().join(plugin_id))
+            }
+            _ => Err(RegistryError::InstallFailed(format!(
+                "`{plugin_id}` is not a valid plugin id"
+            ))),
+        }
+    }
+
     /// Remove an installed plugin from `~/.omni/plugins/<plugin_id>`.
     pub fn remove_plugin(&self, plugin_id: &str) -> Result<(), RegistryError> {
-        let dir = self.paths.plugins_dir().join(plugin_id);
+        let dir = self.plugin_dir(plugin_id)?;
         if !dir.exists() {
             return Err(RegistryError::PluginNotFound(plugin_id.to_owned()));
         }
@@ -282,7 +296,7 @@ impl Registry {
     }
 }
 
-fn load_plugin_dir(dir: &Path) -> Result<LoadedPlugin, RegistryError> {
+pub(crate) fn load_plugin_dir(dir: &Path) -> Result<LoadedPlugin, RegistryError> {
     let manifest_path = dir.join("plugin.toml");
     let raw = fs::read_to_string(&manifest_path)?;
     let manifest: PluginManifest =
@@ -376,5 +390,19 @@ isolation = "{isolation}"
             .create_account("agy-second".into(), "antigravity".into(), None)
             .unwrap_err();
         assert!(matches!(err, RegistryError::SystemHomeAccountLimit { .. }));
+    }
+
+    #[test]
+    fn refuses_plugin_ids_that_escape_the_plugins_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let reg = Registry::new(OmniPaths::new(tmp.path().join("home")));
+        let victim = tmp.path().join("home").join("victim");
+        fs::create_dir_all(&victim).unwrap();
+        let src = tmp.path().join("src-evil");
+        write_manifest(&src, "../victim", "account_dir");
+
+        assert!(reg.install_plugin(src.to_str().unwrap()).is_err());
+        assert!(reg.remove_plugin("../victim").is_err());
+        assert!(victim.is_dir(), "a traversing id must not delete outside plugins/");
     }
 }

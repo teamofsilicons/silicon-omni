@@ -22,8 +22,6 @@ TARGETS = {
     "macos-aarch64": "aarch64-apple-darwin",
 }
 
-PLUGINS = ("claude-code", "codex", "antigravity", "opencode", "pi", "mock")
-
 
 def load_checksums(path: Path) -> dict[str, str]:
     sums: dict[str, str] = {}
@@ -38,9 +36,6 @@ def load_checksums(path: Path) -> dict[str, str]:
 
 def extract_verified_archive(archive: Path, destination: Path) -> None:
     expected_files = {"omni", "LICENSE"}
-    for plugin in PLUGINS:
-        expected_files.add(f"plugins/{plugin}/plugin.toml")
-        expected_files.add(f"plugins/{plugin}/omni-plugin-{plugin}")
 
     found: set[str] = set()
     with tarfile.open(archive, "r:gz") as source:
@@ -63,8 +58,6 @@ def extract_verified_archive(archive: Path, destination: Path) -> None:
         raise ValueError(f"{archive.name} is missing required files: {sorted(missing)}")
 
     (destination / "omni").chmod(0o755)
-    for plugin in PLUGINS:
-        (destination / "plugins" / plugin / f"omni-plugin-{plugin}").chmod(0o755)
 
 
 def main() -> None:

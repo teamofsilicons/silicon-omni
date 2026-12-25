@@ -4,7 +4,8 @@
 //! - Isolated per Omni account via `PI_CODING_AGENT_DIR=<account_dir>/agent` and
 //!   `--session-dir <account_dir>/sessions`.
 //! - Bare-bones by default: `--no-extensions --no-skills --no-prompt-templates --no-themes
-//!   --no-context-files --offline` and `--no-mcp` unless consumer-supplied MCP servers are passed.
+//!   --no-context-files --offline`. Pi has no built-in MCP and `--no-extensions` keeps any MCP
+//!   extension out, so no MCP flag is needed (Pi refuses to start on options it does not know).
 //! - System prompts are always written to a private `0600` file and passed via `--system-prompt`
 //!   (overwrite) or `--append-system-prompt` (append) — never hitting CLI `ARG_MAX`.
 //! - Multi-slot auth supporting local Ollama, OpenRouter, Anthropic, OpenAI, Google Gemini,
@@ -32,6 +33,7 @@ use omni_protocol::{
     SessionLoadResult, SessionNewParams, SessionNewResult, SessionPromptParams,
     SessionPromptResult, SessionSetConfigOptionParams, SessionSetConfigOptionResult,
     SessionUpdateParams, SpawnSpec, SystemPromptMode, ToolKind, ToolStatus, TurnUsage, acp_method,
+    omni_method,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -435,48 +437,16 @@ async fn write_models_json(
     write_private_file(&path, &bytes)
 }
 
-/// Write isolated `<account_dir>/agent/mcp.json` containing ONLY consumer-supplied MCP servers.
-fn write_mcp_json(account_dir: &str, servers: &[McpServerConfig]) -> Result<bool, RpcError> {
-    let path = agent_dir(account_dir).join("mcp.json");
-    if servers.is_empty() {
-        let _ = fs::remove_file(&path);
-        return Ok(false);
-    }
-    let mut map = Map::new();
-    for s in servers {
-        let mut entry = Map::new();
-        entry.insert("exposure".into(), Value::String("direct".into()));
-        if let Some(url) = &s.url {
-            entry.insert("url".into(), Value::String(url.clone()));
-            if !s.headers.is_empty() {
-                let hdrs: Map<String, Value> = s
-                    .headers
-                    .iter()
-                    .map(|h| (h.name.clone(), Value::String(h.value.clone())))
-                    .collect();
-                entry.insert("headers".into(), Value::Object(hdrs));
-            }
-        } else if let Some(cmd) = &s.command {
-            entry.insert("command".into(), Value::String(cmd.clone()));
-            entry.insert(
-                "args".into(),
-                Value::Array(s.args.iter().cloned().map(Value::String).collect()),
-            );
-            if !s.env.is_empty() {
-                let env: Map<String, Value> = s
-                    .env
-                    .iter()
-                    .map(|e| (e.name.clone(), Value::String(e.value.clone())))
-                    .collect();
-                entry.insert("env".into(), Value::Object(env));
-            }
-        }
-        map.insert(s.name.clone(), Value::Object(entry));
-    }
-    let bytes = serde_json::to_vec_pretty(&json!({ "mcpServers": map }))
-        .map_err(|e| RpcError::internal(e.to_string()))?;
-    write_private_file(&path, &bytes)?;
-    Ok(true)
+/// Pi has no MCP support and Omni runs it with extensions off, so servers a session asks for
+/// cannot be attached. Say so in the session instead of dropping them silently.
+fn mcp_warning(servers: &[McpServerConfig]) -> Option<String> {
+    let names: Vec<&str> = servers.iter().map(|s| s.name.as_str()).collect();
+    (!names.is_empty()).then(|| {
+        format!(
+            "pi has no MCP support; not attached to this session: {}",
+            names.join(", ")
+        )
+    })
 }
 
 fn write_prompt_file(account_dir: &str, session_id: &str, text: &str) -> Result<PathBuf, RpcError> {
@@ -1215,7 +1185,10 @@ impl PluginHandler for PiPlugin {
             .ok_or_else(|| RpcError::internal("`pi` CLI not found on PATH or ~/bin/pi"))?;
         let creds = load_creds(&params.account_dir);
         write_models_json(&params.account_dir, &creds, Some(&params.model)).await?;
-        let has_mcp = write_mcp_json(&params.account_dir, &params.mcp_servers)?;
+        // Earlier versions wrote MCP server settings (headers and env can hold secrets) to a
+        // file nothing reads; do not leave it behind.
+        let _ = fs::remove_file(agent_dir(&params.account_dir).join("mcp.json"));
+        let warning = mcp_warning(&params.mcp_servers);
         let env = pi_env(&params.account_dir, &creds);
 
         let exe = std::env::current_exe()
@@ -1234,9 +1207,6 @@ impl PluginHandler for PiPlugin {
         if let Some(effort) = &mapped_effort {
             args.push("--effort".into());
             args.push(effort.clone());
-        }
-        if has_mcp {
-            args.push("--enable-mcp".into());
         }
         if let Some(sp) = &params.system_prompt
             && !sp.text.is_empty()
@@ -1259,7 +1229,7 @@ impl PluginHandler for PiPlugin {
             acp_model_value: Some(params.model),
             acp_effort_config_id: mapped_effort.as_ref().map(|_| "effort".into()),
             acp_effort_value: mapped_effort,
-            warning: None,
+            warning,
         })
     }
 }
@@ -1500,14 +1470,12 @@ struct PiRpcConn {
 }
 
 impl PiRpcConn {
-    #[allow(clippy::too_many_arguments)]
     async fn start(
         account_dir: &str,
         cwd: &str,
         model_spec: &str,
         effort: Option<&str>,
         system_prompt_file: Option<&(bool, PathBuf)>,
-        enable_mcp: bool,
         resume_session_id: Option<&str>,
         out_tx: mpsc::UnboundedSender<String>,
     ) -> Result<Arc<Self>, RpcError> {
@@ -1527,9 +1495,6 @@ impl PiRpcConn {
             "--no-context-files".to_owned(),
             "--offline".to_owned(),
         ];
-        if !enable_mcp {
-            args.push("--no-mcp".into());
-        }
         let (prov, model_id) = split_provider_model(model_spec);
         if let Some(p) = prov {
             args.push("--provider".into());
@@ -1871,6 +1836,17 @@ impl PiRpcConn {
     }
 }
 
+fn prompt_text(blocks: &[AcpContentBlock]) -> String {
+    blocks
+        .iter()
+        .filter_map(|b| match b {
+            AcpContentBlock::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn emit_acp_update(out_tx: &mpsc::UnboundedSender<String>, sid: &str, update: AcpSessionUpdate) {
     let notif = RpcNotification::new(
         acp_method::SESSION_UPDATE,
@@ -1894,7 +1870,6 @@ struct PiBridge {
     account_dir: String,
     model: String,
     effort: Option<String>,
-    enable_mcp: bool,
     system_prompt_file: Option<(bool, PathBuf)>,
     conn: Option<Arc<PiRpcConn>>,
     out_tx: mpsc::UnboundedSender<String>,
@@ -1921,7 +1896,6 @@ async fn run_acp_bridge(args: &[String]) -> std::io::Result<()> {
         account_dir: flag_val(args, "--account-dir").unwrap_or_else(|| ".".into()),
         model: flag_val(args, "--model").unwrap_or_default(),
         effort: flag_val(args, "--effort"),
-        enable_mcp: args.iter().any(|a| a == "--enable-mcp"),
         system_prompt_file,
         conn: None,
         out_tx: out_tx.clone(),
@@ -1992,7 +1966,6 @@ async fn handle_acp_req(bridge: Arc<Mutex<PiBridge>>, req: RpcRequest) -> RpcRes
                 &b.model,
                 b.effort.as_deref(),
                 b.system_prompt_file.as_ref(),
-                b.enable_mcp,
                 None,
                 b.out_tx.clone(),
             )
@@ -2029,7 +2002,6 @@ async fn handle_acp_req(bridge: Arc<Mutex<PiBridge>>, req: RpcRequest) -> RpcRes
                 &b.model,
                 b.effort.as_deref(),
                 b.system_prompt_file.as_ref(),
-                b.enable_mcp,
                 Some(&p.session_id),
                 b.out_tx.clone(),
             )
@@ -2100,15 +2072,7 @@ async fn handle_acp_req(bridge: Arc<Mutex<PiBridge>>, req: RpcRequest) -> RpcRes
                         return RpcResponse::err(req.id, RpcError::invalid_params(e.to_string()));
                     }
                 };
-            let text: String = p
-                .prompt
-                .iter()
-                .filter_map(|b| match b {
-                    AcpContentBlock::Text { text } => Some(text.as_str()),
-                    _ => None,
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
+            let text = prompt_text(&p.prompt);
 
             let conn = {
                 let b = bridge.lock().await;
@@ -2133,6 +2097,33 @@ async fn handle_acp_req(bridge: Arc<Mutex<PiBridge>>, req: RpcRequest) -> RpcRes
             }
         }
 
+        omni_method::SESSION_STEER => {
+            let p: SessionPromptParams =
+                match serde_json::from_value(req.params.unwrap_or(Value::Null)) {
+                    Ok(p) => p,
+                    Err(e) => {
+                        return RpcResponse::err(req.id, RpcError::invalid_params(e.to_string()));
+                    }
+                };
+            let conn = bridge.lock().await.conn.clone();
+            let Some(c) = conn else {
+                return RpcResponse::err(req.id, RpcError::internal("pi session not initialized"));
+            };
+            // Pi accepts `steer` while idle too, but then only delivers it with the next prompt.
+            // shortcut: a steer landing in the instant between Pi's last queue check and its
+            // `agent_end` still waits for the next prompt; chain on `queue_update` if that bites.
+            if c.turn_done.lock().await.is_none() {
+                return RpcResponse::err(req.id, RpcError::internal("no pi turn to steer"));
+            }
+            match c
+                .command("steer", json!({ "message": prompt_text(&p.prompt) }))
+                .await
+            {
+                Ok(_) => RpcResponse::ok(req.id, json!({})),
+                Err(err) => RpcResponse::err(req.id, err),
+            }
+        }
+
         other => RpcResponse::err(req.id, RpcError::method_not_found(other)),
     }
 }
@@ -2140,6 +2131,18 @@ async fn handle_acp_req(bridge: Arc<Mutex<PiBridge>>, req: RpcRequest) -> RpcRes
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mcp_servers_are_reported_not_silently_dropped() {
+        assert_eq!(mcp_warning(&[]), None);
+        let servers: Vec<McpServerConfig> = serde_json::from_value(json!([
+            { "name": "docs", "command": "docs-mcp" },
+            { "name": "tickets", "url": "https://example.test/mcp" }
+        ]))
+        .unwrap();
+        let warning = mcp_warning(&servers).unwrap();
+        assert!(warning.contains("docs, tickets"), "{warning}");
+    }
 
     #[tokio::test]
     async fn write_models_json_registers_private_openrouter_model_and_hints() {

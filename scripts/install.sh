@@ -2,12 +2,11 @@
 set -euo pipefail
 
 # Silicon Omni v2 installer (macOS & Linux).
-# Downloads the matching GitHub Release archive with `omni` + all bundled first-party plugins.
+# Downloads the matching GitHub Release archive with the `omni` binary. Plugins are added separately.
 
 REPO="${OMNI_REPO:-teamofsilicons/silicon-omni}"
 VERSION="${OMNI_VERSION:-latest}"
 INSTALL_DIR="${OMNI_INSTALL_DIR:-$HOME/.local/bin}"
-PLUGINS_DIR="${OMNI_HOME:-$HOME/.omni}/plugins"
 
 OS="$(uname -s)"
 ARCH="$(uname -m)"
@@ -70,24 +69,15 @@ if [ -n "$EXPECTED" ]; then
   fi
 fi
 
-mkdir -p "$TMP_DIR/extract" "$INSTALL_DIR" "$PLUGINS_DIR"
+mkdir -p "$TMP_DIR/extract" "$INSTALL_DIR"
 tar -xzf "$TMP_DIR/$ARCHIVE" -C "$TMP_DIR/extract"
 
 install -m 0755 "$TMP_DIR/extract/omni" "$INSTALL_DIR/omni"
 ln -sf "$INSTALL_DIR/omni" "$INSTALL_DIR/silicon-omni"
 
-for plugin_dir in "$TMP_DIR/extract/plugins/"*; do
-  [ -d "$plugin_dir" ] || continue
-  plugin_name="$(basename "$plugin_dir")"
-  rm -rf "$PLUGINS_DIR/$plugin_name"
-  cp -R "$plugin_dir" "$PLUGINS_DIR/$plugin_name"
-  chmod +x "$PLUGINS_DIR/$plugin_name/omni-plugin-$plugin_name" 2>/dev/null || true
-done
-
 echo ""
 echo "Installed Silicon Omni $TAG:"
 echo "  Binary:  $INSTALL_DIR/omni"
-echo "  Plugins: $PLUGINS_DIR"
 echo ""
 echo "Make sure $INSTALL_DIR is on your PATH, then run:"
 echo "  omni daemon"

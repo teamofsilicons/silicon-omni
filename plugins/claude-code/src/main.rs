@@ -13,12 +13,12 @@
 //! - Queries live `5h` / `7d` usage limits via Claude's zero-token `get_usage` control request.
 //! - Native JSONL session seeding into `$CLAUDE_CONFIG_DIR/projects/<slug>/<uuid>.jsonl`.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -45,6 +45,7 @@ use omni_protocol::{
     SessionLoadResult, SessionNewParams, SessionNewResult, SessionPromptParams,
     SessionPromptResult, SessionSetConfigOptionParams, SessionSetConfigOptionResult,
     SessionUpdateParams, SpawnSpec, SystemPromptMode, ToolKind, ToolStatus, TurnUsage, acp_method,
+    omni_method,
 };
 use serde_json::{Map, Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -1527,6 +1528,10 @@ struct ClaudeBridge {
     claude_stdin: Option<Arc<Mutex<ChildStdin>>>,
     session_id: Option<String>,
     turn_done_tx: Arc<Mutex<Option<oneshot::Sender<Result<SessionPromptResult, RpcError>>>>>,
+    /// Uuids of steers written to Claude that it has neither started nor cancelled yet.
+    pending_steers: Arc<Mutex<HashSet<String>>>,
+    /// Set once this Claude build is seen reporting `command_lifecycle`; steering depends on it.
+    lifecycle_seen: Arc<AtomicBool>,
     pending_client_reqs: Arc<Mutex<HashMap<i64, oneshot::Sender<Result<Value, RpcError>>>>>,
     next_client_req_id: Arc<AtomicI64>,
     out_tx: mpsc::UnboundedSender<String>,
@@ -1577,6 +1582,8 @@ async fn run_acp_bridge(args: &[String]) -> std::io::Result<()> {
         claude_stdin: None,
         session_id: None,
         turn_done_tx: Arc::new(Mutex::new(None)),
+        pending_steers: Arc::new(Mutex::new(HashSet::new())),
+        lifecycle_seen: Arc::new(AtomicBool::new(false)),
         pending_client_reqs: Arc::new(Mutex::new(HashMap::new())),
         next_client_req_id: Arc::new(AtomicI64::new(10_000)),
         out_tx: out_tx.clone(),
@@ -1590,19 +1597,29 @@ async fn run_acp_bridge(args: &[String]) -> std::io::Result<()> {
         }
         match RpcMessage::parse_line(trimmed) {
             Ok(RpcMessage::Notification(n)) if n.method == acp_method::SESSION_CANCEL => {
-                let stdin_opt = bridge.lock().await.claude_stdin.clone();
+                let (stdin_opt, steers) = {
+                    let b = bridge.lock().await;
+                    (b.claude_stdin.clone(), Arc::clone(&b.pending_steers))
+                };
                 if let Some(stdin) = stdin_opt {
-                    let ctrl = json!({
-                        "type": "control_request",
-                        "request_id": uuid::Uuid::new_v4().to_string(),
-                        "request": { "subtype": "interrupt" }
-                    });
-                    if let Ok(mut s) = serde_json::to_string(&ctrl) {
-                        s.push('\n');
-                        let mut w = stdin.lock().await;
-                        let _ = w.write_all(s.as_bytes()).await;
-                        let _ = w.flush().await;
+                    // Drop steers Claude has not started: after an interrupt it would run them as a new turn.
+                    let mut requests: Vec<Value> = steers
+                        .lock()
+                        .await
+                        .iter()
+                        .map(|id| json!({ "subtype": "cancel_async_message", "message_uuid": id }))
+                        .collect();
+                    requests.push(json!({ "subtype": "interrupt" }));
+                    let mut w = stdin.lock().await;
+                    for request in requests {
+                        let ctrl = json!({
+                            "type": "control_request",
+                            "request_id": uuid::Uuid::new_v4().to_string(),
+                            "request": request
+                        });
+                        let _ = w.write_all(format!("{ctrl}\n").as_bytes()).await;
                     }
+                    let _ = w.flush().await;
                 }
             }
             Ok(RpcMessage::Response(resp)) => {
@@ -1761,6 +1778,8 @@ async fn spawn_claude_proc(
 
     let out_tx = bridge.out_tx.clone();
     let done_tx = Arc::clone(&bridge.turn_done_tx);
+    let steers = Arc::clone(&bridge.pending_steers);
+    let lifecycle_seen = Arc::clone(&bridge.lifecycle_seen);
     let pending_reqs = Arc::clone(&bridge.pending_client_reqs);
     let next_req_id = Arc::clone(&bridge.next_client_req_id);
     let claude_in_for_perm = Arc::clone(&stdin);
@@ -1772,6 +1791,7 @@ async fn spawn_claude_proc(
         let mut streamed_text_in_msg = false;
         let mut streamed_thought_in_msg = false;
         let mut synthetic_error: Option<String> = None;
+        let mut carried_usage: Option<TurnUsage> = None;
 
         while let Ok(Some(line)) = lines.next_line().await {
             let Ok(v) = serde_json::from_str::<Value>(&line) else {
@@ -2045,6 +2065,15 @@ async fn spawn_claude_proc(
                         }
                     }
                 }
+                "command_lifecycle" => {
+                    // Per uuid-tagged stdin message: queued, then started or cancelled, then completed.
+                    lifecycle_seen.store(true, Ordering::Relaxed);
+                    if v.get("state").and_then(Value::as_str) != Some("queued")
+                        && let Some(id) = v.get("command_uuid").and_then(Value::as_str)
+                    {
+                        steers.lock().await.remove(id);
+                    }
+                }
                 "result" => {
                     let is_err = v.get("is_error").and_then(Value::as_bool).unwrap_or(false);
                     let subtype = v.get("subtype").and_then(Value::as_str).unwrap_or("");
@@ -2057,8 +2086,16 @@ async fn spawn_claude_proc(
                         context_used: None,
                         context_size: None,
                     });
+                    let mut done = done_tx.lock().await;
+                    // A steer Claude did not fold into this turn runs next as its own turn:
+                    // keep the ACP prompt open so that reply is not orphaned.
+                    if done.is_some() && !steers.lock().await.is_empty() {
+                        carried_usage = add_usage(carried_usage.take(), usage);
+                        continue;
+                    }
+                    let usage = add_usage(carried_usage.take(), usage);
                     let synth_err = synthetic_error.take();
-                    if let Some(tx) = done_tx.lock().await.take() {
+                    if let Some(tx) = done.take() {
                         if (is_err || synth_err.is_some()) && subtype != "interrupted" {
                             let err_msg = v
                                 .get("result")
@@ -2094,6 +2131,7 @@ async fn spawn_claude_proc(
                 _ => {}
             }
         }
+        steers.lock().await.clear();
         if let Some(tx) = done_tx.lock().await.take() {
             let detail = stderr_tail.lock().await.join(" | ");
             if detail.is_empty() {
@@ -2109,6 +2147,44 @@ async fn spawn_claude_proc(
     });
 
     Ok(sid)
+}
+
+/// Sum the usage of Claude turns that were chained into one ACP prompt.
+fn add_usage(a: Option<TurnUsage>, b: Option<TurnUsage>) -> Option<TurnUsage> {
+    let (Some(x), Some(y)) = (&a, &b) else {
+        return a.or(b);
+    };
+    let sum = |p: Option<u64>, q: Option<u64>| {
+        (p.is_some() || q.is_some()).then(|| p.unwrap_or(0) + q.unwrap_or(0))
+    };
+    Some(TurnUsage {
+        input_tokens: sum(x.input_tokens, y.input_tokens),
+        output_tokens: sum(x.output_tokens, y.output_tokens),
+        cached_input_tokens: sum(x.cached_input_tokens, y.cached_input_tokens),
+        ..y.clone()
+    })
+}
+
+fn prompt_text(blocks: &[AcpContentBlock]) -> String {
+    blocks
+        .iter()
+        .filter_map(|b| match b {
+            AcpContentBlock::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Write one user message to Claude. The uuid makes Claude report `command_lifecycle` for it.
+async fn write_user_message(stdin: &Mutex<ChildStdin>, text: &str, id: &str) -> bool {
+    let msg = json!({
+        "type": "user",
+        "uuid": id,
+        "message": { "role": "user", "content": text }
+    });
+    let mut w = stdin.lock().await;
+    w.write_all(format!("{msg}\n").as_bytes()).await.is_ok() && w.flush().await.is_ok()
 }
 
 fn emit_acp_update(tx: &mpsc::UnboundedSender<String>, session_id: &str, update: AcpSessionUpdate) {
@@ -2261,15 +2337,7 @@ async fn handle_bridge_req(req: RpcRequest, bridge: Arc<Mutex<ClaudeBridge>>) ->
                         return RpcResponse::err(req.id, RpcError::invalid_params(e.to_string()));
                     }
                 };
-            let text: String = p
-                .prompt
-                .iter()
-                .filter_map(|b| match b {
-                    AcpContentBlock::Text { text } => Some(text.as_str()),
-                    _ => None,
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
+            let text = prompt_text(&p.prompt);
 
             let (stdin, done_slot) = {
                 let b = bridge.lock().await;
@@ -2281,23 +2349,58 @@ async fn handle_bridge_req(req: RpcRequest, bridge: Arc<Mutex<ClaudeBridge>>) ->
             let (tx, rx) = oneshot::channel();
             *done_slot.lock().await = Some(tx);
 
-            let msg = json!({
-                "type": "user",
-                "message": { "role": "user", "content": text }
-            });
-            let mut line = serde_json::to_string(&msg).unwrap();
-            line.push('\n');
-            {
-                let mut w = stdin.lock().await;
-                if w.write_all(line.as_bytes()).await.is_err() || w.flush().await.is_err() {
-                    return RpcResponse::err(req.id, RpcError::internal("claude stdin closed"));
-                }
+            if !write_user_message(&stdin, &text, &uuid::Uuid::new_v4().to_string()).await {
+                return RpcResponse::err(req.id, RpcError::internal("claude stdin closed"));
             }
             match rx.await {
                 Ok(Ok(res)) => RpcResponse::ok(req.id, serde_json::to_value(res).unwrap()),
                 Ok(Err(err)) => RpcResponse::err(req.id, err),
                 Err(_) => RpcResponse::err(req.id, RpcError::internal("claude turn interrupted")),
             }
+        }
+
+        omni_method::SESSION_STEER => {
+            let p: SessionPromptParams =
+                match serde_json::from_value(req.params.unwrap_or(Value::Null)) {
+                    Ok(p) => p,
+                    Err(e) => {
+                        return RpcResponse::err(req.id, RpcError::invalid_params(e.to_string()));
+                    }
+                };
+            let (stdin, done_slot, steers, lifecycle_seen) = {
+                let b = bridge.lock().await;
+                (
+                    b.claude_stdin.clone(),
+                    Arc::clone(&b.turn_done_tx),
+                    Arc::clone(&b.pending_steers),
+                    Arc::clone(&b.lifecycle_seen),
+                )
+            };
+            let Some(stdin) = stdin else {
+                return RpcResponse::err(req.id, RpcError::internal("claude process not started"));
+            };
+            let id = uuid::Uuid::new_v4().to_string();
+            {
+                // Same lock order as the reader's `result` arm: a steer is refused here or seen there.
+                let done = done_slot.lock().await;
+                if done.is_none() {
+                    return RpcResponse::err(req.id, RpcError::internal("no claude turn to steer"));
+                }
+                // Without lifecycle events a folded steer cannot be told from one that becomes
+                // its own turn, so refuse and let Omni cancel-and-resend.
+                if !lifecycle_seen.load(Ordering::Relaxed) {
+                    return RpcResponse::err(
+                        req.id,
+                        RpcError::internal("this claude version does not report command lifecycle"),
+                    );
+                }
+                steers.lock().await.insert(id.clone());
+            }
+            if !write_user_message(&stdin, &prompt_text(&p.prompt), &id).await {
+                steers.lock().await.remove(&id);
+                return RpcResponse::err(req.id, RpcError::internal("claude stdin closed"));
+            }
+            RpcResponse::ok(req.id, json!({}))
         }
 
         other => RpcResponse::err(req.id, RpcError::method_not_found(other)),

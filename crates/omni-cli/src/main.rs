@@ -14,6 +14,9 @@ use omni_protocol::{AuthStep, OAuthCallback};
 use serde_json::{Map, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
+use tracing::Level;
+use tracing_subscriber::filter::Targets;
+use tracing_subscriber::prelude::*;
 
 mod silicon_accounts;
 
@@ -61,6 +64,42 @@ enum Commands {
     Plugin {
         #[command(subcommand)]
         action: PluginCmd,
+    },
+    /// Add a plugin from the Omni plugin store (`omni add claude-code`, `omni add name@1.2.3`)
+    Add { plugin: String },
+    /// Publish a plugin folder (plugin.toml + its executable) to the Omni plugin store; needs `omni login`
+    Publish {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        /// Platform this build is for: linux-x86_64, linux-aarch64, macos-x86_64 or macos-aarch64 (default: this machine)
+        #[arg(long)]
+        target: Option<String>,
+        /// Publish for an organization you own or administer
+        #[arg(long)]
+        org: Option<String>,
+        /// Only the owning team and invited accounts can see and add the plugin
+        #[arg(long, conflicts_with = "public")]
+        private: bool,
+        /// Make a private plugin public
+        #[arg(long)]
+        public: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Invite accounts (`c:name`, `si:name`) to a private plugin you own; with none, show who has access
+    Invite {
+        plugin: String,
+        accounts: Vec<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Remove accounts from a private plugin you own
+    Uninvite {
+        plugin: String,
+        #[arg(required = true)]
+        accounts: Vec<String>,
+        #[arg(long)]
+        json: bool,
     },
     /// Manage multi-account isolated profiles per plugin
     Account {
@@ -361,11 +400,14 @@ async fn main() -> Result<()> {
     let is_acp = matches!(cli.command, Commands::Acp { .. });
 
     // Never emit logs onto stdout when speaking ACP over stdio.
-    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(if is_acp { "warn" } else { "info" }));
-    tracing_subscriber::fmt()
-        .with_env_filter(filter)
-        .with_writer(io::stderr)
+    // `Targets` parses the usual `RUST_LOG=warn,omni_core=debug` form without EnvFilter's regex engine.
+    let filter = std::env::var("RUST_LOG")
+        .ok()
+        .and_then(|spec| spec.parse::<Targets>().ok())
+        .unwrap_or_else(|| Targets::new().with_default(if is_acp { Level::WARN } else { Level::INFO }));
+    tracing_subscriber::registry()
+        .with(tracing_subscriber::fmt::layer().with_writer(io::stderr))
+        .with(filter)
         .init();
 
     let paths = match cli.home {
@@ -401,7 +443,7 @@ async fn main() -> Result<()> {
                     if json {
                         println!("{}", serde_json::to_string_pretty(&plugins)?);
                     } else if plugins.is_empty() {
-                        println!("No plugins installed. Install with: omni plugin install <path-or-git-url>");
+                        println!("No plugins installed. Browse https://omni.teamofsilicons.com/plugins and add one with: omni add <plugin>");
                     } else {
                         for p in plugins {
                             let status = if p.health.ready { "ready" } else { "not-ready" };
@@ -426,6 +468,31 @@ async fn main() -> Result<()> {
                 }
             }
             Ok(())
+        }
+
+        Commands::Add { plugin } => {
+            let session = silicon_accounts::session_token(&paths);
+            let engine = OmniEngine::open(paths)?;
+            let p = engine
+                .add_plugin(&plugin, session.as_deref())
+                .await
+                .map_err(anyhow::Error::msg)?;
+            println!("Added plugin `{}` v{} -> {}", p.manifest.id, p.manifest.version, p.path);
+            println!("Next: omni account create <name> --plugin {}", p.manifest.id);
+            Ok(())
+        }
+
+        Commands::Publish { dir, target, org, private, public, json } => {
+            let visibility = if private { Some("private") } else if public { Some("public") } else { None };
+            silicon_accounts::publish(&paths, &dir, target.as_deref(), org.as_deref(), visibility, json).await
+        }
+
+        Commands::Invite { plugin, accounts, json } => {
+            silicon_accounts::access(&paths, &plugin, &accounts, &[], json).await
+        }
+
+        Commands::Uninvite { plugin, accounts, json } => {
+            silicon_accounts::access(&paths, &plugin, &[], &accounts, json).await
         }
 
         Commands::Account { action } => {
@@ -957,7 +1024,7 @@ Fallback order ({}):", res.candidates.len());
             Some(LoginCmd::Status { json: sub_json }) => {
                 silicon_accounts::print_login_status(&paths, json || sub_json)
             }
-            None => silicon_accounts::login(&paths, slt, slt_stdin, json),
+            None => silicon_accounts::login(&paths, slt, slt_stdin, json).await,
         },
 
         Commands::Logout { json } => silicon_accounts::logout(&paths, json),
@@ -1170,8 +1237,9 @@ async fn bridge_stdio_to_daemon(paths: OmniPaths) -> Result<()> {
             let _ = cmd.spawn();
 
             let mut connected = None;
-            for _ in 0..40 {
-                tokio::time::sleep(Duration::from_millis(100)).await;
+            // The daemon binds its socket within a few ms, so poll fast (same 4s budget as before).
+            for _ in 0..800 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
                 if let Ok(s) = UnixStream::connect(&sock_path).await {
                     connected = Some(s);
                     break;

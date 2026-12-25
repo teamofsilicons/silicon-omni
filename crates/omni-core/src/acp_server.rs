@@ -648,6 +648,7 @@ impl AcpConnection {
                     "delivery_mode" => {
                         let mode = match p.value.as_str() {
                             "inject" => DeliveryMode::Inject,
+                            "steer" => DeliveryMode::Steer,
                             "queue" => DeliveryMode::Queue,
                             other => {
                                 return Err(RpcError::invalid_params(format!(

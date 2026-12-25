@@ -7,15 +7,24 @@ Website & live documentation: **[omni.teamofsilicons.com](https://omni.teamofsil
 ## Install
 
 ```bash
-# Silicon Apps (recommended — includes omni + all 6 first-party plugins)
+# Silicon Apps (recommended)
 silicon-apps install omni
 
-# macOS / Linux shell installer (GitHub Releases — includes omni + all 6 plugins)
+# macOS / Linux shell installer (GitHub Releases)
 curl -fsSL https://raw.githubusercontent.com/teamofsilicons/silicon-omni/main/scripts/install.sh | bash
 
 # Cargo (crates.io — installs `omni` and `silicon-omni`)
 cargo install silicon-omni-cli
 ```
+
+Omni installs with no plugins. Add the ones you use from the **[plugin store](https://omni.teamofsilicons.com/plugins)**:
+
+```bash
+omni add claude-code
+omni add codex
+```
+
+Anyone can browse and add public plugins. Publishing (as yourself, as a silicon, or for an organization, publicly or privately) needs a Silicon Accounts sign-in: see [docs/plugin-store.md](docs/plugin-store.md).
 
 ## Key Capabilities
 
@@ -24,7 +33,7 @@ cargo install silicon-omni-cli
 - **Ordered Fallback Chains with Restart-from-Start:** Pass an ordered list (`models: ["claude/opus", "claude/sonnet", "gemini/neon", "gpt/astra"]`). Omni picks the first healthy match, errors clearly if nothing can run, and on failure re-evaluates the list **from the beginning** (excluding targets already attempted in the current turn).
 - **Work-Based Categories & 3-Way Upstream Merge:** Curated categories (`design`, `code`, `research`, `fast`, `economy`, `open-weight`) sync from `https://omni.teamofsilicons.com/categories.json` via 3-way merge—cleanly applying upstream improvements while leaving user-edited categories untouched on conflict.
 - **Replacement Rules Power Tool:** Redirect patterns globally inside the dashboard or CLI with capture variables, e.g. `claude/opus/>4.5/x/y -> gemini/neon/4/x/y`.
-- **Pure ACP-in, ACP-out & Multi-Account Isolation:** Plugins live bundled alongside `omni` or under `~/.omni/plugins/<id>/`, accounts run in isolated directories under `~/.omni/accounts/<account_id>/`, and canonical sessions persist in `~/.omni/sessions/` with mid-conversation provider switching and delta seeding.
+- **Pure ACP-in, ACP-out & Multi-Account Isolation:** Plugins are added from the plugin store into `~/.omni/plugins/<id>/`, accounts run in isolated directories under `~/.omni/accounts/<account_id>/`, and canonical sessions persist in `~/.omni/sessions/` with mid-conversation provider switching and delta seeding.
 
 ## Quick Start
 
@@ -35,6 +44,7 @@ omni daemon
 omni service install
 
 # 2. Manage plugins, accounts, auth (local or remote SSH/SSM), canonical catalog, and routing via CLI
+omni add claude-code && omni add codex && omni add opencode
 omni plugin list
 omni account create claude-work --plugin claude-code
 omni account create codex-work --plugin codex
@@ -63,9 +73,10 @@ omni acp
 - `crates/omni-plugin-sdk` — Lightweight Rust SDK (`PluginHandler` + `serve_stdio`) for writing out-of-process plugins.
 - `crates/omni-core` — Session store, canonical routing & 3-way merge engine, Omni-owned block transform pipeline, plugin host, southbound ACP client, per-session conductor with restart-from-start failover, SQLite trace store, and northbound ACP server.
 - `crates/omni-dashboard` — Embedded Axum HTTP + WebSocket dashboard server (`/api/*`, `/ws/events`, `/acp`).
-- `crates/omni-cli` (`silicon-omni-cli`) — Unified `omni` binary (`daemon`, `service`, `acp`, `plugin`, `account`, `auth`, `limits`, `models`, `route`, `session`, `dashboard`, `accounts`, `login`).
-- `plugins/` — First-party out-of-process plugins: `claude-code`, `codex`, `antigravity`, `opencode`, `pi`, and `mock`.
+- `crates/omni-cli` (`silicon-omni-cli`) — Unified `omni` binary (`daemon`, `service`, `acp`, `add`, `publish`, `invite`, `plugin`, `account`, `auth`, `limits`, `models`, `route`, `session`, `dashboard`, `accounts`, `login`).
+- `plugins/` — First-party out-of-process plugins, published to the plugin store rather than shipped with `omni`: `claude-code`, `codex`, `antigravity`, `opencode`, `pi`. `mock` is a test fixture and is never published.
 - `sdk/ts/` — Zero-dependency TypeScript SDK (`@teamofsilicons/omni-acp`).
 - `ui/` — React web dashboard (including the Routing workbench) compiled into `crates/omni-dashboard/ui-dist/` and embedded into `omni` at compile time.
-- `apps/web/` — Next.js marketing site, interactive routing workbench, full v2 documentation, and live `/categories.json` & `/registry.json` endpoints deployed to `https://omni.teamofsilicons.com`.
+- `apps/web/` — Next.js marketing site, interactive routing workbench, full v2 documentation, the plugin store (`/plugins`, `/api/plugins`), and live `/categories.json` & `/registry.json` endpoints deployed to `https://omni.teamofsilicons.com`.
+- `docs/plugin-store.md` — Adding, publishing and private plugins; the store's HTTP API; how to run it (`infra/store.yml`).
 - `docs/remote-auth.md` — Developer guide for local & remote OAuth across all plugins (CLI paste-back, two-step daemon commands, and embedding a local `localhost` callback proxy in consumer applications).

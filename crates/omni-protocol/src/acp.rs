@@ -53,6 +53,10 @@ pub mod omni_method {
     pub const SESSIONS_RENAME: &str = "_omni/sessions/rename";
     pub const SESSIONS_WARM: &str = "_omni/sessions/warm";
     pub const SESSION_INJECT: &str = "_omni/session/inject";
+    /// Omni -> agent: add user input to the running turn (same params as `session/prompt`).
+    /// Agents whose plugin sets `capabilities.mid_turn_steer` must answer it; an error makes
+    /// Omni fall back to cancel-and-resend.
+    pub const SESSION_STEER: &str = "_omni/session/steer";
     pub const TRACES_LIST: &str = "_omni/traces/list";
     pub const FS_LIST_DIRS: &str = "_omni/fs/list_dirs";
     pub const METRICS: &str = "_omni/metrics";

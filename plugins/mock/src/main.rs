@@ -27,7 +27,7 @@ use omni_protocol::{
     SessionLoadParams, SessionLoadResult, SessionNewParams, SessionNewResult, SessionPromptParams,
     SessionPromptResult, SessionSetConfigOptionParams, SessionSetConfigOptionResult,
     SessionUpdateParams, SpawnSpec, ToolKind, ToolLocation, ToolStatus, TransformBlocksParams,
-    TransformBlocksResult, TransformedBlock, TurnUsage, acp_method,
+    TransformBlocksResult, TransformedBlock, TurnUsage, acp_method, omni_method,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -493,6 +493,8 @@ struct HarnessState {
     system_prompt: Option<String>,
     sessions: HashMap<String, MockNativeSession>,
     cancels: HashMap<String, Arc<Notify>>,
+    /// Steers received for the turn in flight, keyed by session.
+    steers: HashMap<String, Vec<String>>,
 }
 
 fn flag_val(args: &[String], name: &str) -> Option<String> {
@@ -510,6 +512,7 @@ async fn run_acp_harness(args: &[String]) -> std::io::Result<()> {
             .and_then(|p| fs::read_to_string(p).ok()),
         sessions: HashMap::new(),
         cancels: HashMap::new(),
+        steers: HashMap::new(),
     }));
 
     let (out_tx, mut out_rx) = mpsc::unbounded_channel::<String>();
@@ -690,6 +693,31 @@ async fn handle_acp_request(
             )
         }
 
+        omni_method::SESSION_STEER => {
+            let p: SessionPromptParams =
+                match serde_json::from_value(req.params.unwrap_or(Value::Null)) {
+                    Ok(p) => p,
+                    Err(e) => {
+                        return RpcResponse::err(req.id, RpcError::invalid_params(e.to_string()));
+                    }
+                };
+            let text: String = p
+                .prompt
+                .iter()
+                .filter_map(|b| match b {
+                    AcpContentBlock::Text { text } => Some(text.as_str()),
+                    _ => None,
+                })
+                .collect();
+            let mut st = state.lock().await;
+            // `cancels` has an entry only while a turn runs; the slow turn echoes its steers.
+            if !st.cancels.contains_key(&p.session_id) || text.contains("refuse-steer") {
+                return RpcResponse::err(req.id, RpcError::internal("mock cannot steer this"));
+            }
+            st.steers.entry(p.session_id).or_default().push(text);
+            RpcResponse::ok(req.id, json!({}))
+        }
+
         acp_method::SESSION_PROMPT => {
             let p: SessionPromptParams =
                 match serde_json::from_value(req.params.unwrap_or(Value::Null)) {
@@ -781,7 +809,21 @@ async fn handle_acp_request(
                     _ = cancel_notify.notified() => true,
                     _ = tokio::time::sleep(Duration::from_secs(3)) => false,
                 };
-                state.lock().await.cancels.remove(&p.session_id);
+                let steers = {
+                    let mut st = state.lock().await;
+                    st.cancels.remove(&p.session_id);
+                    st.steers.remove(&p.session_id).unwrap_or_default()
+                };
+                for steer in steers {
+                    send_update(AcpSessionUpdate::AgentMessageChunk {
+                        content: AcpContentBlock::Text {
+                            text: format!(" [steered: {steer}]"),
+                        },
+                    });
+                }
+                if cancelled && prompt_text.contains("cancel-as-error") {
+                    return RpcResponse::err(req.id, RpcError::internal("operation was aborted"));
+                }
                 if cancelled {
                     return RpcResponse::ok(
                         req.id,

@@ -1767,8 +1767,9 @@ export function SessionsPage({
                   value={ctrlDelivery}
                   onValueChange={setCtrlDelivery}
                   options={[
-                    { value: "inject", label: "inject (default)" },
-                    { value: "queue", label: "queue" },
+                    { value: "inject", label: "inject: cancel and send (default)" },
+                    { value: "steer", label: "steer: add to running turn" },
+                    { value: "queue", label: "queue: wait for turn" },
                   ]}
                 />
                 <Select
@@ -1956,8 +1957,9 @@ export function SessionsPage({
                     value={newDelivery}
                     onValueChange={setNewDelivery}
                     options={[
-                      { value: "inject", label: "inject (default)" },
-                      { value: "queue", label: "queue" },
+                      { value: "inject", label: "inject: cancel and send (default)" },
+                      { value: "steer", label: "steer: add to running turn" },
+                      { value: "queue", label: "queue: wait for turn" },
                     ]}
                   />
                   <Select

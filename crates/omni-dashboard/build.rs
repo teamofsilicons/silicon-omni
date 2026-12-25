@@ -1,9 +1,11 @@
 //! Embeds static assets from `ui-dist` (bundled inside the crate for crates.io) or `../../ui/dist`
 //! (workspace build) into the `omni-dashboard` crate at build time.
 //! If neither exists yet, emits an empty asset map so Cargo still compiles cleanly.
+//! Text assets are embedded gzip-compressed (the JS bundle shrinks ~3.5x); the server sends them as-is.
 
 use std::env;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 fn main() {
@@ -27,17 +29,30 @@ fn main() {
     }
 
     let mut code = String::from(
-        "pub fn get_asset(path: &str) -> Option<(&'static str, &'static [u8])> {\n    match path {\n",
+        "/// `(mime, bytes, gzipped)`\npub fn get_asset(path: &str) -> Option<(&'static str, &'static [u8], bool)> {\n    match path {\n",
     );
-    for (rel, full) in &files {
+    for (index, (rel, full)) in files.iter().enumerate() {
         println!("cargo:rerun-if-changed={}", full.display());
         let mime = content_type(rel);
-        let full_canon = fs::canonicalize(full).unwrap_or_else(|_| full.clone());
+        // Fonts and images are already compressed; gzip only helps text.
+        let gzipped = !matches!(mime, "font/woff2" | "image/png" | "image/x-icon");
+        let embed = if gzipped {
+            let gz_path = out_dir.join(format!("asset-{index}.gz"));
+            let mut encoder =
+                flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
+            encoder
+                .write_all(&fs::read(full).expect("read ui asset"))
+                .expect("gzip ui asset");
+            fs::write(&gz_path, encoder.finish().expect("gzip ui asset")).expect("write gzipped ui asset");
+            gz_path
+        } else {
+            fs::canonicalize(full).unwrap_or_else(|_| full.clone())
+        };
         code.push_str(&format!(
-            "        {:?} => Some(({:?}, include_bytes!({:?}))),\n",
+            "        {:?} => Some(({:?}, include_bytes!({:?}), {gzipped})),\n",
             rel,
             mime,
-            full_canon.display().to_string()
+            embed.display().to_string()
         ));
     }
     code.push_str("        _ => None,\n    }\n}\n");

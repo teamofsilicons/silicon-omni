@@ -16,7 +16,7 @@ use omni_protocol::{
     RpcNotification, RpcRequest, RpcResponse, SessionCancelParams, SessionLoadParams,
     SessionLoadResult, SessionNewParams, SessionNewResult, SessionPromptParams,
     SessionPromptResult, SessionSetConfigOptionParams, SessionSetConfigOptionResult,
-    SessionUpdateParams, SpawnSpec, SystemPromptConfig, acp_method,
+    SessionUpdateParams, SpawnSpec, SystemPromptConfig, acp_method, omni_method,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -400,6 +400,26 @@ impl AcpClient {
         };
         self.send_request(acp_method::SESSION_PROMPT, &params, None)
             .await
+    }
+
+    /// Add user input to the running turn. Agents without the extension answer method-not-found.
+    pub async fn steer(
+        &self,
+        session_id: String,
+        prompt: Vec<AcpContentBlock>,
+    ) -> Result<(), AcpClientError> {
+        let params = SessionPromptParams {
+            session_id,
+            prompt,
+            meta: None,
+        };
+        self.send_request::<_, Value>(
+            omni_method::SESSION_STEER,
+            &params,
+            Some(Duration::from_secs(15)),
+        )
+        .await
+        .map(|_| ())
     }
 
     /// Cancel an active prompt turn on the harness.

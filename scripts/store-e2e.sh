@@ -1,0 +1,125 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# End-to-end check of the plugin store. Runs the website locally in development mode
+# (folder storage and `dev:<uuid>:<id>` sign-ins instead of S3 and Silicon Accounts) and
+# drives it with the real `omni` binary: publish, browse, add, ownership, private access.
+# It does not exercise S3, Silicon Accounts or Silicon Organizations themselves.
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+PORT="${PORT:-3111}"
+WORK="$(mktemp -d)"
+cleanup() {
+  kill "${SERVER:-}" 2>/dev/null || true
+  lsof -ti "tcp:$PORT" 2>/dev/null | xargs kill 2>/dev/null || true
+  rm -rf "$WORK"
+}
+trap cleanup EXIT
+
+ALICE=11111111-1111-4111-8111-111111111111   # owner; admin of the `acme` organization
+BOB=22222222-2222-4222-8222-222222222222     # outsider
+CAROL=33333333-3333-4333-8333-333333333333   # plain member of `acme`
+
+cd "$ROOT"
+cargo build -q -p silicon-omni-cli -p omni-plugin-mock
+OMNI="$ROOT/target/debug/omni"
+export OMNI_BASE_URL="http://127.0.0.1:$PORT"
+unset SILICON_HOME
+
+(cd apps/web && OMNI_STORE_DIR="$WORK/store" OMNI_STORE_DEV_ORGS="acme:$ALICE*,acme:$CAROL" \
+  exec npx next dev -p "$PORT" >"$WORK/web.log" 2>&1) &
+SERVER=$!
+for _ in $(seq 1 60); do curl -fs "$OMNI_BASE_URL/health" >/dev/null 2>&1 && break; sleep 1; done
+curl -fs "$OMNI_BASE_URL/health" >/dev/null || { cat "$WORK/web.log"; echo "website did not start"; exit 1; }
+
+# as <user> <omni args...>: every user gets their own OMNI_HOME, so sessions and installs stay apart.
+as() { local user="$1"; shift; OMNI_HOME="$WORK/home-$user" "$OMNI" "$@"; }
+ok() { "$@" >"$WORK/out" 2>&1 || { cat "$WORK/out"; echo "FAIL (should succeed): $*"; exit 1; }; }
+# fails <expected text> <command...>
+fails() {
+  local want="$1"; shift
+  if "$@" >"$WORK/out" 2>&1; then cat "$WORK/out"; echo "FAIL (should be refused): $*"; exit 1; fi
+  grep -qi -- "$want" "$WORK/out" || { cat "$WORK/out"; echo "FAIL (wanted '$want'): $*"; exit 1; }
+}
+# stage <id> [version]: a publishable folder built from the mock plugin.
+stage() {
+  local dir="$WORK/src-$1-${2:-1.0.0}"
+  mkdir -p "$dir"
+  sed -e "s/^id = .*/id = \"$1\"/" -e "s/^version = .*/version = \"${2:-1.0.0}\"/" plugins/mock/plugin.toml >"$dir/plugin.toml"
+  cp target/debug/omni-plugin-mock "$dir/"
+  echo "$dir"
+}
+listed() { curl -fs "$OMNI_BASE_URL/api/plugins" ${2:+-H "Authorization: Bearer $2"} | grep -q "\"id\":\"$1\""; }
+# no <command...>: `set -e` ignores a failing `! cmd`, so negative checks go through here.
+no() { if "$@" >/dev/null 2>&1; then echo "FAIL (should not hold): $*"; exit 1; fi; }
+
+echo "1. publishing needs a sign-in; anyone can browse and add"
+fails "not signed in" as alice publish "$(stage hello)"
+ok as alice login --slt "dev:$ALICE:c:alice"
+ok as bob login --slt "dev:$BOB:c:bob"
+ok as carol login --slt "dev:$CAROL:si:carol"
+as alice login status --json | grep -q '"authenticated": true'
+as nobody login status --json | grep -q '"authenticated": false'
+fails "No plugin named" as nobody add hello
+ok as alice publish "$(stage hello)"
+listed hello
+curl -fs "$OMNI_BASE_URL/plugins" | grep -q "omni add hello"
+curl -fs "$OMNI_BASE_URL/plugins/hello" | grep -q "c:alice"
+ok as nobody add hello
+as nobody plugin list | grep -q "^hello"
+
+echo "2. builds are immutable and only the owner can publish more"
+fails "already published" as alice publish "$(stage hello)"
+fails "Only c:alice" as bob publish "$(stage hello 1.1.0)"
+ok as alice publish "$(stage hello 1.1.0)"
+ok as nobody add hello
+as nobody plugin list | grep -q "^hello  *v1.1.0"
+ok as nobody add hello@1.0.0
+as nobody plugin list | grep -q "^hello  *v1.0.0"
+fails "reserved" as alice publish "$(stage claude-code)"
+
+echo "3. a tampered or mislabelled archive is never installed or listed"
+blob="$(find "$WORK/store/plugins/hello/1.1.0" -name '*.tar.gz')"
+cp "$blob" "$WORK/blob.bak" && echo tampered >>"$blob"
+fails "larger than the store" as nobody add hello@1.1.0
+cp "$WORK/blob.bak" "$blob"
+begin='{"version":"9.9.9","target":"linux-x86_64","sha256":"'"$(printf x | shasum -a 256 | cut -d' ' -f1)"'","size":1,"name":"Hello","description":"d"}'
+upload="$(curl -fs -X POST "$OMNI_BASE_URL/api/plugins/hello/publish" -H "Authorization: Bearer dev:$ALICE:c:alice" -d "$begin")"
+url="$(echo "$upload" | python3 -c 'import json,sys; print(json.load(sys.stdin)["upload_url"])')"
+id="$(echo "$upload" | python3 -c 'import json,sys; print(json.load(sys.stdin)["upload_id"])')"
+printf y | curl -fs -X PUT --data-binary @- "$url" >/dev/null
+curl -s -X PUT "$OMNI_BASE_URL/api/plugins/hello/publish" -H "Authorization: Bearer dev:$ALICE:c:alice" \
+  -d "${begin%\}},\"upload_id\":\"$id\"}" | grep -q checksum_mismatch
+no grep -q '9.9.9' <(curl -fs "$OMNI_BASE_URL/api/plugins/hello")
+[ "$(curl -s -o /dev/null -w '%{http_code}' -X PUT --data-binary x "$OMNI_BASE_URL/api/dev-blob/..%2F..%2Fescape")" = 404 ]
+
+echo "4. a private plugin is invisible until its owner invites you"
+ok as alice publish "$(stage secret)" --private
+no listed secret
+no listed secret "dev:$BOB:c:bob"
+listed secret "dev:$ALICE:c:alice"
+[ "$(curl -s -o /dev/null -w '%{http_code}' "$OMNI_BASE_URL/plugins/secret")" = 404 ]
+fails "No plugin named" as nobody add secret
+fails "No plugin named" as bob add secret
+fails "Only c:alice" as bob invite secret "$BOB"
+ok as alice invite secret "$BOB"
+ok as bob add secret
+curl -fs "$OMNI_BASE_URL/api/plugins/secret" -H "Authorization: Bearer dev:$BOB:c:bob" >"$WORK/secret.json"
+grep -q '"id":"secret"' "$WORK/secret.json"
+no grep -q '"access"' "$WORK/secret.json"
+ok as alice uninvite secret "$BOB"
+fails "No plugin named" as bob add secret
+
+echo "5. an organization's private plugin: admins publish, members add, outsiders see nothing"
+fails "owners and admins" as carol publish "$(stage teamtool)" --org acme
+fails "owners and admins" as bob publish "$(stage teamtool)" --org acme
+ok as alice publish "$(stage teamtool)" --org acme --private
+curl -fs "$OMNI_BASE_URL/api/plugins/teamtool" -H "Authorization: Bearer dev:$CAROL:si:carol" | grep -q '"type":"organization"'
+ok as carol add teamtool
+fails "No plugin named" as bob add teamtool
+fails "owners and admins" as carol publish "$(stage teamtool 1.0.1)"
+fails "already belongs" as alice publish "$(stage hello 2.0.0)" --org acme
+ok as alice publish "$(stage teamtool 1.0.1)" --public
+ok as nobody add teamtool
+
+echo "plugin store e2e: all checks passed"
