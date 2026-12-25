@@ -1,5 +1,14 @@
 # Changelog
 
+## v2.4.0 — 2026-12-25
+
+- Idle agent processes are released about a minute after their turn and start again on the next message. Before this, up to six stayed in memory for 15 minutes. One that still has something running, such as a dev server or an MCP server, stays for 15 minutes as before. Set `OMNI_WARM_IDLE_SECS` to change the minute.
+- Plugin helpers are released after five idle minutes, even while a client stays connected.
+- An open session takes about a tenth of the memory it took in the daemon.
+- A turn starts sooner, and no longer takes longer as the conversation grows.
+- Omni repairs a session log that a crash left half-written. Two requests can no longer open the same session twice.
+- Signed-out marketplace pages and listings are served from Vercel's cache for up to a minute. Signed-in requests and downloads are never cached.
+
 ## v2.3.2 — 2026-12-25
 
 Includes everything prepared for 2.3.1, which was tagged but not published.
