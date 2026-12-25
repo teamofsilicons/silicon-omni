@@ -156,7 +156,7 @@ impl AcpClient {
                         if notif.method == acp_method::SESSION_UPDATE
                             && let Some(params) = notif.params
                         {
-                            match serde_json::from_value::<SessionUpdateParams>(params.clone()) {
+                            match serde_json::from_value::<SessionUpdateParams>(params) {
                                 Ok(parsed) => {
                                     if let Some(tx) = r_updates.read().await.as_ref() {
                                         let _ = tx.send(parsed);
@@ -164,7 +164,7 @@ impl AcpClient {
                                 }
                                 Err(err) => {
                                     tracing::debug!(
-                                        "ignoring unrecognized session/update payload: {err} ({params})"
+                                        "ignoring unrecognized session/update payload: {err} ({trimmed})"
                                     );
                                 }
                             }
@@ -435,6 +435,16 @@ impl AcpClient {
         .await
     }
 
+    /// True if the harness runs anything besides itself: background commands, but also MCP servers
+    /// and helpers, which look the same from here. A bridge and its agent count as the harness.
+    pub async fn has_background_work(&self) -> bool {
+        let Some(pid) = self.child.lock().await.id() else {
+            return false;
+        };
+        // Without an answer, assume there is something to lose.
+        descendants(pid).await.is_none_or(|count| count > 1)
+    }
+
     /// Terminate the underlying harness process cleanly.
     pub async fn shutdown(&self) {
         self.alive.store(false, Ordering::SeqCst);
@@ -442,6 +452,28 @@ impl AcpClient {
         let _ = child.start_kill();
         let _ = tokio::time::timeout(Duration::from_secs(3), child.wait()).await;
     }
+}
+
+/// How many processes run below `pid`, or `None` if `ps` cannot tell.
+async fn descendants(pid: u32) -> Option<usize> {
+    let out = Command::new("ps").args(["-A", "-o", "pid=,ppid="]).output().await.ok()?;
+    let table: Vec<(u32, u32)> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|row| {
+            let mut cols = row.split_whitespace().map(|c| c.parse().ok());
+            Some((cols.next()??, cols.next()??))
+        })
+        .collect();
+    if !out.status.success() || table.is_empty() {
+        return None;
+    }
+    let mut family = vec![pid];
+    let mut at = 0;
+    while let Some(parent) = family.get(at).copied() {
+        family.extend(table.iter().filter(|(_, ppid)| *ppid == parent).map(|(pid, _)| pid));
+        at += 1;
+    }
+    Some(family.len() - 1)
 }
 
 async fn handle_agent_request(

@@ -40,6 +40,14 @@ export function json(value: unknown, status = 200, cache = "no-store"): Response
   })
 }
 
+/** A listing. Signed-out callers all see the same one, so Vercel may answer them from its edge for a minute. */
+export function listing(value: unknown, viewer?: Viewer): Response {
+  const response = json(value, 200, viewer ? "no-store" : "public, max-age=0, s-maxage=60")
+  // Keeps a signed-in caller from being given the public copy, which lacks their private plugins.
+  response.headers.set("Vary", "Authorization")
+  return response
+}
+
 export function errorResponse(error: unknown): Response {
   if (error instanceof StoreError) {
     return json({ error: { code: error.code, message: error.message } }, error.status)

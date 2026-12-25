@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use omni_protocol::{
     AccountAuthReport, AccountDirParams, AuthLogoutParams, AuthMethodDescriptor,
@@ -70,12 +70,23 @@ struct LivePluginProcess {
     pending: Arc<Mutex<HashMap<i64, oneshot::Sender<Result<Value, RpcError>>>>>,
     next_id: AtomicI64,
     alive: Arc<AtomicBool>,
+    /// When a call other than a ping last started or ended.
+    last_used: std::sync::Mutex<Instant>,
     _child: Mutex<Child>,
 }
 
 impl LivePluginProcess {
     fn is_alive(&self) -> bool {
         self.alive.load(Ordering::SeqCst)
+    }
+
+    fn touch(&self) {
+        *self.last_used.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
+    }
+
+    async fn is_idle_for(&self, idle: Duration) -> bool {
+        self.pending.lock().await.is_empty()
+            && self.last_used.lock().unwrap_or_else(|e| e.into_inner()).elapsed() >= idle
     }
 
     fn spawn(plugin: &LoadedPlugin) -> Result<Arc<Self>, PluginClientError> {
@@ -167,6 +178,7 @@ impl LivePluginProcess {
             pending,
             next_id: AtomicI64::new(1),
             alive,
+            last_used: std::sync::Mutex::new(Instant::now()),
             _child: Mutex::new(child),
         }))
     }
@@ -270,6 +282,21 @@ impl PluginClientPool {
         count
     }
 
+    /// Shut down plugin control processes nobody has called for `idle`. The next call starts them again.
+    pub async fn reap_idle(&self, idle: Duration) {
+        let mut map = self.processes.lock().await;
+        let mut stale = Vec::new();
+        for (plugin_id, proc) in map.iter() {
+            if proc.is_idle_for(idle).await {
+                stale.push(plugin_id.clone());
+            }
+        }
+        for plugin_id in stale {
+            tracing::debug!(plugin = %plugin_id, "shutting down an idle plugin helper");
+            map.remove(&plugin_id); // killed on drop
+        }
+    }
+
     /// Lightweight ping-pong check across currently warm plugin processes (only run while Omni is Active).
     /// Evicts any unresponsive or dead plugin process so the next RPC auto-respawns cleanly.
     pub async fn ping_warm_processes(&self) -> (usize, usize) {
@@ -322,6 +349,7 @@ impl PluginClientPool {
         if let Some(existing) = map.get(&plugin.manifest.id)
             && existing.is_alive()
         {
+            existing.touch();
             return Ok(Arc::clone(existing));
         }
         let proc = LivePluginProcess::spawn(plugin)?;
@@ -337,7 +365,9 @@ impl PluginClientPool {
         timeout: Duration,
     ) -> Result<R, PluginClientError> {
         let proc = self.get_or_spawn(plugin).await?;
-        match proc.call(method, params, timeout).await {
+        let result = proc.call(method, params, timeout).await;
+        proc.touch();
+        match result {
             Ok(val) => Ok(val),
             Err(PluginClientError::Closed { .. }) => {
                 self.evict(&plugin.manifest.id).await;

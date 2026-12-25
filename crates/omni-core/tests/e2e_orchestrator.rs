@@ -1009,6 +1009,52 @@ async fn detached_turn_sleep_wake_ping_and_provider_ttl_cache() {
 }
 
 #[tokio::test]
+async fn idle_processes_are_released_while_a_client_stays_connected() {
+    let tmp = tempfile::tempdir().unwrap();
+    let engine = OmniEngine::open(OmniPaths::new(tmp.path().join("omni-home"))).unwrap();
+    let pkg_dir = stage_mock_plugin_dir(tmp.path());
+    engine.install_plugin(pkg_dir.to_str().unwrap()).await.unwrap();
+    engine.create_account("acct".into(), "mock".into(), None).unwrap();
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let conn = AcpConnection::new(Arc::clone(&engine), tx);
+    let _connected = engine.register_client();
+    let cwd = tmp.path().display().to_string();
+    let hour = Duration::from_secs(3600);
+
+    for (id, sid, text) in [(1, "quiet", "remember the teal door"), (10, "serving", "background")] {
+        rpc_call(&conn, &mut rx, id, "session/new", json!({
+            "cwd": cwd, "mcpServers": [],
+            "_meta": { "omni": { "sessionId": sid, "model": "acct/mock-smart" } }
+        })).await;
+        rpc_call(&conn, &mut rx, id + 1, "session/prompt", json!({
+            "sessionId": sid, "prompt": [{ "type": "text", "text": text }]
+        })).await;
+    }
+    let quiet = engine.load_session("quiet").await.unwrap();
+    let serving = engine.load_session("serving").await.unwrap();
+
+    assert_eq!(quiet.reap_idle_harnesses(hour, hour).await, 0, "used a moment ago");
+    assert_eq!(quiet.reap_idle_harnesses(Duration::ZERO, hour).await, 1);
+    assert_eq!(serving.reap_idle_harnesses(Duration::ZERO, hour).await, 0, "it left commands running");
+    assert_eq!(serving.reap_idle_harnesses(Duration::ZERO, Duration::ZERO).await, 1, "but not forever");
+    engine.plugins.reap_idle(hour).await;
+    assert_eq!(engine.plugins.warm_count().await, 1);
+    engine.plugins.reap_idle(Duration::ZERO).await;
+    assert_eq!(engine.plugins.warm_count().await, 0);
+
+    // The next message starts both again and finds the conversation where it was.
+    let bound = |meta: omni_protocol::SessionMeta| meta.bindings["acct"].native_session_id.clone();
+    let before = bound(quiet.meta_snapshot().await);
+    let (_, updates) = rpc_call(&conn, &mut rx, 20, "session/prompt", json!({
+        "sessionId": "quiet", "prompt": [{ "type": "text", "text": "which door?" }]
+    })).await;
+    assert_eq!(bound(quiet.meta_snapshot().await), before);
+    let said = serde_json::to_string(&updates).unwrap();
+    assert!(said.contains("history_len=2") && said.contains("teal door"), "{said}");
+    engine.shutdown().await;
+}
+
+#[tokio::test]
 async fn models_catalog_and_custom_model_spec_roundtrip_over_acp() {
     use omni_core::acp_server::serve_acp_stream;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -1614,7 +1660,7 @@ async fn cancellation_reported_as_rpc_failure_does_not_start_backup() {
         .await
     });
     tokio::time::timeout(Duration::from_secs(5), async {
-        while !matches!(rx.recv().await.unwrap(), SessionBroadcast::AcpUpdate(_)) {}
+        while !matches!(*rx.recv().await.unwrap(), SessionBroadcast::AcpUpdate(_)) {}
         session.cancel().await;
         assert_eq!(prompt.await.unwrap().unwrap().stop_reason, "cancelled");
     })

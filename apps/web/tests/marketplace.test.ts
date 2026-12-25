@@ -52,6 +52,20 @@ test("browsing, privacy, exact IDs, semantic ranking and provider outage", async
   assert.deepEqual((await rankPlugins(items, "absent")).plugins, [])
 })
 
+test("only signed-out listings may be cached", async (t) => {
+  const { GET } = await import("../app/api/plugins/route")
+  const { listing } = await import("../lib/store-auth")
+  const read = t.mock.method(S3Client.prototype, "send", async () => ({ Body: { transformToString: async () => '{"plugins":{}}' }, ETag: "fixture" }))
+  const anonymous = await GET(new Request("https://example.com/api/plugins"))
+  assert.equal(anonymous.status, 200)
+  assert.match(anonymous.headers.get("cache-control")!, /s-maxage=60/)
+  assert.equal(anonymous.headers.get("vary"), "Authorization")
+  const viewer = { account: { id: "si:example", kind: "silicon" as const, uuid: "example", display_name: "Example" }, accessToken: "fixture" }
+  assert.equal(listing({}, viewer).headers.get("cache-control"), "no-store")
+  read.mock.mockImplementation(async () => { throw new Error("simulated outage") })
+  assert.equal((await GET(new Request("https://example.com/api/plugins"))).headers.get("cache-control"), "no-store")
+})
+
 test("SLT exchange verifies audience and every request rechecks revocation", async (t) => {
   const { exchangeSlt, requireAccount } = await import("../lib/store-auth")
   process.env.SILICON_APP_SECRET = "test-fixture-not-a-real-secret"
