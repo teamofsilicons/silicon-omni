@@ -45,6 +45,7 @@ import HeroPage, { generateStaticParams as heroParams, generateMetadata as heroM
 import Gallery from "../app/preview/openings/page"
 import OpeningPage, { generateMetadata, generateStaticParams } from "../app/preview/openings/[opening]/page"
 import PowerUsersPage from "../app/power-users/page"
+import EnterprisePage from "../app/enterprise/page"
 
 // tsx uses the classic JSX transform for this project's jsx:preserve.
 Object.assign(globalThis, { React })
@@ -754,5 +755,21 @@ test("Studio compares five working finishes on one count and keeps the original 
     assert.ok(gallery.includes(name))
     assert.equal(getFinish(id), id)
     assert.equal(finishPath(id, "?ask=under"), "/preview/dials/studio?ask=under&finish=" + id)
+  }
+})
+
+test("the sections after the hero run in order and lead to pages and guides that exist", () => {
+  const home = render(HomePage)
+  const chapters = home.slice(home.indexOf('class="chapters"'))
+  assert.deepEqual([...chapters.matchAll(/<section[^>]* id="([^"]+)"/g)].map(match => match[1]),
+    ["accounts", "models", "work", "harnesses", "enterprise", "power-users"])
+  assert.match(chapters.split('id="enterprise"')[1].split("</section>")[0], /href="\/enterprise"/)
+  assert.match(chapters.split('id="power-users"')[1], /href="\/power-users"/)
+
+  const enterprise = render(EnterprisePage)
+  assert.equal(enterprise.match(/<h1/g)?.length, 1)
+  const power = render(PowerUsersPage)
+  for (const [, anchor] of (chapters + enterprise).matchAll(/href="\/power-users#([^"]+)"/g)) {
+    assert.ok(power.includes(`id="${anchor}"`), anchor)
   }
 })

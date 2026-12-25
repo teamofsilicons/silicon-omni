@@ -1,0 +1,185 @@
+.site-garden { --lawn: #e2f1cb; --sand: #f6dfa9; --wood: #7d4532; background: var(--lawn) var(--grass); color: var(--ink); overflow-x: clip; }
+.site-garden .library { position: absolute; }
+.site-garden .walk { position: relative; }
+.site-garden .place { position: relative; display: grid; grid-template-columns: repeat(24, minmax(0, 1fr)); }
+.site-garden .place > * { position: relative; z-index: 2; }
+.site-garden p { color: #3b3f36; }
+
+/* The path: an earth border, sand, and two staggered lines of stones. */
+.site-garden .path { position: absolute; z-index: 1; inset: 0; width: 100%; height: 100%; overflow: visible; fill: none; }
+.site-garden .path path { vector-effect: non-scaling-stroke; }
+.site-garden .path.narrow { display: none; }
+.site-garden .path-edge { stroke: #cfe0a4; stroke-width: 98; }
+.site-garden .path-sand { stroke: var(--sand); stroke-width: 82; }
+.site-garden .path-stones { stroke: #e9c581; stroke-width: 58; stroke-dasharray: 5 37; }
+.site-garden .path-stones.other { stroke: #fdf0cd; stroke-width: 34; stroke-dasharray: 5 37; stroke-dashoffset: 21; }
+
+.site-garden .walker { position: absolute; z-index: 3; left: 0; top: 0; pointer-events: none; transform: translate(50vw, 80px); }
+.site-garden .walker svg { position: absolute; width: 96px; bottom: -12px; left: -48px; transition: scale .18s; }
+.site-garden .walker[data-left] svg { scale: -1 1; }
+.site-garden .walker::before { content: ""; position: absolute; width: 58px; height: 10px; left: -29px; top: 6px; border-radius: 50%; background: #7d453233; }
+
+.site-garden .scatter { position: absolute !important; inset: 0; z-index: 1 !important; }
+.site-garden .scatter span { position: absolute; width: calc(44px * var(--size)); }
+.site-garden .place svg { display: block; }
+.site-garden .scatter svg, .site-garden .bed svg, .site-garden .kitchen li svg { width: 100%; height: auto; }
+
+.site-garden .ground-edge { position: absolute; left: 50%; bottom: calc(100% - 1px); width: max(100%, 1440px); translate: -50%; color: var(--lawn); }
+.site-garden .ground-edge[data-flip] { bottom: auto; top: calc(100% - 1px); rotate: 180deg; }
+
+/* Boards on posts. Small text, big garden. */
+.site-garden .signpost { align-self: center; padding-bottom: 54px; position: relative; }
+.site-garden .signpost::before { content: ""; position: absolute; left: 50%; bottom: 0; top: 30%; width: 14px; margin-left: -7px; background: var(--wood); border-radius: 0 0 3px 3px; }
+.site-garden .signpost::after { content: ""; position: absolute; left: 50%; bottom: -5px; width: 62px; height: 12px; margin-left: -31px; border-radius: 50%; background: #7d453226; }
+.site-garden .signpost > div { position: relative; z-index: 1; background: #fffdf5; border: 3px solid var(--wood); border-radius: 8px; padding: 22px 24px 24px; }
+.site-garden h3 { font-size: 23px; font-weight: 550; line-height: 1.16; letter-spacing: -.025em; text-wrap: balance; }
+.site-garden .signpost p { margin-top: 9px; font-size: 16px; line-height: 1.45; }
+.site-garden .signpost :is(.read-on, a[data-variant]) { margin-top: 16px; }
+.site-garden .signpost .read-on { color: var(--hover); }
+.site-garden .signpost a[data-variant] { text-decoration: none; }
+.site-garden .signpost .actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; }
+
+/* Names on small stakes. */
+.site-garden .stake { position: relative; display: inline-block; background: #fffdf5; color: var(--ink); border: 2px solid var(--wood); border-radius: 5px; padding: 4px 10px; font-size: 14px; font-weight: 500; line-height: 1.35; }
+.site-garden .stake::after { content: ""; position: absolute; left: 50%; top: 100%; width: 6px; height: 20px; margin-left: -3px; background: var(--wood); }
+.site-garden a.stake:hover { background: var(--yellow); text-decoration: none; }
+
+.site-garden .entrance { min-height: 560px; margin-top: 60px; }
+.site-garden .welcome { grid-column: 3 / 11; align-self: center; }
+.site-garden .welcome h2 { font-size: clamp(36px, 3.7vw, 54px); }
+.site-garden .welcome p { margin-top: 12px; font-size: 19px; max-width: 24em; }
+
+.site-garden .cans { min-height: 660px; }
+.site-garden .cans .signpost { grid-column: 3 / 9; }
+.site-garden .cans figure { grid-column: 14 / 25; margin: 0 24px 0 0; align-self: center; }
+.site-garden .cans figure svg { width: 100%; height: auto; }
+.site-garden figcaption { display: grid; grid-template-columns: 32fr 32fr 36fr; text-align: center; font-weight: 550; font-size: 15px; margin-top: 10px; }
+.site-garden figcaption small { display: block; font-size: 14px; font-weight: 400; color: #3b3f36; }
+.site-garden .water:not(div) { animation: garden-pour .9s linear infinite; }
+@keyframes garden-pour { to { stroke-dashoffset: -13.1; } }
+
+.site-garden .lake { min-height: 880px; }
+.site-garden div.water { position: absolute; inset: 150px 0; z-index: 0; background: #92dbf0 var(--ripples); }
+.site-garden .water .ground-edge { color: #92dbf0; }
+.site-garden .water::after { content: ""; position: absolute; inset: 0; background: var(--ripples) 100px 60px; opacity: .7; animation: garden-drift 3s steps(2) infinite; }
+@keyframes garden-drift { to { background-position: 116px 64px; } }
+.site-garden .bridge { position: absolute !important; z-index: 1 !important; left: 46%; top: 86px; bottom: 86px; width: 132px; translate: -50%; background: repeating-linear-gradient(#a5653f 0 17px, #7d4532 17px 20px); border-inline: 9px solid #5a2f2f; border-radius: 4px; }
+.site-garden .lake .path { z-index: 0; }
+.site-garden .lake .signpost { grid-column: 15 / 21; }
+.site-garden .lake .signpost::after { background: #ffffff80; }
+.site-garden .lake .stake { position: absolute; left: calc(46% + 92px); }
+.site-garden .lake .near { top: 56px; } .site-garden .lake .far { bottom: 74px; }
+
+.site-garden .beds { min-height: 1180px; grid-template-rows: auto 1fr 1fr; padding-block: 40px 80px; row-gap: 40px; }
+.site-garden .beds .signpost { grid-area: 1 / 3 / 2 / 9; }
+.site-garden .bed { align-self: center; }
+.site-garden .bed > div { background: #4a2c33 var(--soil); border-radius: 60px; display: flex; justify-content: center; padding: 0 22px 26px; margin-top: 62px; }
+.site-garden .bed svg { flex: 1 1 0; min-width: 0; margin: -52px -4px 0; }
+.site-garden .bed svg:nth-child(even) { translate: 0 17px; }
+.site-garden .bed .stake { position: absolute; left: 50%; translate: -50%; bottom: -16px; white-space: nowrap; font-weight: 400; color: var(--ink); }
+.site-garden .bed .stake::after { display: none; }
+.site-garden .bed strong { font-weight: 600; margin-right: .3em; }
+.site-garden .bed.code { grid-area: 1 / 18 / 2 / 25; margin-right: 24px; }
+.site-garden .bed.design { grid-area: 2 / 2 / 3 / 11; }
+.site-garden .bed.research { grid-area: 3 / 17 / 4 / 25; margin-right: 24px; }
+.site-garden .bed.writing { grid-area: 3 / 3 / 4 / 12; }
+
+.site-garden .oak { min-height: 860px; }
+.site-garden .branches { grid-column: 1 / 13; align-self: end; margin-left: -20px; }
+.site-garden .branches .tree { width: 100%; height: auto; }
+.site-garden .branches ul { list-style: none; margin: 0; padding: 0; }
+.site-garden .branches li { position: absolute; width: 17%; left: var(--x); top: var(--y); }
+.site-garden .branches li:nth-child(1) { --x: 15%; --y: 21%; } .site-garden .branches li:nth-child(2) { --x: 41%; --y: 7%; } .site-garden .branches li:nth-child(3) { --x: 68%; --y: 19%; }
+.site-garden .branches li:nth-child(4) { --x: 27%; --y: 41%; } .site-garden .branches li:nth-child(5) { --x: 53%; --y: 38%; } .site-garden .branches li:nth-child(6) { --x: 76%; --y: 46%; }
+.site-garden .branches a { display: grid; justify-items: center; color: var(--ink); }
+.site-garden .branches a svg { width: 100%; height: auto; transition: translate .2s var(--ease-out); }
+.site-garden .branches a:hover { text-decoration: none; }
+.site-garden .branches a:hover svg { translate: 0 -8px; }
+.site-garden .branches span { background: #fffdf5; border: 2px solid var(--wood); border-radius: 5px; padding: 2px 9px; margin-top: -3px; font-size: 14px; font-weight: 500; line-height: 1.35; white-space: nowrap; }
+.site-garden .oak .signpost { grid-column: 17 / 23; }
+
+.site-garden .glasshouse { padding: 60px 0 40px; min-height: 900px; }
+.site-garden .glasshouse > .silicon-art { grid-column: 9 / 25; width: 100%; height: auto; }
+.site-garden .glasshouse .signpost { grid-column: 13 / 20; margin-top: 8px; }
+
+.site-garden .kitchen { min-height: 780px; align-items: center; }
+.site-garden .kitchen ul { grid-column: 2 / 11; list-style: none; margin: 0 24px 0 0; padding: 0; display: grid; gap: 84px; }
+.site-garden .kitchen li { position: relative; }
+.site-garden .kitchen li > div { display: flex; background: #4a2c33 var(--soil); border-radius: 40px; padding: 0 24px 0 178px; height: 48px; }
+.site-garden .kitchen li svg { flex: 1 1 0; min-width: 0; align-self: flex-end; margin: 0 auto 12px; max-width: 56px; }
+.site-garden .kitchen .stake { position: absolute; z-index: 1; left: 20px; top: -20px; min-width: 140px; text-align: center; }
+.site-garden .kitchen .signpost { grid-column: 18 / 24; }
+
+.site-garden .exit { min-height: 760px; }
+.site-garden .hedge { position: absolute !important; z-index: 1 !important; inset: auto 0 46px; height: 190px; background: #0a7470 var(--leaves); color: #0a7470; }
+.site-garden .hedge .ground-edge { color: #0a7470; }
+.site-garden .exit .path { z-index: 2; }
+.site-garden .gate-art { position: absolute !important; left: 50%; bottom: 40px; width: 420px; height: auto; translate: -50%; }
+.site-garden .exit .signpost { grid-column: 3 / 9; align-self: end; margin-bottom: 30px; }
+
+.site-garden footer { --focus-outline: var(--yellow); position: relative; z-index: 4; background: #4a2c33 var(--soil); color: #fff3df; padding: 78px clamp(24px, 12.5vw, 220px) 130px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 32px; }
+.site-garden footer .ground-edge { color: #4a2c33; }
+.site-garden .sprouts { position: absolute; left: 0; right: 0; bottom: calc(100% - 26px); display: flex; justify-content: space-around; align-items: flex-end; }
+.site-garden .sprouts svg { width: 46px; height: auto; }
+.site-garden .sprouts svg:nth-child(3n) { width: 36px; } .site-garden .sprouts svg:nth-child(4n + 1) { width: 54px; }
+.site-garden .sprouts svg:nth-child(7), .site-garden .sprouts svg:nth-child(8) { visibility: hidden; }
+.site-garden footer nav { display: grid; justify-items: start; align-content: start; gap: 8px; }
+.site-garden footer strong { font-weight: 600; color: var(--apricot); }
+.site-garden footer a { color: #fff3df; }
+
+/* The header shares the garden’s ground. */
+.edition:has(.site-garden [data-under-header]) .edition-top { background: #e2f1cb; }
+.edition:has(.site-garden [data-under-header]) .edition-top::after { background: linear-gradient(#e2f1cb, transparent); height: 36px; }
+.edition:has(.site-garden [data-under-header]) .edition-top :is(.edition-group, summary) { background: #fffdf5; border-color: #1b1b1b1f; }
+.edition:has(.site-garden [data-under-header]) .edition-top .edition-group a { color: #3b3f36; }
+
+@media (min-width: 1600px) {
+  .site-garden .place { padding-inline: calc((100vw - 1560px) / 2); }
+}
+@media (max-width: 860px) {
+  .site-garden .path.wide { display: none; }
+  .site-garden .path.narrow { display: block; }
+  .site-garden .path-edge { stroke-width: 62; } .site-garden .path-sand { stroke-width: 50; } .site-garden .path-stones { stroke-width: 34; } .site-garden .path-stones.other { stroke-width: 18; }
+  .site-garden .walker { transform: translate(89vw, 80px); }
+  .site-garden .walker svg { width: 58px; left: -29px; bottom: -8px; }
+  .site-garden .walker::before { width: 38px; left: -19px; height: 7px; }
+  .site-garden .place { display: flex; flex-direction: column; gap: 32px; min-height: 0; padding: 44px 24% 44px var(--edge); }
+  .site-garden .place > .signpost { align-self: stretch; }
+  .site-garden .signpost > div { padding: 18px 18px 20px; }
+  .site-garden h3 { font-size: 21px; }
+  .site-garden .scatter span:nth-child(n) { left: auto !important; right: 1%; width: 32px; display: none; }
+  .site-garden .entrance { min-height: 330px; justify-content: center; }
+  .site-garden .welcome { align-self: auto; }
+  .site-garden .cans figure, .site-garden .kitchen ul { margin: 0; }
+  .site-garden figcaption { font-size: 14px; }
+  .site-garden .lake { padding-block: 190px; }
+  .site-garden div.water { inset: 110px 0; }
+  .site-garden .bridge { left: 89%; width: 72px; top: 66px; bottom: 66px; border-inline-width: 6px; }
+  .site-garden .lake .stake { left: auto; right: 24%; } .site-garden .lake .near { top: 40px; } .site-garden .lake .far { bottom: 48px; }
+  .site-garden .beds { gap: 40px; }
+  .site-garden .bed { align-self: stretch; margin: 0 !important; }
+  .site-garden .bed > div { padding-inline: 12px; margin-top: 34px; }
+  .site-garden .bed svg:nth-child(n + 9) { display: none; }
+  .site-garden .bed svg { margin-top: -40px; }
+  .site-garden .bed .stake { font-size: 13.5px; }
+  .site-garden .oak { flex-direction: column-reverse; padding-bottom: 0; }
+  .site-garden .branches { align-self: stretch; margin: 0 -6% 0 calc(-1 * var(--edge) + 6px); }
+  .site-garden .branches .tree { width: 140%; margin-left: -40%; }
+  .site-garden .branches li { width: 23%; }
+  .site-garden .branches li:nth-child(1) { --x: 6%; --y: 8%; } .site-garden .branches li:nth-child(2) { --x: 46%; --y: 3%; } .site-garden .branches li:nth-child(3) { --x: 67%; --y: 23%; }
+  .site-garden .branches li:nth-child(4) { --x: 9%; --y: 33%; } .site-garden .branches li:nth-child(5) { --x: 41%; --y: 29%; } .site-garden .branches li:nth-child(6) { --x: 62%; --y: 48%; }
+  .site-garden .branches span { font-size: 13px; padding-inline: 6px; }
+  .site-garden .glasshouse > .silicon-art { width: 132%; margin-left: -20%; }
+  .site-garden .kitchen ul { align-self: stretch; gap: 64px; padding-top: 24px; }
+  .site-garden .kitchen li > div { padding: 0 14px 0 150px; }
+  .site-garden .kitchen li svg:nth-child(n + 4) { display: none; }
+  .site-garden .kitchen .stake { left: 8px; min-width: 128px; }
+  .site-garden .kitchen { flex-direction: column-reverse; }
+  .site-garden .exit { padding-bottom: 400px; }
+  .site-garden .gate-art { width: 270px; }
+  .site-garden .hedge { height: 110px; }
+  .site-garden .sprouts svg:nth-child(n + 9) { display: none; }
+  .site-garden .sprouts svg:nth-child(n + 7) { visibility: visible; }
+  .site-garden .sprouts svg:is(:nth-child(4), :nth-child(5)) { visibility: hidden; }
+  .site-garden footer { grid-template-columns: 1fr 1fr; }
+}

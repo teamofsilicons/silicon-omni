@@ -2,7 +2,7 @@ import { matrix, tone as shade, type Ink, type Plate } from "../FocusMatrix"
 import { bodyPath } from "../Silicon"
 import { depth, leaves } from "../focusInk"
 
-type Stroke = { d: string; stroke: string; strokeWidth: number; strokeOpacity: number; transform?: string }
+type Stroke = { d: string; stroke: string; strokeWidth: number; strokeOpacity: number; strokeDasharray?: string; transform?: string }
 
 // Preserve the contrast and grain of the five original prints.
 export const tone = (colors: string[], light: number, grain: number) => shade(colors, light, grain, 0.041, 0.966)
@@ -24,9 +24,9 @@ export function pen(seed: number) {
   const details: Stroke[] = []
   const parts: { name: string; plate: Plate; details: Stroke[] }[] = []
 
-  function part(name: string, draw: () => void) {
+  function part(name: string, draw: () => void, alive = false) {
     const start = details.length
-    const plate = page.part(draw)
+    const plate = page.part(draw, alive)
     parts.push({ name, plate, details: details.splice(start) })
   }
   function place(tx = 0, ty = 0, angle = 0, scale = 1, flip = false) {
@@ -63,7 +63,7 @@ export function pen(seed: number) {
     return { paint, oval, line, pose: `matrix(${c * sx} ${s * sx} ${-s * scale} ${c * scale} ${tx} ${ty})` }
   }
 
-  function silicon(cx: number, cy: number, size: number, angle: number) {
+  function silicon(cx: number, cy: number, size: number, angle: number, eyes = false) {
     const t = (angle * Math.PI) / 180
     const { paint, pose } = place(
       cx - size * (115 * Math.cos(t) - 125 * Math.sin(t)),
@@ -86,6 +86,8 @@ export function pen(seed: number) {
     )
     paint("M54 137H75V146H54Z", "#99d6ff")
     paint("M153 137H174V146H153Z", "#a1bcff")
+    // finish() draws one pair of eyes. Any other Silicon in the scene has them in the print.
+    if (eyes) for (const x of [80, 130]) paint(`M${x} 108H${x + 21}V140H${x}Z`, "#081445")
     return pose
   }
 

@@ -1,0 +1,98 @@
+/* A clean edge, since a white fade would dull every color. */
+html:has(.site-poster) .edition-top { padding-bottom: 14px; }
+html:has(.site-poster) .edition-top::after { display: none; }
+
+.site-poster { --pad: clamp(20px, 3.4vw, 56px); color: var(--ink); overflow-x: clip; }
+.site-poster section { position: relative; padding: var(--pad); overflow: clip; }
+.site-poster h2 { font-size: 17vw; font-weight: 650; line-height: .84; letter-spacing: -.045em; text-wrap: initial; color: inherit; }
+.site-poster p { color: inherit; font-size: clamp(18px, 1.75vw, 26px); font-weight: 500; line-height: 1.28; letter-spacing: -.02em; max-width: 21em; }
+.site-poster .art { position: absolute; display: block; overflow: visible; }
+.site-poster .go { position: relative; display: inline-flex; align-items: center; gap: .3em; color: inherit; font-size: clamp(18px, 1.75vw, 26px); font-weight: 650; letter-spacing: -.025em; border-bottom: 3px solid; padding-bottom: 2px; }
+.site-poster .go:hover { text-decoration: none; }
+.site-poster .go svg { transition: transform .2s var(--ease-out); }
+.site-poster .go:hover svg { transform: translateX(4px); }
+.site-poster a:focus-visible { outline: 4px solid currentColor; outline-offset: 5px; }
+
+.site-poster .limit { background: #f8685c; min-height: max(56vw, 620px); display: grid; grid-template-columns: 1fr 1fr; align-content: space-between; gap: 40px; }
+.site-poster .limit h2 { grid-column: 1 / -1; font-size: 16.6vw; position: relative; pointer-events: none; }
+.site-poster .limit .art { height: 112%; right: -1vw; top: -4vw; }
+.site-poster .limit p, .site-poster .limit .go { position: relative; }
+.site-poster .limit .go { justify-self: start; align-self: end; grid-column: 1; }
+.site-poster .limit p { grid-column: 1; }
+
+.site-poster .next { background: var(--yellow); padding-block: 1.6vw 2vw; }
+.site-poster .next h2 { font-size: 9.5vw; letter-spacing: -.04em; white-space: nowrap; line-height: 1; }
+
+.site-poster .halves { display: grid; grid-template-columns: 1fr 1fr; }
+.site-poster .change { background: var(--sky); min-height: 62vw; }
+.site-poster .change .art { width: 38vw; left: 13vw; top: -9vw; }
+.site-poster .change h2 { position: absolute; left: var(--pad); bottom: var(--pad); font-size: 11.6vw; }
+.site-poster .same { background: white; display: grid; align-content: space-between; justify-items: start; gap: 32px; grid-template-rows: auto 1fr auto; }
+.site-poster .same h2 { font-size: 11.6vw; }
+.site-poster .same p { align-self: end; }
+
+.site-poster .kinds { background: var(--navy); color: white; display: grid; grid-template-columns: 1fr auto; gap: 3vw var(--pad); }
+.site-poster .kinds h2 { grid-column: 1 / -1; font-size: 6vw; line-height: 1; color: var(--sky); }
+.site-poster .kinds dl { grid-column: 1 / -1; margin: 0; width: auto; }
+.site-poster .kinds dl div { display: flex; align-items: baseline; justify-content: space-between; gap: 2vw; border-top: 3px solid; }
+.site-poster .kinds dt { font-size: 11.5vw; line-height: 1.02; font-weight: 650; letter-spacing: -.045em; }
+.site-poster .kinds dd { margin: 0; font-size: clamp(16px, 2vw, 30px); font-weight: 500; letter-spacing: -.02em; }
+.site-poster .kinds .go { justify-self: end; }
+
+.site-poster .harness { background: var(--apricot); min-height: 68vw; display: flex; flex-direction: column; align-items: flex-end; justify-content: space-between; gap: 32px; }
+.site-poster .harness .art { width: 58vw; left: -5vw; bottom: -12vw; }
+.site-poster .harness h2 { font-size: 13vw; text-align: right; position: relative; }
+.site-poster .harness ul { list-style: none; padding: 0; margin: auto 0 0; width: 27vw; position: relative; }
+.site-poster .harness li { border-top: 3px solid; }
+.site-poster .harness li a { display: block; padding: .32em 0 .38em; color: inherit; font-size: clamp(20px, 2.5vw, 38px); font-weight: 600; letter-spacing: -.035em; line-height: 1.1; }
+.site-poster .harness .go { align-self: flex-end; width: auto; }
+
+.site-poster .company { background: #2c55e6; color: white; padding-bottom: 27vw; display: grid; grid-template-columns: 1fr auto; gap: 36px var(--pad); align-items: end; }
+.site-poster .company h2 { grid-column: 1 / -1; font-size: 9.2vw; line-height: .92; }
+.site-poster .company .art { width: 88vw; right: -14vw; bottom: -1.5vw; }
+
+.site-poster .uneven { grid-template-columns: 2fr 1fr; }
+.site-poster .power { background: var(--ink); color: var(--yellow); display: grid; gap: 28px; justify-items: start; align-content: space-between; min-height: 46vw; }
+.site-poster .power h2 { font-size: 13vw; }
+.site-poster .dial { background: var(--yellow); }
+.site-poster .dial .art { width: 60vw; left: 3vw; top: 3vw; }
+
+.site-poster .begin { background: #f8685c; padding-top: 1vw; }
+.site-poster .begin h2 { font-size: 41vw; line-height: .9; letter-spacing: -.055em; margin-left: -2.2vw; }
+.site-poster .begin h2 a { color: inherit; }
+.site-poster .begin h2 a:hover { text-decoration: none; color: white; }
+.site-poster footer { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; padding: 5vw 0 88px; }
+.site-poster footer nav { display: grid; justify-items: start; gap: 4px; }
+.site-poster footer a { color: inherit; font-size: clamp(16px, 1.5vw, 21px); font-weight: 600; letter-spacing: -.02em; }
+
+@media (max-width: 760px) {
+  .site-poster .limit { min-height: 172vw; grid-template-columns: 1fr; align-content: space-between; }
+  .site-poster .limit h2 { font-size: 33vw; }
+  .site-poster .limit .art { height: auto; width: 84vw; right: -34vw; top: 34vw; }
+  .site-poster .limit p { max-width: 43vw; }
+  .site-poster .halves, .site-poster .uneven { grid-template-columns: 1fr; }
+  .site-poster .change { min-height: 116vw; }
+  .site-poster .change .art { width: 74vw; left: 26vw; top: -20vw; }
+  .site-poster .change h2, .site-poster .same h2 { font-size: 21vw; }
+  .site-poster .same { min-height: 100vw; }
+  .site-poster .kinds, .site-poster .company { grid-template-columns: 1fr; gap: 28px; }
+  .site-poster .kinds h2 { font-size: 10vw; }
+  .site-poster .kinds dl div { flex-direction: column; gap: 0; padding: 6px 0 12px; }
+  .site-poster .kinds dt { font-size: 19vw; }
+  .site-poster .kinds .go { justify-self: start; }
+  .site-poster .harness { min-height: 236vw; }
+  .site-poster .harness h2 { font-size: 21vw; }
+  .site-poster .harness .art { width: 98vw; left: -10vw; bottom: 97vw; }
+  .site-poster .harness ul { width: 100%; }
+  .site-poster .harness li a { font-size: 24px; }
+  .site-poster .company { padding-bottom: 46vw; }
+  .site-poster .company h2 { font-size: 17vw; }
+  .site-poster .company .art { width: 128vw; right: -20vw; }
+  .site-poster .company .go { justify-self: start; }
+  .site-poster .company p { max-width: none; }
+  .site-poster .power { min-height: 110vw; }
+  .site-poster .power h2 { font-size: 25vw; }
+  .site-poster .dial { min-height: 74vw; }
+  .site-poster .dial .art { width: 104vw; left: 16vw; top: 4vw; }
+  .site-poster footer { grid-template-columns: 1fr 1fr; }
+}

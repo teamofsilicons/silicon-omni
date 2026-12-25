@@ -1,0 +1,105 @@
+.site-day { --axis: calc(var(--edge) + clamp(210px, 21vw, 300px)); --text-on: var(--text); color: var(--ink); }
+.site-day .hours { position: relative; }
+.site-day .light { background: linear-gradient(#ffdcc4, #fff1dc 9%, #fbfdff 26%, #eaf5fd 70%, #fff0db); }
+.site-day .dusk { height: 640px; background: linear-gradient(#fff0db, #ffc999 26%, #ee8f80 40%, #7a4d8d 52%, #232f70 78%, #141d4a); }
+.site-day .night { background: linear-gradient(#141d4a, #0c1230); color: white; --text-on: #c9d0ea; padding-bottom: 120px; }
+.site-day p { color: var(--text-on); }
+
+.site-day header { position: relative; padding: 150px var(--edge) 90px var(--axis); overflow: clip; }
+.site-day header h2 { font-size: clamp(30px, 3.4vw, 48px); }
+.site-day header p { font-size: 18px; max-width: 27em; margin-top: 12px; }
+.site-day .sun { position: absolute; width: clamp(180px, 20vw, 290px); right: 7vw; top: 96px; }
+
+/* The clock floats over every sky, so it changes color once the sun is down. */
+.site-day .clock-track { position: absolute; inset: 180px auto 120px var(--edge); width: clamp(150px, 16vw, 230px); pointer-events: none; z-index: 2; }
+.site-day .clock { position: sticky; top: calc(46svh - 40px); transition: color .4s; }
+.site-day .clock[data-night] { color: white; }
+.site-day .clock b { display: block; font-size: clamp(44px, 5vw, 72px); font-weight: 300; line-height: 1; letter-spacing: -.045em; font-variant-numeric: tabular-nums; }
+.site-day .clock > span { display: flex; gap: 9px; margin-top: 14px; font-size: 15px; font-weight: 500; line-height: 1.3; }
+.site-day .clock i { width: 10px; height: 10px; border-radius: 5px; margin-top: 5px; background: var(--line); box-shadow: 0 0 0 1px #1b1b1b30; }
+.site-day .clock small { display: block; font-size: 15px; font-weight: 400; }
+
+.site-day [data-account="max"] { --line: #ef5a44; }
+.site-day [data-account="pro"] { --line: #ffb05e; }
+.site-day [data-account="chatgpt"] { --line: #3fb8de; }
+.site-day [data-account="company"] { --line: #f6ef7d; }
+
+.site-day :is(.light, .night) > ol { list-style: none; margin: 0; padding: 0; }
+.site-day .event { position: relative; padding-left: calc(var(--axis) + 40px); padding-right: var(--edge); }
+.site-day .event::before { content: ""; position: absolute; left: var(--axis); top: 0; bottom: 0; width: 5px; background: var(--line); }
+.site-day .stop { position: absolute; left: calc(var(--axis) - 9px); top: 3px; width: 23px; height: 23px; border-radius: 12px; border: 5px solid var(--line); background: white; }
+.site-day .event:first-child::before { border-radius: 3px 3px 0 0; }
+.site-day .event:last-child::before { border-radius: 0; }
+.site-day .night .event:last-child::before { bottom: auto; height: 12px; }
+.site-day .entry { display: grid; grid-template-columns: minmax(0, 27em) minmax(0, 1fr); gap: 24px clamp(32px, 6vw, 96px); padding-bottom: 44px; }
+.site-day .entry p:not(.who) { font-size: 17px; margin-top: 8px; }
+.site-day .who { font-size: 15px; margin-bottom: 4px; }
+.site-day .who time { font-weight: 550; margin-right: 6px; color: var(--ink); font-variant-numeric: tabular-nums; }
+.site-day .night :is(h3, time) { color: white; }
+.site-day h3 { font-size: clamp(22px, 2vw, 28px); font-weight: 500; line-height: 1.18; text-wrap: balance; }
+.site-day .read-on { margin-top: 12px; color: var(--ink); }
+.site-day .night .read-on, .site-day .night a:not([data-variant]) { color: white; }
+.site-day code { background: none; padding: 0; font: 13.5px/1.5 var(--mono); color: inherit; }
+.site-day .entry > div > code { display: block; margin-top: 14px; }
+
+.site-day .gap { position: relative; }
+.site-day .gap span { position: absolute; font-size: 14px; color: #6a6157; font-variant-numeric: tabular-nums; translate: 0 -50%; }
+.site-day .event .gap span { left: -6px; }
+.site-day .light .gap span { color: #5f6470; }
+.site-day .night .gap span { color: #a9b2d6; }
+.site-day .dusk span:first-child { color: var(--ink); }
+/* A white fade under the header would glow at night. */
+html:has(.site-day) .edition-top::after { transition: opacity .4s; }
+html:has(.site-day .clock[data-night]) .edition-top::after { opacity: 0; }
+.site-day .dusk span { left: calc(var(--axis) + 34px); }
+.site-day .dusk span:nth-child(n + 2) { color: white; }
+.site-day .dusk::before { content: ""; position: absolute; left: var(--axis); width: 5px; height: 100%; background: linear-gradient(#3fb8de 50%, #f6ef7d); }
+
+/* While both sessions run, so do two lines. */
+.site-day .event[data-forked]::after { content: ""; position: absolute; left: calc(var(--axis) + 5px); width: 15px; top: 30px; bottom: -11px; border: 5px solid var(--line); border-left: 0; border-radius: 0 16px 16px 0; }
+
+.site-day .talk { margin: 0; align-self: center; display: grid; gap: 12px; max-width: 28em; }
+.site-day .talk div { display: grid; grid-template-columns: 58px 1fr; font-size: 16px; }
+.site-day .talk dt { color: var(--text); }
+.site-day .talk dd { margin: 0; }
+.site-day .list { list-style: none; margin: 0; padding: 0; font-size: clamp(22px, 2.2vw, 30px); font-weight: 500; letter-spacing: -.02em; line-height: 1.24; }
+.site-day .list li { color: #6a7078; }
+.site-day .list li:first-child { color: var(--ink); }
+.site-day .list li:first-child::after { content: "runs on ChatGPT Pro"; font-size: 14px; font-weight: 400; letter-spacing: 0; color: var(--text); margin-left: 12px; }
+.site-day .plugins { list-style: none; margin: 0; padding: 0; columns: 2; max-width: 25em; align-self: center; }
+.site-day .plugins a { display: inline-block; padding: 6px 0; color: var(--ink); font-size: 17px; }
+.site-day .plugins li:last-child a { color: var(--hover); }
+.site-day .night .entry > a { justify-self: start; align-self: center; }
+.site-day .night a[data-variant="secondary"], .site-day .night a[data-variant="primary"] { background: white; color: var(--ink); border-color: white; }
+.site-day .night .start a + a { background: transparent; color: white; border-color: #ffffff66; }
+.site-day .commands { width: auto; margin: 0; border: 0; padding: 0; list-style: none; display: grid; gap: 14px; align-content: center; }
+.site-day .commands li { border: 0; display: grid; gap: 1px; }
+.site-day .commands a { display: inline; padding: 0; font-size: 16px; font-weight: 500; }
+.site-day .commands code { color: #c9d0ea; font-size: 13px; }
+.site-day .start { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 22px; }
+.site-day .moon { width: 230px; margin: -70px 0 0; }
+
+.site-day footer { background: #0c1230; color: white; padding: 40px var(--edge) 120px var(--axis); display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 32px; font-size: 15px; }
+.site-day footer nav { display: grid; gap: 9px; align-content: start; justify-items: start; }
+.site-day footer strong { font-weight: 500; }
+.site-day footer a { color: #c9d0ea; }
+
+@media (max-width: 860px) {
+  .site-day { --axis: calc(var(--edge) + 2px); }
+  .site-day header { padding: 150px var(--edge) 56px; }
+  .site-day .sun { width: 150px; right: -34px; top: 76px; }
+  .site-day header h2 { max-width: 8em; }
+  /* A strip under the page header, so the clock never sits on top of an event. */
+  html:has(.site-day) .edition-top::after { opacity: 0; }
+  .site-day .clock-track { inset: 0 0 0 0; width: auto; }
+  .site-day .clock { top: var(--top); display: flex; align-items: center; gap: 12px; background: white; color: var(--ink) !important; padding: 10px var(--edge); border-bottom: 1px solid var(--border); }
+  .site-day .clock b { font-size: 22px; font-weight: 500; letter-spacing: -.02em; }
+  .site-day .clock > span { margin: 0; font-size: 13px; }
+  .site-day .clock small { display: inline; font-size: 13px; margin-left: 5px; }
+  .site-day .clock i { margin-top: 3px; }
+  .site-day .event { padding-left: calc(var(--axis) + 34px); }
+  .site-day .dusk { height: 460px; }
+  .site-day .entry { grid-template-columns: minmax(0, 1fr); }
+  .site-day .moon { width: 170px; margin: 0; }
+  .site-day footer { grid-template-columns: 1fr 1fr; padding-left: var(--edge); }
+}

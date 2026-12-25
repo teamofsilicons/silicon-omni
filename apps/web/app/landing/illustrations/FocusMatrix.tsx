@@ -12,6 +12,8 @@ export type Plate = {
   dust: Map<string, string>
   letters: string[]
   shimmer: number[][]
+  /** A part that rests in place can keep changing its marks like the rest of the print. */
+  alive?: boolean
 }
 const pitch = 5
 
@@ -79,8 +81,8 @@ export function matrix(seed: number, transform: Transform = (x, y) => [x, y]) {
 
   // Mark the cells that should move together. Print them in the same pass as
   // the rest of the artwork so the original grain and ink stay in register.
-  function part(draw: () => void) {
-    const plate = emptyPlate()
+  function part(draw: () => void, alive = false) {
+    const plate = { ...emptyPlate(), alive }
     active = plate
     draw()
     active = undefined
@@ -121,7 +123,7 @@ export function matrix(seed: number, transform: Transform = (x, y) => [x, y]) {
         const light = .3 * (rgb >> 16) + .59 * (rgb >> 8 & 255) + .11 * (rgb & 255)
         const group = light < 146 ? 0 : 1
         if (detail < density && light < 232) plate.letters[group] += "M" + x + " " + y + glyphs[Math.floor(random() * glyphs.length)]
-        else if (light < 215 && plate === base) base.shimmer[group].push(slot)
+        else if (light < 215 && (plate === base || plate.alive)) plate.shimmer[group].push(slot)
       }
       if (random() < dustChance) {
         const dx = Math.round((random() - .5) * 25), dy = Math.round((random() - .5) * 25)

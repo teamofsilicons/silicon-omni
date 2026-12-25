@@ -28,6 +28,7 @@ export function GET() {
 
 ## Guides
 
+- [Omni for enterprise](${origin}/enterprise)
 - [Remote login](${origin}/power-users#remote-login)
 - [Session activity and model changes](${origin}/power-users#activity)
 - [Subscription sign-in for apps](${origin}/power-users#subscription)

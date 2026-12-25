@@ -1,0 +1,122 @@
+/* One idea and one picture at a time, set like the hero with paper around it. */
+.chapter {
+  padding-top: var(--breath); text-align: center; scroll-margin-top: calc(-.4 * var(--breath));
+}
+.chapter:last-child { padding-bottom: var(--breath); }
+.chapter-copy { padding-inline: var(--gutter); }
+.chapter-copy h2 { font-size: calc(clamp(32px, min(4.9vw, 7.6svh), 66px) * var(--text-scale)); line-height: 1.05; }
+.chapter-copy h2 > span { display: block; }
+.chapter-copy .intro { max-width: 30em; margin: clamp(14px, 2.4svh, 22px) auto 0; }
+.chapter-copy > a { margin-top: clamp(16px, 2.6svh, 26px); }
+.chapter-copy .read-on { font-size: 17px; color: var(--ink); }
+.chapter-copy > .chapter-label { color: var(--muted); font-weight: 500; margin-bottom: 14px; }
+
+.chapter-art {
+  position: relative; width: min(100%, 1100px, 114svh); aspect-ratio: 5 / 2; margin: clamp(28px, 5svh, 56px) auto 0;
+  user-select: none; -webkit-user-select: none;
+}
+.chapter-art > svg { pointer-events: none; }
+.chapter-art:not([data-live]) [data-cells] { display: none; }
+
+/* Lanterns: only the light moves from one account to the next. */
+.accounts [data-part] { transition: opacity .7s var(--ease-out); }
+.accounts [data-part^="glow"] { opacity: 0; }
+.accounts [data-part^="lamp"] { opacity: .3; }
+.accounts[data-lit="0"] :is([data-part="lamp-0"], [data-part="glow-0"]),
+.accounts[data-lit="1"] :is([data-part="lamp-1"], [data-part="glow-1"]),
+.accounts[data-lit="2"] :is([data-part="lamp-2"], [data-part="glow-2"]) { opacity: 1; }
+.account-row { display: flex; justify-content: center; flex-wrap: wrap; gap: 4px; margin-top: 20px; padding-inline: 12px; }
+.account-row button { color: var(--muted); }
+.account-row button[aria-pressed="true"] { color: var(--ink); background: var(--surface-muted); }
+.account-row button span span { color: var(--muted); font-weight: 400; }
+.account-update { margin-top: 10px; padding-inline: var(--gutter); min-height: 1.4em; }
+
+/* The routing list reads as a sentence, like the opening. Every answer holds
+   the same grid cell, so a new choice never moves the page. */
+.work {
+  border: 0; padding: 0; margin: clamp(40px, 7svh, 76px) auto 0; width: min(46rem, 100% - 2 * var(--gutter));
+  display: grid; grid-template-columns: 1fr repeat(4, auto) 1fr; justify-content: center; gap: clamp(30px, 5svh, 48px) 6px;
+}
+.work p {
+  grid-area: 1 / 1 / 2 / -1; align-self: center; color: var(--ink); text-wrap: balance;
+  font-size: calc(clamp(24px, 4.2vw, 40px) * var(--text-scale)); font-weight: 500; line-height: 1.5;
+  transition: opacity .28s var(--ease-out), visibility .28s;
+}
+.work input, .work legend { position: absolute; opacity: 0; pointer-events: none; width: 1px; height: 1px; overflow: hidden; }
+.work label { grid-row: 2; cursor: pointer; border-radius: 8px; }
+.work label:nth-of-type(1) { grid-column: 2; }
+.work label:nth-of-type(2) { grid-column: 3; }
+.work label:nth-of-type(3) { grid-column: 4; }
+.work label:nth-of-type(4) { grid-column: 5; }
+.work label > span { --chip-ring: var(--border); padding-inline: 12px; line-height: 1.4; }
+.work input:checked + label > span { --chip-ink: var(--accent-strong); --chip-ring: var(--accent); background: var(--accent-subtle); }
+.work input:focus-visible + label { outline: 2px solid var(--blue); outline-offset: 2px; }
+.work input:not(:checked) + label + p { opacity: 0; visibility: hidden; }
+.work-model { white-space: nowrap; }
+.work-model img {
+  display: inline-block; width: 1em; height: 1em; padding: .13em; margin: 0 .06em 0 .2em; border-radius: 26%;
+  vertical-align: -.13em; box-shadow: inset 0 0 0 1px #18183114, 0 .075em .14em #18183b20;
+  background: linear-gradient(#fff, #eef2ff);
+}
+.work-model [data-family="claude"] { background: linear-gradient(160deg, #ef956d, var(--claude) 55%, #c75d3c); }
+.work-model [data-family="gpt"] { background: linear-gradient(#3b3b3e, #111); }
+
+/* Each column of the wire is a link, with its name under the bird. */
+.perch { position: relative; width: min(100%, 1180px, 124svh); margin: -2svh auto 0; }
+.perch .chapter-art { width: 100%; margin: 0; }
+.perch ul { position: absolute; inset: 0; list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(6, 1fr); }
+.perch a {
+  display: grid; align-items: end; height: 100%; padding-bottom: 5%; color: var(--ink); font-weight: 500; font-size: clamp(14px, 1.35vw, 18px);
+}
+.perch a:hover { text-decoration: none; }
+.perch a:focus-visible { outline: 2px solid var(--blue); outline-offset: -4px; border-radius: 12px; }
+.perch [data-part="bird-5"] { opacity: 0; }
+.perch [data-part] { transition: opacity .3s var(--ease-out); }
+.perch:has(li:nth-child(6) a:is(:hover, :focus-visible)) [data-part="bird-5"] { opacity: 1; }
+.perch:has(li:nth-child(6) a:is(:hover, :focus-visible)) [data-part="sketch"] { opacity: 0; }
+
+.commands { list-style: none; width: min(62rem, 100% - 2 * var(--gutter)); margin: clamp(40px, 7svh, 76px) auto 0; padding: 0; text-align: left; }
+.commands li { border-top: 1px solid var(--border); }
+.commands li:last-child { border-bottom: 1px solid var(--border); }
+.commands a {
+  display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1fr) auto; gap: 6px 28px; align-items: center;
+  padding-block: 22px; color: var(--ink); font-size: clamp(17px, 1.5vw, 21px); font-weight: 500;
+}
+.commands a:hover { text-decoration: none; }
+.commands code { background: none; padding: 0; font: 13.5px/1.5 var(--mono); color: var(--muted); overflow-wrap: anywhere; transition: color .2s; }
+.commands a:hover code { color: var(--blue); }
+.commands svg { color: var(--blue); transition: transform .2s var(--ease-out); }
+.commands a:hover svg { transform: translateX(4px); }
+
+@media (max-width: 720px) {
+  .chapter { padding-top: calc(1.25 * var(--breath)); }
+  /* The outside of most prints is paper, so they can bleed like the hero. */
+  .chapter-art { width: 118%; margin-inline: -9%; }
+  .chapter { overflow-x: clip; }
+  .perch ul { position: static; display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 18px; margin-top: -24px; padding-inline: var(--gutter); }
+  .perch a { font-size: 16px; padding-block: 8px; }
+  .commands a { grid-template-columns: minmax(0, 1fr) auto; padding-block: 18px; }
+  .commands code { grid-row: 2; }
+  .commands svg { grid-area: 1 / 2 / 3 / 3; }
+}
+
+@media screen and (prefers-reduced-motion: no-preference) {
+  .chapter-art .focus-detail { opacity: var(--focus-detail, 1); }
+  .chapter-art[data-live] .focus-brush { transition: opacity 150ms ease-out; }
+  .chapter-art[data-live][data-pointing] .focus-brush { opacity: 1; transition: none; }
+  .perch:has(li:nth-child(1) a:hover) [data-part="bird-0"],
+  .perch:has(li:nth-child(2) a:hover) [data-part="bird-1"],
+  .perch:has(li:nth-child(3) a:hover) [data-part="bird-2"],
+  .perch:has(li:nth-child(4) a:hover) [data-part="bird-3"],
+  .perch:has(li:nth-child(5) a:hover) [data-part="bird-4"],
+  .perch:has(li:nth-child(6) a:hover) [data-part="bird-5"] { animation: hop .46s ease-in-out; }
+  @keyframes hop { 34% { translate: 0 -20px; } 68% { translate: 0 2px; } }
+
+  /* The headline settles with the scroll, like the hero’s. Without support it is simply there. */
+  @supports (animation-timeline: view()) {
+    [data-motion="on"] .chapter-copy > *, [data-motion="on"] :is(.work, .commands) {
+      animation: settle linear both; animation-timeline: view(); animation-range: entry 0% entry 130%;
+    }
+    @keyframes settle { from { opacity: 0; filter: blur(8px); transform: translateY(2.4svh); } }
+  }
+}

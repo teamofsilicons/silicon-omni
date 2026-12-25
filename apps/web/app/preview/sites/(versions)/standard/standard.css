@@ -1,0 +1,59 @@
+.site-standard { max-width: 1240px; margin: auto; padding: clamp(72px, 9vw, 128px) var(--edge) 0; }
+.site-standard > section { margin-bottom: clamp(72px, 9vw, 128px); }
+.site-standard h2 { font-size: clamp(28px, 3vw, 42px); line-height: 1.14; text-wrap: pretty; }
+.site-standard h3 { font-size: clamp(22px, 1.9vw, 26px); font-weight: 500; line-height: 1.2; }
+.site-standard h3 + p { margin-top: 10px; max-width: 34em; font-size: 17px; }
+.site-standard .read-on { margin-top: 18px; color: var(--ink); }
+.site-standard .panel { border: 1px solid var(--border); border-radius: 20px; overflow: clip; display: grid; align-content: center; }
+.site-standard .chapter-art { width: 100%; margin: 0; }
+
+.site-standard .account-update { text-align: center; }
+.site-standard .harnesses li > a { white-space: nowrap; }
+
+.site-standard .lead { display: grid; grid-template-columns: 7fr 4fr; gap: 24px 8.33%; align-items: end; }
+.site-standard .lead p { font-size: 18px; }
+
+.site-standard .feature { display: grid; grid-template-columns: 4fr 8fr; gap: 56px; align-items: center; }
+.site-standard dl { margin: 26px 0 0; }
+.site-standard dl div { display: grid; grid-template-columns: 7.5em 1fr; padding-block: 11px; border-top: 1px solid var(--border); font-size: 15px; }
+.site-standard dl div:last-child { border-bottom: 1px solid var(--border); }
+.site-standard dt { font-weight: 500; }
+.site-standard dd { margin: 0; color: var(--text); }
+.site-standard .feature .panel { padding: 36px 20px 28px; }
+
+.site-standard .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 56px 24px; }
+.site-standard .pair .panel { height: 320px; margin-bottom: 24px; }
+.site-standard .pair .work { margin: 0 auto; text-align: center; width: calc(100% - 40px); gap: 26px 6px; }
+.site-standard .pair .work p { font-size: 25px; }
+
+.site-standard .harnesses header { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
+.site-standard .harnesses .read-on { margin: 0; }
+.site-standard .harnesses ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; column-gap: 24px; }
+.site-standard .harnesses li { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 12px; border-top: 1px solid var(--border); min-height: 60px; }
+.site-standard .harnesses li > a { color: var(--ink); font-weight: 500; font-size: 17px; }
+.site-standard .harnesses li > a.accent { color: var(--blue); }
+.site-standard code { background: none; padding: 0; font: 13px var(--mono); color: var(--muted); }
+
+.site-standard .audiences { display: grid; grid-template-columns: 1fr 1fr; border-block: 1px solid var(--border); }
+.site-standard .audiences article { padding: 44px 44px 48px 0; }
+.site-standard .audiences article + article { padding: 44px 0 48px 44px; border-left: 1px solid var(--border); }
+.site-standard .audiences ul { margin: 20px 0 26px; padding-left: 1.1em; color: var(--text); display: grid; gap: 7px; }
+.site-standard .audiences li::marker { color: var(--blue); }
+
+.site-standard .close { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 24px; }
+.site-standard .close > div { display: flex; gap: 8px; }
+
+.site-standard footer { border-top: 1px solid var(--border); padding: 44px 0 120px; display: grid; grid-template-columns: 2fr 1fr 1fr 1fr; gap: 32px; font-size: 15px; }
+.site-standard footer nav { display: grid; justify-items: start; gap: 9px; }
+.site-standard footer strong { font-weight: 500; margin-bottom: 3px; }
+.site-standard footer nav a { color: var(--text); display: inline-flex; align-items: center; gap: 3px; }
+.site-standard footer .home { display: inline-flex; gap: 8px; align-items: center; align-self: start; font-weight: 600; color: var(--ink); }
+
+@media (max-width: 860px) {
+  .site-standard .lead, .site-standard .feature, .site-standard .pair, .site-standard .harnesses ul, .site-standard .audiences { grid-template-columns: minmax(0, 1fr); }
+  .site-standard .feature { gap: 32px; }
+  .site-standard .audiences article { padding: 32px 0; }
+  .site-standard .audiences article + article { padding: 32px 0; border-left: 0; border-top: 1px solid var(--border); }
+  .site-standard footer { grid-template-columns: 1fr 1fr; }
+  .site-standard footer .home { grid-column: 1 / -1; }
+}
