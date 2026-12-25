@@ -13,6 +13,7 @@ pub mod plugin_store;
 pub mod registry;
 pub mod routing;
 pub mod store;
+pub mod switching;
 pub mod trace;
 pub mod transform;
 

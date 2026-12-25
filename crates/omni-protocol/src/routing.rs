@@ -673,6 +673,150 @@ impl fmt::Display for PlanTier {
     }
 }
 
+/// How accounts that can serve the same request are ordered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SwitchStrategy {
+    /// Take turns, one account per new session.
+    #[default]
+    RoundRobin,
+    /// Start with the account that has used the least quota.
+    MostLeft,
+    /// Stay on one account until its switch point, then move to the next.
+    DrainFirst,
+    /// Start with the account whose quota resets first.
+    ResetSoonest,
+    /// Take turns in proportion to each account's weight.
+    Weighted,
+    /// Start with the account running the fewest turns.
+    LeastBusy,
+}
+
+impl SwitchStrategy {
+    pub const ALL: [Self; 6] = [
+        Self::RoundRobin,
+        Self::MostLeft,
+        Self::DrainFirst,
+        Self::ResetSoonest,
+        Self::Weighted,
+        Self::LeastBusy,
+    ];
+
+    /// Also the id of the built-in algorithm that uses this strategy.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::RoundRobin => "round_robin",
+            Self::MostLeft => "most_left",
+            Self::DrainFirst => "drain_first",
+            Self::ResetSoonest => "reset_soonest",
+            Self::Weighted => "weighted",
+            Self::LeastBusy => "least_busy",
+        }
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::RoundRobin => "Round robin",
+            Self::MostLeft => "Most quota left",
+            Self::DrainFirst => "One at a time",
+            Self::ResetSoonest => "Resets soonest",
+            Self::Weighted => "Weighted",
+            Self::LeastBusy => "Least busy",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        let id = raw.trim().to_lowercase().replace('-', "_");
+        Self::ALL.into_iter().find(|s| s.as_str() == id)
+    }
+}
+
+/// "When `account` has used `usedPercent` of its quota, continue on `to`."
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SwitchRule {
+    pub id: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    pub account: String,
+    pub used_percent: u8,
+    /// Only count limits with this window (18000 = 5 hours, 604800 = 7 days). Unset = the fullest limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_secs: Option<u64>,
+    /// An account id, `<account>/<model>`, a model query or a work category.
+    /// A bare account id keeps the same model when that account has it.
+    pub to: String,
+}
+
+/// A switching algorithm: a base strategy, its settings and optional custom rules.
+/// The six built-ins and the user's own algorithms share this shape.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SwitchAlgorithm {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub strategy: SwitchStrategy,
+    /// Leave an account once this much of its quota is used. 100 = only when it runs out.
+    #[serde(default = "default_switch_at")]
+    pub switch_at_percent: u8,
+    /// Which limit counts, by window length. Unset = the fullest limit
+    /// (`reset_soonest`: the longest window).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_secs: Option<u64>,
+    /// Choose among all plan tiers together instead of tier by tier.
+    #[serde(default)]
+    pub across_tiers: bool,
+    /// `drain_first` only: accounts to use up first, in order.
+    #[serde(default)]
+    pub account_order: Vec<String>,
+    /// `weighted` only: share of new sessions per account. Missing = 1, 0 = backup only.
+    #[serde(default)]
+    pub weights: BTreeMap<String, u32>,
+    /// Checked before the base strategy. The highest matching percentage wins.
+    #[serde(default)]
+    pub rules: Vec<SwitchRule>,
+}
+
+impl SwitchAlgorithm {
+    pub fn builtin(strategy: SwitchStrategy) -> Self {
+        Self {
+            id: strategy.as_str().into(),
+            label: strategy.label().into(),
+            strategy,
+            // Leave some room so a turn does not hit the limit halfway through.
+            switch_at_percent: if strategy == SwitchStrategy::DrainFirst { 90 } else { 100 },
+            window_secs: None,
+            across_tiers: false,
+            account_order: Vec::new(),
+            weights: BTreeMap::new(),
+            rules: Vec::new(),
+        }
+    }
+
+    /// True when a session may have to leave its account before that account runs out.
+    pub fn moves_sessions(&self) -> bool {
+        self.switch_at_percent < 100 || self.rules.iter().any(|r| r.enabled)
+    }
+}
+
+fn default_switch_at() -> u8 {
+    100
+}
+
+fn default_switch_algorithm() -> String {
+    SwitchStrategy::default().as_str().into()
+}
+
+pub fn builtin_switch_algorithms() -> BTreeMap<String, SwitchAlgorithm> {
+    SwitchStrategy::ALL
+        .into_iter()
+        .map(|s| (s.as_str().to_owned(), SwitchAlgorithm::builtin(s)))
+        .collect()
+}
+
 /// Per-family routing policy customizable in the dashboard.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -680,9 +824,12 @@ pub struct FamilyRoutingPolicy {
     pub family: String,
     #[serde(default = "PlanTier::default_order")]
     pub tier_order: Vec<PlanTier>,
-    /// Round-robin per new session across accounts in the same tier (default true).
-    #[serde(default = "default_true")]
-    pub round_robin_same_tier: bool,
+    /// Switching algorithm for this family. Unset = `RoutingConfig::switch_algorithm`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub switch_algorithm: Option<String>,
+    /// Older configs used this to turn rotation off. `RoutingConfig::normalize_switching` replaces it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub round_robin_same_tier: Option<bool>,
     /// Whether this family may fall back to a different model by default (default false).
     #[serde(default)]
     pub allow_cross_model_fallback: bool,
@@ -702,7 +849,8 @@ impl FamilyRoutingPolicy {
         Self {
             family: family.into(),
             tier_order: PlanTier::default_order(),
-            round_robin_same_tier: true,
+            switch_algorithm: None,
+            round_robin_same_tier: None,
             allow_cross_model_fallback: false,
             pinned_accounts: Vec::new(),
             disabled_accounts: Vec::new(),
@@ -761,7 +909,13 @@ pub struct RoutingConfig {
     /// Optional manual plan-tier override per account ID (`account_id -> PlanTier`).
     #[serde(default)]
     pub account_tier_overrides: BTreeMap<String, PlanTier>,
-    /// Per-family routing policies (tiered ordering, pinned/disabled accounts, round-robin).
+    /// Id of the switching algorithm in use (a key of `switch_algorithms`).
+    #[serde(default = "default_switch_algorithm")]
+    pub switch_algorithm: String,
+    /// The six built-in algorithms with their settings, plus the user's own.
+    #[serde(default = "builtin_switch_algorithms")]
+    pub switch_algorithms: BTreeMap<String, SwitchAlgorithm>,
+    /// Per-family routing policies (tiered ordering, pinned/disabled accounts, switching).
     #[serde(default)]
     pub families: BTreeMap<String, FamilyRoutingPolicy>,
     /// Work-based categories (`design`, `code`, `research`, `fast`, `economy`, `open-weight`, + custom).
@@ -776,6 +930,88 @@ pub struct RoutingConfig {
     /// Upstream categories that could not be cleanly 3-way merged because of local edits.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub upstream_conflicts: BTreeMap<String, WorkCategory>,
+}
+
+impl RoutingConfig {
+    /// The algorithm for a model family. Unknown ids fall back to round robin.
+    pub fn switch_algorithm_for(&self, family: Option<&str>) -> SwitchAlgorithm {
+        let family_choice = family
+            .and_then(|f| self.families.get(f))
+            .and_then(|p| p.switch_algorithm.as_ref());
+        self.switch_algorithms
+            .get(family_choice.unwrap_or(&self.switch_algorithm))
+            .cloned()
+            .unwrap_or_else(|| SwitchAlgorithm::builtin(SwitchStrategy::default()))
+    }
+
+    /// The default algorithm and every family's own choice.
+    pub fn switch_algorithms_in_use(&self) -> impl Iterator<Item = &SwitchAlgorithm> {
+        std::iter::once(&self.switch_algorithm)
+            .chain(self.families.values().filter_map(|p| p.switch_algorithm.as_ref()))
+            .filter_map(|id| self.switch_algorithms.get(id))
+    }
+
+    /// Restore missing built-ins and carry over the old round-robin on/off flag.
+    pub fn normalize_switching(&mut self) {
+        for (id, builtin) in builtin_switch_algorithms() {
+            let entry = self.switch_algorithms.entry(id).or_insert_with(|| builtin.clone());
+            entry.strategy = builtin.strategy;
+            entry.label = builtin.label;
+        }
+        for (id, algorithm) in &mut self.switch_algorithms {
+            algorithm.id = id.clone();
+            if algorithm.label.trim().is_empty() {
+                algorithm.label = id.clone();
+            }
+        }
+        for policy in self.families.values_mut() {
+            if policy.round_robin_same_tier.take() == Some(false) && policy.switch_algorithm.is_none() {
+                policy.switch_algorithm = Some(SwitchStrategy::DrainFirst.as_str().into());
+            }
+        }
+    }
+
+    pub fn validate_switching(&self) -> Result<(), String> {
+        let known = |id: &str| {
+            self.switch_algorithms
+                .contains_key(id)
+                .then_some(())
+                .ok_or_else(|| format!("unknown switching algorithm `{id}`"))
+        };
+        known(&self.switch_algorithm)?;
+        for policy in self.families.values() {
+            if let Some(id) = &policy.switch_algorithm {
+                known(id).map_err(|e| format!("{e} for family `{}`", policy.family))?;
+            }
+        }
+        for (id, algorithm) in &self.switch_algorithms {
+            let percent = |value: u8| {
+                (1..=100).contains(&value).then_some(()).ok_or_else(|| {
+                    format!("switching algorithm `{id}`: percentages must be between 1 and 100")
+                })
+            };
+            percent(algorithm.switch_at_percent)?;
+            if algorithm.weights.values().any(|w| *w > 100) {
+                return Err(format!("switching algorithm `{id}`: weights must be between 0 and 100"));
+            }
+            for rule in &algorithm.rules {
+                percent(rule.used_percent)?;
+                if rule.account.trim().is_empty() || rule.to.trim().is_empty() {
+                    return Err(format!(
+                        "switching algorithm `{id}`: rule `{}` needs an account and a destination",
+                        rule.id
+                    ));
+                }
+                if rule.account == rule.to {
+                    return Err(format!(
+                        "switching algorithm `{id}`: rule `{}` switches `{}` to itself",
+                        rule.id, rule.account
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 fn default_routing_schema() -> u32 {
@@ -813,6 +1049,12 @@ pub struct ResolvedCandidate {
     /// True if the account's limits are currently healthy/unknown; false if exhausted.
     #[serde(default = "default_true")]
     pub healthy: bool,
+    /// How much of the limit that counts for switching is used, when the provider reports it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub used_percent: Option<u8>,
+    /// Why a custom switching rule put this candidate here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub switch_reason: Option<String>,
 }
 
 /// Diagnostic trace for one selector in a route resolution.

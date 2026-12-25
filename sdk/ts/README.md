@@ -8,6 +8,7 @@ Designed for coding agent frontends, desktop/web IDEs, CI runners, and AI applic
 
 - **Canonical 4-Key + Fast Addressing:** `family/name/version/effort/fast` (slash or space form, e.g. `claude/opus/>4.5/high/fast` or `gemini neon 4 medium`), with sensible defaults (`latest`, `medium`, `fast=off`) and 100% compatibility with explicit `<account_id>/<model_id>` targets.
 - **Subscription Tier Ranking & Per-Session Round-Robin:** Ranks `20x > 10x > team > 1x > local > api` across every plugin offering that family, round-robins equal-tier accounts per new session, and never auto-installs local models.
+- **Auto Switching:** `RoutingConfig.switchAlgorithm` selects one of six built-in algorithms or your own from `switchAlgorithms`. When a rule or switch point moves a session before a turn, the prompt result has `_meta.omni.switched` with `from`, `to` and `reason`.
 - **Ordered Fallback Chains with Restart-from-Start:** Pass `models: [...]`; on provider failure, Omni re-evaluates from index 0 (excluding targets already attempted in the current turn) and returns an explicit error if nothing matches.
 - **Work-Based Categories & 3-Way Upstream Merge:** Target `design`, `code`, `research`, `fast`, `economy`, or `open-weight`, customize in the local dashboard, and sync safely from `https://omni.teamofsilicons.com/categories.json`.
 - **Replacement Rules Power Tool:** Redirect patterns globally with capture variables (e.g. `claude/opus/>4.5/x/y -> gemini/neon/4/x/y`).

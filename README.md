@@ -53,6 +53,7 @@ Set `OMNI_CODEX_AUTO_UPDATE=0` in the daemon environment to disable update check
 
 - **Canonical 4-Key + Fast Addressing:** Every model from every plugin is normalized into `family / name / version / effort` + `fast` toggle—usable in slash (`claude/opus/>4.5/high/fast`, `claude/opus/latest/default/no`) or space (`claude opus 5.5 high fast`, `gemini neon 4 medium`) form, with sensible defaults (`latest`, `medium`, `fast=off`) and full backward compatibility for explicit `<account_id>/<model_id>` targets.
 - **Family Routing, Plan Tiers & Per-Session Round-Robin:** A family spans every plugin that can currently run it (`claude-code`, `antigravity`, `opencode`, `pi`, OpenRouter) with no silent fallback to other models by default. Accounts rank **`20x > 10x > team > 1x > local > api`** by default, equal-tier accounts round-robin per new session, and local Ollama/MLX models are **only used when already installed** (never auto-pulled).
+- **Auto Switching:** Round robin is the default. Switch to `most_left`, `drain_first` (one at a time), `reset_soonest`, `weighted` or `least_busy` in the dashboard or with `omni route switch use <id>`, adjust their settings, or create your own algorithm with rules such as "when `claude-1` has used 20%, switch to `codex-2`". Running sessions move between turns and keep their history.
 - **Ordered Fallback Chains with Restart-from-Start:** Pass an ordered list (`models: ["claude/opus", "claude/sonnet", "gemini/neon", "gpt/astra"]`). Omni picks the first healthy match, errors clearly if nothing can run, and on failure re-evaluates the list **from the beginning** (excluding targets already attempted in the current turn).
 - **Work-Based Categories & 3-Way Upstream Merge:** Curated categories (`design`, `code`, `research`, `fast`, `economy`, `open-weight`) sync from `https://omni.teamofsilicons.com/categories.json` via 3-way merge—cleanly applying upstream improvements while leaving user-edited categories untouched on conflict.
 - **Replacement Rules Power Tool:** Redirect patterns globally inside the dashboard or CLI with capture variables, e.g. `claude/opus/>4.5/x/y -> gemini/neon/4/x/y`.
@@ -83,6 +84,8 @@ omni route show
 omni route resolve "claude/opus/>4.5/high/fast" "gemini/neon/4/high"
 omni route sync
 omni route replace add "claude/opus/>4.5/x/y" "gemini/neon/4/x/y"
+omni route switch use most_left   # how accounts take over from each other (default: round_robin)
+omni route switch rule most_left --when claude-work --at 20 --to codex-work
 
 # 3. Connect any ACP client via stdio (auto-connects to the local daemon)
 omni acp

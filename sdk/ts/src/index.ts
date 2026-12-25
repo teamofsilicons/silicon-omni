@@ -41,11 +41,50 @@ export interface CanonicalModelInfo {
   canonicalId: string;
 }
 
+export type SwitchStrategy =
+  | "round_robin"
+  | "most_left"
+  | "drain_first"
+  | "reset_soonest"
+  | "weighted"
+  | "least_busy";
+
+/** When `account` has used `usedPercent` of its quota, continue on `to`. */
+export interface SwitchRule {
+  id: string;
+  enabled: boolean;
+  account: string;
+  usedPercent: number;
+  /** Only count limits with this window (18000 = 5 hours, 604800 = 7 days). Unset = the fullest limit. */
+  windowSecs?: number;
+  /** An account id, `<account>/<model>`, a model query or a work category. */
+  to: string;
+}
+
+/** A base strategy, its settings and optional rules. Built-in and custom algorithms share this shape. */
+export interface SwitchAlgorithm {
+  id: string;
+  label: string;
+  strategy: SwitchStrategy;
+  /** Leave an account once this much of its quota is used. 100 = only when it runs out. */
+  switchAtPercent: number;
+  /** Which limit counts, by window length. Unset = the fullest limit. */
+  windowSecs?: number;
+  /** Choose among all plan tiers together instead of tier by tier. */
+  acrossTiers: boolean;
+  /** `drain_first` only: accounts to use up first, in order. */
+  accountOrder: string[];
+  /** `weighted` only: share of new sessions per account. Missing = 1, 0 = backup only. */
+  weights: Record<string, number>;
+  rules: SwitchRule[];
+}
+
 export interface FamilyRoutingPolicy {
   family: string;
   tierOrder: PlanTier[];
-  roundRobinPerSession: boolean;
-  accountOrder?: string[];
+  /** Switching algorithm for this family. Unset = `RoutingConfig.switchAlgorithm`. */
+  switchAlgorithm?: string;
+  pinnedAccounts?: string[];
   disabledAccounts?: string[];
   fallbackModels?: string[];
 }
@@ -73,6 +112,10 @@ export interface RoutingConfig {
   lastSyncedAt?: string;
   defaultTierOrder: PlanTier[];
   accountTierOverrides: Record<string, PlanTier>;
+  /** Id of the switching algorithm in use, a key of `switchAlgorithms`. */
+  switchAlgorithm: string;
+  /** The six built-in algorithms with their settings, plus your own. */
+  switchAlgorithms: Record<string, SwitchAlgorithm>;
   families: Record<string, FamilyRoutingPolicy>;
   categories: Record<string, WorkCategory>;
   replacements: ReplacementRule[];
@@ -94,6 +137,10 @@ export interface ResolvedCandidate {
   rewrittenBy?: string;
   category?: string;
   healthy: boolean;
+  /** How much of the limit that counts for switching is used, when the provider reports it. */
+  usedPercent?: number;
+  /** Why a custom switching rule put this candidate here. */
+  switchReason?: string;
 }
 
 export interface RouteStepTrace {
@@ -298,6 +345,8 @@ export interface PromptResult {
     omni?: {
       reason?: string;
       failover?: { from: string; to: string; reason: string };
+      /** Set when the switching algorithm moved the session to another account before this turn. */
+      switched?: { from: string; to: string; reason: string };
       injected?: boolean;
       mode?: string;
     };

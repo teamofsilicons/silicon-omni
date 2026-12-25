@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Choose how Omni switches between accounts. Round robin stays the default. The new choices are most quota left, one at a time, resets soonest, weighted and least busy. Pick one in the dashboard under Routing or with `omni route switch use <id>`, for everything or for one model family.
+- Every algorithm has settings: the percentage used at which to leave an account, which limit counts, whether to mix plan tiers, account order and weights.
+- Create your own algorithms and add rules such as "when `claude-1` has used 20%, switch to `codex-2`". A running session moves before its next message and keeps its history. The prompt result reports the move in `_meta.omni.switched`.
+- The dashboard's round-robin button never reached the router. The new picker replaces it. Families with `roundRobinSameTier: false` in `routing.json` now use one at a time, which moves on at 90% used.
+- A session that joins an Antigravity account partway through now brings its system prompt.
+- A running daemon picks up routing changes made with the CLI or by editing `routing.json`.
+- TypeScript SDK: `FamilyRoutingPolicy` now matches the daemon. `pinnedAccounts` replaces `accountOrder`, and `roundRobinPerSession` is gone.
+
 ## v2.3.0 — 2026-12-15
 
 - `omni init [name]` creates a no-build Python plugin with an offline response, text sessions and optional per-account API keys. No plugin is installed or published automatically.

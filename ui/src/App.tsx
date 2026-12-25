@@ -539,11 +539,16 @@ function DashboardApp() {
           models={models}
           limits={limits}
           onSaveRouting={async (next) => {
-            const saved = await clientRef.current!.request<RoutingConfig>("_omni/routing/update", {
-              config: next,
-            });
-            setRouting(saved);
-            toast({ type: "success", title: "Routing configuration saved" });
+            try {
+              const saved = await clientRef.current!.request<RoutingConfig>("_omni/routing/update", {
+                config: next,
+              });
+              setRouting(saved);
+              toast({ type: "success", title: "Routing configuration saved" });
+            } catch (e) {
+              toast({ type: "error", title: "Routing change not saved", description: e instanceof Error ? e.message : String(e) });
+              throw e;
+            }
           }}
           onResolveRoute={async (query) => {
             return await clientRef.current!.request<RouteResolution>("_omni/routing/resolve", {

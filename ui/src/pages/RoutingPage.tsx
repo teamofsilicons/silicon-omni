@@ -27,6 +27,7 @@ import type {
   RoutingConfig,
   WorkCategory,
 } from "../acp";
+import { SwitchingSection } from "../components/SwitchingSection";
 
 const ALL_TIERS: PlanTier[] = ["20x", "10x", "team", "1x", "local", "api"];
 const TIER_LABELS: Record<PlanTier, string> = {
@@ -62,6 +63,7 @@ export function RoutingPage({
   routing,
   accounts,
   models,
+  limits,
   onSaveRouting,
   onResolveRoute,
   onSyncCategories,
@@ -115,12 +117,16 @@ export function RoutingPage({
     );
   }
 
-  const commit = async (updater: (draft: RoutingConfig) => RoutingConfig) => {
+  /** The caller of onSaveRouting shows the error. False = not saved. */
+  const commit = async (updater: (draft: RoutingConfig) => RoutingConfig): Promise<boolean> => {
     setSaving(true);
     try {
       const cloned: RoutingConfig = JSON.parse(JSON.stringify(routing));
       const next = updater(cloned);
       await onSaveRouting(next);
+      return true;
+    } catch {
+      return false;
     } finally {
       setSaving(false);
     }
@@ -149,14 +155,14 @@ export function RoutingPage({
   };
 
   const categoriesList = Object.values(routing.categories);
-  const currentFamilyPolicy: FamilyRoutingPolicy = routing.families[selectedFamily] ?? {
-    family: selectedFamily,
+  const newFamilyPolicy = (family: string): FamilyRoutingPolicy => ({
+    family,
     tierOrder: routing.defaultTierOrder?.length ? [...routing.defaultTierOrder] : [...ALL_TIERS],
-    roundRobinPerSession: true,
-    accountOrder: [],
+    pinnedAccounts: [],
     disabledAccounts: [],
     fallbackModels: [],
-  };
+  });
+  const currentFamilyPolicy = routing.families[selectedFamily] ?? newFamilyPolicy(selectedFamily);
 
   const handleAddCategory = async () => {
     const id = newCatId
@@ -175,10 +181,11 @@ export function RoutingPage({
       models: list,
       maintained: false,
     };
-    await commit((cfg) => {
+    const ok = await commit((cfg) => {
       cfg.categories[id] = cat;
       return cfg;
     });
+    if (!ok) return;
     setNewCatId("");
     setNewCatLabel("");
     setNewCatModels("");
@@ -196,10 +203,11 @@ export function RoutingPage({
       enabled: true,
       note: ruleNote.trim() || undefined,
     };
-    await commit((cfg) => {
+    const ok = await commit((cfg) => {
       cfg.replacements = [...cfg.replacements, rule];
       return cfg;
     });
+    if (!ok) return;
     setRuleFrom("");
     setRuleTo("");
     setRuleNote("");
@@ -212,8 +220,8 @@ export function RoutingPage({
           <h1 className="pageTitle">Routing &amp; Categories</h1>
           <p className="pageDesc">
             Address models predictably with 4 keys (<code>family/name/version/effort</code> + <code>fast</code>),
-            rank subscription tiers (<code>20x &gt; 10x &gt; team &gt; 1x &gt; local &gt; api</code>) with
-            per-session round-robin, customize work categories, and define power-tool replacement rules.
+            choose how Omni switches between accounts, rank subscription tiers (<code>20x &gt; 10x &gt; team &gt; 1x &gt; local &gt; api</code>),
+            customize work categories, and define power-tool replacement rules.
           </p>
         </div>
         <div className="pageActions">
@@ -306,6 +314,11 @@ export function RoutingPage({
                         rewritten: {resolution.selected.rewrittenBy}
                       </Badge>
                     )}
+                    {resolution.selected.switchReason && (
+                      <Badge tone="warning" size="sm">
+                        switched: {resolution.selected.switchReason}
+                      </Badge>
+                    )}
                   </div>
                   {resolution.candidates.length > 1 && (
                     <div style={{ display: "grid", gap: 4 }}>
@@ -330,6 +343,9 @@ export function RoutingPage({
                               {i + 1}.
                             </span>
                             <code style={{ flex: 1 }}>{c.spec}</code>
+                            {c.usedPercent != null && (
+                              <span style={{ color: "var(--text-muted)", fontSize: 12 }}>{c.usedPercent}% used</span>
+                            )}
                             <Badge tone="neutral" size="sm">
                               {c.tier}
                             </Badge>
@@ -401,6 +417,18 @@ export function RoutingPage({
           </div>
         </section>
       )}
+
+      <SwitchingSection
+        routing={routing}
+        accounts={accounts}
+        models={models}
+        limits={limits}
+        families={discoveredFamilies}
+        newFamilyPolicy={newFamilyPolicy}
+        saving={saving}
+        commit={commit}
+        onResolveRoute={onResolveRoute}
+      />
 
       {/* 2. Work Categories */}
       <section className="section">
@@ -740,7 +768,7 @@ export function RoutingPage({
           <h2 className="sectionTitle">Family Tiers &amp; Account Overrides</h2>
           <p className="sectionSub">
             Arrange tier priority per model family (default: <code>20x &gt; 10x &gt; team &gt; 1x &gt; local &gt; api</code>).
-            Multiple accounts in the same tier rotate round-robin per new session. No cross-model fallback occurs by default.
+            Auto switching picks between accounts in the same tier. No cross-model fallback occurs by default.
           </p>
         </div>
 
@@ -815,25 +843,6 @@ export function RoutingPage({
                   </Button>
                 </div>
               ))}
-            </div>
-
-            <div style={{ display: "flex", alignItems: "center", gap: 10, paddingTop: 4 }}>
-              <Button
-                variant={currentFamilyPolicy.roundRobinPerSession ? "primary" : "secondary"}
-                size="sm"
-                disabled={saving}
-                onClick={() =>
-                  void commit((cfg) => {
-                    const pol = cfg.families[selectedFamily] ?? { ...currentFamilyPolicy };
-                    pol.roundRobinPerSession = !pol.roundRobinPerSession;
-                    cfg.families[selectedFamily] = pol;
-                    return cfg;
-                  })
-                }
-              >
-                Round-robin same tier per session:{" "}
-                {currentFamilyPolicy.roundRobinPerSession ? "ON" : "OFF"}
-              </Button>
             </div>
           </div>
 

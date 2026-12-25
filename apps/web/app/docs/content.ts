@@ -162,7 +162,7 @@ my-claude-max/claude-opus-5-5`,
       {
         type: "list",
         items: [
-          "Equal-tier round-robin: If you have two 20x Claude accounts, session 1 gets Account A, session 2 gets Account B, session 3 gets Account A. Within a single session, Omni stays pinned to the chosen account unless it fails or you explicitly switch.",
+          "Equal-tier round-robin: If you have two 20x Claude accounts, session 1 gets Account A, session 2 gets Account B, session 3 gets Account A. Within a single session, Omni stays with the chosen account until it fails, you switch, or an auto switching setting moves it.",
           "Automatic tier detection + dashboard overrides: Plugins report plan tiers directly (e.g. Claude's rate_limit_tier -> 20x/10x/5x), and you can override any account's tier or rearrange the tier order per family in the dashboard or via `omni route tier`.",
           "No surprise cross-model fallback: If no healthy account can satisfy `claude/opus/>4.5`, Omni returns an actionable resolution error unless you supplied a fallback list or work category.",
         ],
@@ -170,8 +170,63 @@ my-claude-max/claude-opus-5-5`,
     ],
   },
   {
-    id: "fallback-lists",
+    id: "auto-switching",
     number: "04",
+    title: "Auto switching",
+    summary:
+      "Choose how Omni picks between accounts and when it moves to another one, or write your own rules.",
+    blocks: [
+      {
+        type: "p",
+        text: "Round robin is the default. To change it, open Routing in the dashboard and click another algorithm under Auto switching, or run `omni route switch use <id>`. One choice covers all models, and any model family can have its own.",
+      },
+      {
+        type: "table",
+        headers: ["Algorithm", "ID", "What it does"],
+        rows: [
+          ["Round robin", "round_robin", "Accounts take turns, one per new session."],
+          ["Most quota left", "most_left", "Starts on the account that has used the least. Accounts that report no usage come last."],
+          ["One at a time", "drain_first", "Stays on one account until 90% is used, then moves to the next."],
+          ["Resets soonest", "reset_soonest", "Uses the quota that resets first, before it is lost."],
+          ["Weighted", "weighted", "Gives each account the share of new sessions you choose. A weight of 0 keeps it as a backup."],
+          ["Least busy", "least_busy", "Starts on the account running the fewest turns."],
+        ],
+      },
+      {
+        type: "p",
+        text: "Each algorithm has settings. You can choose the percentage used at which to leave an account, which limit counts (the fullest one, the 5-hour one, the weekly one) and whether to mix plan tiers. Without a switch point, Omni leaves an account when it runs out.",
+      },
+      {
+        type: "code",
+        label: "Settings, custom algorithms and rules",
+        text: `# Leave each account at 80% of its weekly limit
+omni route switch set drain_first --at 80 --window 7d --order claude-1,claude-2
+
+# Three sessions on claude-1 for every one on claude-2
+omni route switch set weighted --weight claude-1=3 --weight claude-2=1
+
+# Your own algorithm: when claude-1 has used 20%, continue on codex-2
+omni route switch create my_plan --label "Claude first, then Codex"
+omni route switch rule my_plan --when claude-1 --at 20 --to codex-2
+omni route switch use my_plan
+
+# See where a request would go now, and why
+omni route resolve claude/opus`,
+      },
+      {
+        type: "list",
+        items: [
+          "Percentages are the part already used, not the part left. A provider that reports no usage never reaches a percentage, but a rule still applies when it refuses a request for its limit.",
+          "A rule can point to an account, an exact `<account>/<model>`, a model query such as `gpt/astra` or a work category. For an account alone, Omni keeps the same model if that account has it and otherwise uses the account's first model.",
+          "Rules come before the algorithm. When several match, the highest percentage wins. Rules can follow each other. A rule is ignored while its destination is used up or missing, and rules that point back at each other leave the session where it is.",
+          "Running sessions are checked before each message. They move with their history and stay on the new account. An account that just refused a session is not tried again by a rule for five minutes. A rule also moves sessions that asked for an exact account, so turn it off if you want to go back.",
+        ],
+      },
+    ],
+  },
+  {
+    id: "fallback-lists",
+    number: "05",
     title: "Ordered fallbacks",
     summary:
       "Supply a priority-ordered list of canonical queries; on failure, Omni re-evaluates from index 0.",
@@ -202,7 +257,7 @@ my-claude-max/claude-opus-5-5`,
   },
   {
     id: "work-categories",
-    number: "05",
+    number: "06",
     title: "Work categories",
     summary:
       "Omni-maintained ladders for code, design, research, writing, general, fast, economy, and open-weight—freely editable with safe upstream syncing.",
@@ -229,7 +284,7 @@ my-claude-max/claude-opus-5-5`,
   },
   {
     id: "replacement-rules",
-    number: "06",
+    number: "07",
     title: "Replacement rules",
     summary:
       "Rewrite incoming canonical queries inside Omni's dashboard or CLI using capture variables like x and y.",
@@ -256,7 +311,7 @@ omni route replace remove <rule-id>`,
   },
   {
     id: "openrouter-local",
-    number: "07",
+    number: "08",
     title: "OpenRouter and local models",
     summary:
       "Large catalogs stay predictable, and local runtimes only execute models that are already installed.",
@@ -277,7 +332,7 @@ omni route replace remove <rule-id>`,
   },
   {
     id: "plugins",
-    number: "08",
+    number: "09",
     title: "Plugins and accounts",
     summary:
       "Install plugins with `omni add`. Omni keeps separate settings for each account. Plugins run with your permissions, so check who published them before installing.",
@@ -301,7 +356,7 @@ omni route replace remove <rule-id>`,
   },
   {
     id: "remote-auth",
-    number: "09",
+    number: "10",
     title: "Remote login",
     summary:
       "Connect a provider on a machine without a browser. Run the CLI on that machine over SSH or SSM and use a browser on your trusted device. You can leave the dashboard on loopback.",
@@ -352,7 +407,7 @@ const supportsDeviceLogin = methods.some(
   },
   {
     id: "typescript-sdk",
-    number: "10",
+    number: "11",
     title: "TypeScript SDK",
     summary:
       "Power a Node.js agent or app with Omni. Let it request a model by name or task, stream replies and change models between turns.",
@@ -402,7 +457,7 @@ console.log(syncReport.revision, syncReport.results)`,
   },
   {
     id: "wire-protocol",
-    number: "11",
+    number: "12",
     title: "ACP reference",
     summary:
       "Standard JSON-RPC 2.0 ACP methods plus _omni/routing/* extensions for dashboards, CLIs, and SDKs.",
@@ -423,7 +478,7 @@ console.log(syncReport.revision, syncReport.results)`,
           ],
           [
             "_omni/routing/get",
-            "Fetch the current RoutingConfig (tier order, families, work categories, replacements, conflicts).",
+            "Fetch the current RoutingConfig (tier order, families, switching algorithms, work categories, replacements, conflicts).",
             "`{}`",
           ],
           [
@@ -472,7 +527,7 @@ console.log(syncReport.revision, syncReport.results)`,
   },
   {
     id: "cli-reference",
-    number: "12",
+    number: "13",
     title: "CLI and dashboard",
     summary:
       "Inspect canonical catalogs, test routes, manage replacements, and sync categories from your terminal or browser.",
@@ -498,6 +553,11 @@ omni route sync
 omni route replace list
 omni route replace add "claude/opus/>4.5/x/y" "gemini/neon/4/x/y"
 omni route replace remove <rule-id>
+
+# Choose and configure how Omni switches between accounts
+omni route switch list
+omni route switch use most_left
+omni route switch use drain_first --family gpt
 
 # Override a specific account's plan tier (20x | 10x | team | 1x | local | api)
 omni route tier <account-id> 20x

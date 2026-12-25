@@ -22,6 +22,7 @@ export function GET() {
 ## During a session
 
 - Use round-robin across equally ranked accounts for new sessions. To use a specific account, pin an explicit account/model pair.
+- If the user wants accounts to switch differently, show \`omni route switch list\` and let them choose. A custom rule can move a running session to another account between turns.
 - To allow automatic model changes, provide an ordered list of approved models. On a rate limit, Omni can try another available account, then the configured fallbacks. If all options fail, report the error.
 - To change models between turns, keep the same session ID. Omni shares relevant history with the next provider and omits private reasoning.
 - Use \`omni limits\` for reported quotas. Session updates include tool calls and any thinking summaries the harness provides.

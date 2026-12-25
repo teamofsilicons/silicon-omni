@@ -12,19 +12,21 @@ use omni_protocol::{
     AuthStartParams, AuthStep, AuthSubmitParams, CanonicalModelInfo, CategoriesSyncReport,
     ConfigOptionChoice, CustomModelHint, DeliveryMode, Event, InstalledPluginView, McpServerConfig,
     MeterState, ModelDescriptor, ModelTarget, PermissionMode, PlanTier, PluginActionDescriptor,
-    QuotaKind, RouteResolution, RoutingConfig, RunActionParams, RunActionResult,
-    SessionConfigOption, SessionMeta, SessionSummary, SessionUpdateParams, SystemPromptConfig,
+    QuotaKind, ResolvedCandidate, RouteResolution, RoutingConfig, RunActionParams, RunActionResult,
+    SessionConfigOption, SessionMeta, SessionSummary, SessionUpdateParams, SwitchAlgorithm, SwitchStrategy,
+    SystemPromptConfig,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::{Mutex, broadcast};
 
-use crate::conductor::{RouteResolverFn, SessionBroadcast, SessionConductor};
+use crate::conductor::{RouteResolverFn, SessionBroadcast, SessionConductor, SwitchPlannerFn};
 use crate::paths::{OmniPaths, atomic_write_private};
 use crate::plugin_client::PluginClientPool;
 use crate::registry::{LoadedPlugin, Registry};
 use crate::routing::{RoutingStore, classify_model_descriptor, detect_plan_tier, resolve_route};
 use crate::store::SessionStore;
+use crate::switching::{LiveState, matching_rule, past_switch_point, used_percent};
 use crate::trace::{RequestTrace, TraceStore};
 
 /// Default idle duration (no connected clients & no running turns) before entering Sleep mode.
@@ -146,6 +148,8 @@ pub struct OmniEngine {
     models_fetch_lock: Mutex<()>,
     limits_cache: Mutex<HashMap<String, CachedLimitsEntry>>,
     limits_fetch_lock: Mutex<()>,
+    /// Set after a provider was too slow for a usage check, so that turns do not wait each time.
+    slow_refresh_until: std::sync::Mutex<Option<tokio::time::Instant>>,
     dashboard_tx: broadcast::Sender<DashboardEvent>,
     /// OAuth / device-code sign-ins waiting for a person, keyed by account and step. The plugin
     /// holding each one (a login process, a loopback listener) must not be shut down by idle sleep.
@@ -206,6 +210,7 @@ impl OmniEngine {
             pending_auth: std::sync::Mutex::new(HashMap::new()),
             limits_cache: Mutex::new(persisted_limits),
             limits_fetch_lock: Mutex::new(()),
+            slow_refresh_until: std::sync::Mutex::new(None),
             dashboard_tx,
         });
 
@@ -966,23 +971,18 @@ impl OmniEngine {
                     }
                 };
                 let expires_at = fetched_at + chrono::Duration::seconds(ttl_secs as i64);
-                (
-                    acct.id,
-                    CachedLimitsEntry {
-                        fetched_at,
-                        expires_at,
-                        ttl_secs,
-                        report,
-                    },
-                )
+                let entry = CachedLimitsEntry {
+                    fetched_at,
+                    expires_at,
+                    ttl_secs,
+                    report,
+                };
+                // Stored at once, so a slow provider does not hold back the other readings.
+                self.limits_cache.lock().await.insert(acct.id.clone(), entry);
+                acct.id
             });
-            let fresh = join_all(futs).await;
-            let mut cache = self.limits_cache.lock().await;
-            for (id, entry) in fresh {
-                freshly_fetched_ids.insert(id.clone());
-                cache.insert(id, entry);
-            }
-            persist_limits_cache(&self.paths, &cache);
+            freshly_fetched_ids.extend(join_all(futs).await);
+            persist_limits_cache(&self.paths, &*self.limits_cache.lock().await);
         }
 
         let cache = self.limits_cache.lock().await;
@@ -1282,7 +1282,7 @@ impl OmniEngine {
 
     /// Resolve one or more canonical model selectors, work categories, or explicit `<account>/<model>`
     /// specs into concrete ranked candidates using replacement rules, plan tiers (`20x > 10x > team > 1x > local > api`),
-    /// per-session round-robin, and live limits.
+    /// the active switching algorithm, and live limits.
     pub async fn resolve_route(
         &self,
         selectors: &[String],
@@ -1290,34 +1290,167 @@ impl OmniEngine {
         fast: Option<bool>,
         advance_rr: bool,
     ) -> Result<RouteResolution, String> {
-        let accounts = self.list_accounts()?;
-        let known_ids: HashSet<String> = accounts
-            .iter()
-            .filter(|a| a.enabled)
-            .map(|a| a.id.clone())
-            .collect();
+        self.resolve_route_with_spent(selectors, effort, fast, advance_rr, None)
+            .await
+    }
 
+    async fn resolve_route_with_spent(
+        &self,
+        selectors: &[String],
+        effort: Option<&str>,
+        fast: Option<bool>,
+        advance_rr: bool,
+        spent: Option<String>,
+    ) -> Result<RouteResolution, String> {
         // Populate limits lazily (uses per-provider TTL cache so repeated resolves are instant).
         let limits_list = self.limits_cached(None, false).await.unwrap_or_default();
-        let limits_map: HashMap<String, AccountLimitsReport> = limits_list
+        let limits_map = limits_list
             .into_iter()
             .map(|r| (r.account_id.clone(), r))
             .collect();
-
         let models = self.list_models_cached(None, false).await.unwrap_or_default();
-        let cfg = self.routing.get_config();
+        let live = LiveState { spent, ..Default::default() };
+        self.resolve_with(selectors, effort, fast, advance_rr, live, &limits_map, &models).await
+    }
 
+    #[allow(clippy::too_many_arguments)]
+    async fn resolve_with(
+        &self,
+        selectors: &[String],
+        effort: Option<&str>,
+        fast: Option<bool>,
+        advance_rr: bool,
+        mut live: LiveState,
+        limits: &HashMap<String, AccountLimitsReport>,
+        models: &[AccountModelEntry],
+    ) -> Result<RouteResolution, String> {
+        let known_ids: HashSet<String> = self
+            .list_accounts()?
+            .into_iter()
+            .filter(|a| a.enabled)
+            .map(|a| a.id)
+            .collect();
+        let config = self.routing.get_config();
+        if config.switch_algorithms_in_use().any(|a| a.strategy == SwitchStrategy::LeastBusy) {
+            live.running = self.running_turns().await;
+        }
         Ok(resolve_route(
             selectors,
             effort,
             fast,
-            &models,
+            models,
             &known_ids,
-            &limits_map,
-            &cfg,
+            limits,
+            &live,
+            &config,
             &self.routing,
             advance_rr,
         ))
+    }
+
+    /// Refresh stale usage and model lists, but wait for them no later than `deadline`. A slow
+    /// refresh finishes in the background, and until then the last readings count. After a slow
+    /// one, nothing waits for a few minutes.
+    async fn refresh_until(
+        &self,
+        account: Option<&str>,
+        deadline: tokio::time::Instant,
+    ) -> (HashMap<String, AccountLimitsReport>, Vec<AccountModelEntry>) {
+        if let Some(engine) = self.self_weak.get().and_then(Weak::upgrade) {
+            let account = account.map(str::to_owned);
+            let refresh = tokio::spawn(async move {
+                let account = account.as_deref();
+                tokio::join!(engine.limits_cached(account, false), engine.list_models_cached(account, false))
+            });
+            let now = tokio::time::Instant::now();
+            let slow_until = || self.slow_refresh_until.lock().unwrap_or_else(|e| e.into_inner());
+            let wait = slow_until().is_none_or(|until| until <= now);
+            if wait && tokio::time::timeout_at(deadline, refresh).await.is_err() {
+                *slow_until() = Some(now + Duration::from_secs(300));
+            }
+        }
+        let limits = self.cached_limits_snapshot().await;
+        let accounts: Vec<AccountRecord> = self.registry.list_accounts().unwrap_or_default();
+        let accounts: Vec<AccountRecord> = accounts.into_iter().filter(|a| a.enabled).collect();
+        let models = {
+            let cache = self.models_cache.lock().await;
+            build_models_catalog(&accounts, &cache, &limits, &self.routing.get_config()).models
+        };
+        (limits, models)
+    }
+
+    async fn running_turns(&self) -> HashMap<String, usize> {
+        let conductors: Vec<_> = self.conductors.lock().await.values().cloned().collect();
+        let mut running = HashMap::new();
+        for conductor in conductors {
+            if let Some(account) = conductor.running_account().await {
+                *running.entry(account).or_insert(0) += 1;
+            }
+        }
+        running
+    }
+
+    /// Where a session should continue instead of `current`, and why, when its switching
+    /// algorithm says to leave. `others` are the session's remaining selectors, and `refused` the
+    /// targets that failed there recently.
+    pub async fn plan_switch(
+        &self,
+        current: &ModelTarget,
+        others: Vec<String>,
+        refused: HashSet<String>,
+    ) -> Option<(ModelTarget, String)> {
+        let cfg = self.routing.get_config();
+        // With the default settings nothing moves early, so turns never wait for a usage check.
+        if !cfg.switch_algorithms_in_use().any(SwitchAlgorithm::moves_sessions) {
+            return None;
+        }
+        // A slow provider must not hold up the turn for longer than this.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        let account = current.account_id.as_str();
+        let spec = current.to_spec();
+        let (limits, models) = self.refresh_until(Some(account), deadline).await;
+        let model = models.iter().find(|m| m.spec == spec);
+        let canonical = model.and_then(|m| m.canonical.as_ref());
+        let slot = model.and_then(|m| m.model.slot.as_deref());
+        let algorithm = cfg.switch_algorithm_for(canonical.map(|c| c.family.as_str()));
+        let usage = |window| used_percent(limits.get(account), window, slot, canonical);
+        let rule = matching_rule(&algorithm, account, usage).map(|(_, reason)| reason);
+        let past = past_switch_point(&algorithm, account, usage);
+        if rule.is_none() && past.is_none() {
+            return None;
+        }
+
+        let (limits, models) = self.refresh_until(None, deadline).await;
+        let selectors: Vec<String> = std::iter::once(spec.clone()).chain(others).collect();
+        let (effort, fast) = (current.effort.as_deref(), Some(current.fast_mode));
+        let resolve = |advance_rr| {
+            let live = LiveState { refused: refused.clone(), ..Default::default() };
+            self.resolve_with(&selectors, effort, fast, advance_rr, live, &limits, &models)
+        };
+        // When the session's own target is still first, every alternative is as full or worse: stay.
+        let best = resolve(false).await.ok()?.selected.filter(|s| s.spec != spec)?;
+        // Only a real move takes a turn in the rotation, or running sessions would skew it.
+        let _ = resolve(true).await;
+        let mut to = candidate_target(&best);
+        // The same model on another account keeps the variant and effort the person picked, not
+        // those of the session's selectors. A rule already does, unless it names its own.
+        let same_model = best.canonical.as_ref().zip(canonical).is_some_and(|(a, b)| {
+            (&a.family, &a.name) == (&b.family, &b.name)
+        });
+        if same_model && best.switch_reason.is_none() {
+            let twin = format!("{}/{}", to.account_id, current.model);
+            let has_twin = models.iter().any(|m| m.spec == twin) && !refused.contains(&twin);
+            if has_twin {
+                to.model = current.model.clone();
+            }
+            if has_twin || best.canonical.as_ref().is_some_and(|c| c.fixed_effort.is_none()) {
+                to.effort = current.effort.clone();
+                to.fast_mode = current.fast_mode;
+            }
+        }
+        // A rule without a usable destination is ignored, so it is not the reason either.
+        let reason = if best.switch_reason.is_some() { rule.or(past) } else { past.or(rule) };
+        Some((to, reason?))
     }
 
     /// Resolve selectors into `(primary_target, fallback_targets, full_resolution)`.
@@ -1340,12 +1473,7 @@ impl OmniEngine {
                 )
             }));
         }
-        let mut iter = res.candidates.iter().map(|c| ModelTarget {
-            account_id: c.account_id.clone(),
-            model: c.model.clone(),
-            effort: c.effort.clone(),
-            fast_mode: c.fast_mode,
-        });
+        let mut iter = res.candidates.iter().map(candidate_target);
         let primary = iter.next().unwrap();
         let fallbacks: Vec<ModelTarget> = iter.collect();
         Ok((primary, fallbacks, res))
@@ -1572,30 +1700,39 @@ impl OmniEngine {
             self.traces.clone(),
         );
         if let Some(weak_eng) = self.self_weak.get().cloned() {
-            let resolver: RouteResolverFn = Arc::new(move |selectors, effort, fast| {
+            let planner_eng = weak_eng.clone();
+            let planner: SwitchPlannerFn = Arc::new(move |current, others, refused| {
+                let weak_eng = planner_eng.clone();
+                Box::pin(async move {
+                    weak_eng.upgrade()?.plan_switch(&current, others, refused).await
+                })
+            });
+            conductor.set_switch_planner(Some(planner)).await;
+            let resolver: RouteResolverFn = Arc::new(move |selectors, effort, fast, spent| {
                 let weak_eng = weak_eng.clone();
                 Box::pin(async move {
                     let Some(eng) = weak_eng.upgrade() else {
                         return Err("omni engine shut down".to_owned());
                     };
+                    // Only the failed target itself: without rules there is nothing to look up.
+                    if spent.is_some()
+                        && selectors.len() == 1
+                        && !eng
+                            .get_routing_config()
+                            .switch_algorithms_in_use()
+                            .any(|a| a.rules.iter().any(|r| r.enabled))
+                    {
+                        return Err("no other target".to_owned());
+                    }
                     let res = eng
-                        .resolve_route(&selectors, effort.as_deref(), fast, false)
+                        .resolve_route_with_spent(&selectors, effort.as_deref(), fast, false, spent)
                         .await?;
                     if !res.matched || res.candidates.is_empty() {
                         return Err(res
                             .error
                             .unwrap_or_else(|| "no matching model candidate available".to_owned()));
                     }
-                    Ok(res
-                        .candidates
-                        .into_iter()
-                        .map(|c| ModelTarget {
-                            account_id: c.account_id,
-                            model: c.model,
-                            effort: c.effort,
-                            fast_mode: c.fast_mode,
-                        })
-                        .collect())
+                    Ok(res.candidates.iter().map(candidate_target).collect())
                 })
             });
             conductor.set_route_resolver(Some(resolver)).await;
@@ -1869,6 +2006,15 @@ fn build_models_catalog(
         }
     }
     ModelsCatalogReport { models, providers }
+}
+
+fn candidate_target(c: &ResolvedCandidate) -> ModelTarget {
+    ModelTarget {
+        account_id: c.account_id.clone(),
+        model: c.model.clone(),
+        effort: c.effort.clone(),
+        fast_mode: c.fast_mode,
+    }
 }
 
 fn load_persisted_limits_cache(paths: &OmniPaths) -> HashMap<String, CachedLimitsEntry> {

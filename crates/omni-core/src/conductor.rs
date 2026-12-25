@@ -39,12 +39,27 @@ pub enum SessionBroadcast {
 
 /// Callback invoked by [`SessionConductor`] on failover to re-evaluate the session's
 /// `route_chain` from the very start against live models, limits, replacement rules, and tiers.
+/// The last argument is the `<account>/<model>` that just hit its limit, if that was the failure.
 pub type RouteResolverFn = Arc<
     dyn Fn(
             Vec<String>,
             Option<String>,
             Option<bool>,
+            Option<String>,
         ) -> Pin<Box<dyn Future<Output = Result<Vec<ModelTarget>, String>> + Send>>
+        + Send
+        + Sync,
+>;
+
+/// Callback invoked before each turn with the current target, the session's other selectors and
+/// the `<account>/<model>` targets that refused it recently.
+/// Returns the target to use instead and the reason, when its switching algorithm says to move.
+pub type SwitchPlannerFn = Arc<
+    dyn Fn(
+            ModelTarget,
+            Vec<String>,
+            HashSet<String>,
+        ) -> Pin<Box<dyn Future<Output = Option<(ModelTarget, String)>> + Send>>
         + Send
         + Sync,
 >;
@@ -177,7 +192,11 @@ pub struct SessionConductor {
     tx: broadcast::Sender<SessionBroadcast>,
     permission_forwarder: RwLock<Option<PermissionCallback>>,
     route_resolver: RwLock<Option<RouteResolverFn>>,
+    switch_planner: RwLock<Option<SwitchPlannerFn>>,
+    /// Targets that failed in this session, so a rule does not send it straight back.
+    refused: std::sync::Mutex<HashMap<String, Instant>>,
     turn_settled: Notify,
+    cancelled: Notify,
 }
 
 impl SessionConductor {
@@ -204,7 +223,10 @@ impl SessionConductor {
             tx,
             permission_forwarder: RwLock::new(None),
             route_resolver: RwLock::new(None),
+            switch_planner: RwLock::new(None),
+            refused: std::sync::Mutex::new(HashMap::new()),
             turn_settled: Notify::new(),
+            cancelled: Notify::new(),
         })
     }
 
@@ -253,6 +275,10 @@ impl SessionConductor {
         }
     }
 
+    pub async fn set_switch_planner(&self, cb: Option<SwitchPlannerFn>) {
+        *self.switch_planner.write().await = cb;
+    }
+
     pub async fn set_route_resolver(&self, cb: Option<RouteResolverFn>) {
         *self.route_resolver.write().await = cb;
     }
@@ -264,6 +290,15 @@ impl SessionConductor {
     pub async fn is_busy(&self) -> bool {
         // The turn also owns the session while starting or switching providers.
         self.turn_lock.try_lock().is_err()
+    }
+
+    /// The account running this session's current turn, if one is running.
+    pub async fn running_account(&self) -> Option<String> {
+        // Not from `active`: a stuck harness can hold that lock, and this runs for every session.
+        if !self.is_busy().await {
+            return None;
+        }
+        self.meta.lock().await.active_target.as_ref().map(|t| t.account_id.clone())
     }
 
     pub async fn in_flight_snapshot(&self) -> Option<InFlightTurnSnapshot> {
@@ -704,6 +739,7 @@ impl SessionConductor {
     /// Cancel the currently running turn, if any.
     pub async fn cancel(&self) {
         self.cancel_requested.store(true, Ordering::Release);
+        self.cancelled.notify_waiters();
         let active = self.active.lock().await;
         if let Some(turn) = active.as_ref() {
             let _ = turn.client.cancel(&turn.native_session_id).await;
@@ -828,6 +864,7 @@ impl SessionConductor {
         canonical_blocks: Vec<Block>,
         raw_acp_blocks: Vec<AcpContentBlock>,
     ) -> Result<SessionPromptResult, String> {
+        let switched = self.switch_before_turn().await?;
         let (primary_target, fallback_targets, route_chain) = {
             let meta = self.meta.lock().await;
             let primary = meta.active_target.clone().ok_or_else(|| {
@@ -838,7 +875,9 @@ impl SessionConductor {
 
         let mut candidates: VecDeque<ModelTarget> = VecDeque::with_capacity(1 + fallback_targets.len());
         candidates.push_back(primary_target.clone());
-        for fb in fallback_targets {
+        // The account it just left still works, so it is the last backup for this turn.
+        let left = switched.as_ref().map(|(from, _)| from.clone());
+        for fb in fallback_targets.into_iter().chain(left) {
             if !candidates
                 .iter()
                 .any(|c| c.account_id == fb.account_id && c.model == fb.model)
@@ -968,7 +1007,10 @@ impl SessionConductor {
                 }),
             });
 
+            // Nothing was sent to this native session yet, for example right after a switch.
+            let mut first_message = false;
             if let Some(binding) = self.meta.lock().await.bindings.get_mut(&account.id) {
+                first_message = binding.originated_seqs.is_empty();
                 binding.record_originated(user_seq);
             }
 
@@ -978,7 +1020,7 @@ impl SessionConductor {
                 let sp = self.meta.lock().await.system_prompt.clone();
                 if let Some(sp) = sp
                     && !sp.text.is_empty()
-                    && turn_id == 0
+                    && first_message
                 {
                     let tag = match sp.mode {
                         SystemPromptMode::Overwrite => "system_instructions_override",
@@ -1327,11 +1369,16 @@ impl SessionConductor {
                         None,
                     );
 
+                    let mut omni = serde_json::Map::new();
+                    omni.extend(switched.map(|(_, record)| ("switched".to_owned(), record)));
                     if was_preempted {
                         res.stop_reason = "cancelled".into();
-                        res.meta = Some(json!({ "omni": { "reason": "preempted_by_inject" } }));
-                    } else if let Some(fo) = route.last_failover {
-                        res.meta = Some(json!({ "omni": { "failover": fo } }));
+                        omni.insert("reason".into(), json!("preempted_by_inject"));
+                    } else {
+                        omni.extend(route.last_failover.map(|f| ("failover".to_owned(), f)));
+                    }
+                    if !omni.is_empty() {
+                        res.meta = Some(json!({ "omni": omni }));
                     }
                     res.usage = usage;
                     return Ok(res);
@@ -1364,6 +1411,68 @@ impl SessionConductor {
         Err("all target and fallback candidates exhausted".to_owned())
     }
 
+    /// Move the session to another account when its switching algorithm says so.
+    /// Returns the target it left and the `{from, to, reason}` record of the move.
+    async fn switch_before_turn(&self) -> Result<Option<(ModelTarget, Value)>, String> {
+        let Some(plan) = self.switch_planner.read().await.clone() else {
+            return Ok(None);
+        };
+        let (from, others) = {
+            let meta = self.meta.lock().await;
+            let Some(from) = meta.active_target.clone() else {
+                return Ok(None);
+            };
+            let fallbacks = meta.fallback_targets.iter().map(ModelTarget::to_spec);
+            (from, meta.route_chain.iter().cloned().chain(fallbacks).collect())
+        };
+        const REFUSED_FOR: Duration = Duration::from_secs(300);
+        let refused = {
+            let mut refused = self.refused.lock().unwrap_or_else(|e| e.into_inner());
+            refused.retain(|_, at| at.elapsed() < REFUSED_FOR);
+            refused.keys().cloned().collect()
+        };
+        // Stop must work while usage is being checked, and a stopped message must not move the session.
+        let cancelled = self.cancelled.notified();
+        tokio::pin!(cancelled);
+        cancelled.as_mut().enable();
+        if self.cancel_requested.load(Ordering::Acquire) {
+            return Ok(None);
+        }
+        let planned = tokio::select! {
+            biased;
+            _ = cancelled => None,
+            planned = plan(from.clone(), others, refused) => planned,
+        };
+        let Some((to, reason)) = planned else {
+            return Ok(None);
+        };
+        let turn = {
+            let mut meta = self.meta.lock().await;
+            // The person picked another model while usage was being checked. Theirs wins.
+            if meta.active_target.as_ref() != Some(&from) {
+                return Ok(None);
+            }
+            meta.active_target = Some(to.clone());
+            meta.next_turn
+        };
+        let (from_spec, to_spec) = (from.to_spec(), to.to_spec());
+        tracing::info!(session_id = %self.session_id(), from = %from_spec, to = %to_spec, %reason,
+            "switching account before turn");
+        let event = self.commit_event_for_turn(
+            turn,
+            EventPayload::Meta {
+                kind: MetaKind::AccountSwitched,
+                message: format!("switched {from_spec} -> {to_spec}: {reason}"),
+                detail: json!({ "from": &from, "to": &to, "reason": &reason }),
+            },
+            None,
+            false,
+        ).await?;
+        let _ = self.tx.send(SessionBroadcast::CanonicalEvent(event));
+        let record = json!({ "from": from_spec, "to": to_spec, "reason": reason });
+        Ok(Some((from, record)))
+    }
+
     async fn cancelled_turn(&self, turn: u64) -> Result<SessionPromptResult, String> {
         let event = self.commit_event_for_turn(
             turn,
@@ -1388,8 +1497,18 @@ impl SessionConductor {
     ) -> Result<(), String> {
         let kind = classify_error(&message);
         if is_failover_error(&kind) {
+            self.refused
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(format!("{}/{}", target.account_id, target.model), Instant::now());
+            // A custom rule for an account also applies when the provider says its limit is
+            // reached, so resolve that account first and mark it as used up.
+            let spent = (kind == ErrorKind::Limit).then(|| target.to_spec());
+            let selectors: Vec<String> =
+                spent.iter().cloned().chain(route.selectors.iter().cloned()).collect();
             self.refresh_candidates_from_route_start(
-                &route.selectors,
+                &selectors,
+                spent,
                 target.effort.clone(),
                 Some(target.fast_mode),
                 &route.attempted,
@@ -1457,6 +1576,7 @@ impl SessionConductor {
     async fn refresh_candidates_from_route_start(
         &self,
         route_chain: &[String],
+        spent: Option<String>,
         effort: Option<String>,
         fast_mode: Option<bool>,
         attempted_this_turn: &HashSet<(String, String)>,
@@ -1469,7 +1589,7 @@ impl SessionConductor {
         let Some(resolve_fn) = resolver else {
             return;
         };
-        if let Ok(fresh) = resolve_fn(route_chain.to_vec(), effort, fast_mode).await {
+        if let Ok(fresh) = resolve_fn(route_chain.to_vec(), effort, fast_mode, spent).await {
             let mut rebuilt: VecDeque<ModelTarget> = VecDeque::new();
             let mut seen: HashSet<(String, String)> = HashSet::new();
             for cand in fresh {

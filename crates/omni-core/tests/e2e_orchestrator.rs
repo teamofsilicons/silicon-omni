@@ -1679,3 +1679,237 @@ async fn cancellation_reported_as_rpc_failure_does_not_start_backup() {
         "mock-cancel-rpc"
     );
 }
+
+/// "When claude-1 reaches 20%, switch to codex-2", for a session that is already running.
+#[tokio::test]
+async fn switching_keeps_the_chosen_effort_and_the_rotation() {
+    use omni_protocol::{AcpContentBlock, ModelTarget};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let engine = OmniEngine::open(OmniPaths::new(tmp.path().join("omni-home"))).unwrap();
+    let pkg_dir = stage_mock_plugin_dir(tmp.path());
+    engine.install_plugin(pkg_dir.to_str().unwrap()).await.unwrap();
+    for (id, percent) in [("a-1", "85"), ("a-2", "85"), ("a-3", "85")] {
+        engine.create_account(id.into(), "mock".into(), None).unwrap();
+        let AuthStep::Form { step_id, .. } =
+            engine.auth_start(id, "primary".into(), "api_key".into()).await.unwrap()
+        else {
+            panic!("expected form");
+        };
+        engine.auth_submit(id, step_id, json!({ "api_key": format!("sk-{id}") })).await.unwrap();
+        fs::write(engine.registry.account_dir(id).join("mock_cache_ttl"), "1").unwrap();
+        fs::write(engine.registry.account_dir(id).join("mock_quota_5h"), percent).unwrap();
+    }
+    let mut cfg = engine.get_routing_config();
+    cfg.switch_algorithms.get_mut("round_robin").unwrap().switch_at_percent = 80;
+    engine.update_routing_config(cfg).unwrap();
+
+    let current = ModelTarget {
+        account_id: "a-1".into(),
+        model: "mock-smart".into(),
+        effort: Some("low".into()),
+        fast_mode: false,
+    };
+    let chain = vec!["mock/smart/latest/high".to_owned()];
+    // Every account is just as full, so the session stays and new sessions still take turns.
+    let mut order = Vec::new();
+    for _ in 0..6 {
+        let picked = engine.resolve_route(&chain, None, None, true).await.unwrap().selected.unwrap();
+        order.push(picked.account_id);
+        assert_eq!(engine.plan_switch(&current, chain.clone(), Default::default()).await, None);
+    }
+    assert_eq!(order[..3], order[3..]);
+    assert_eq!(order.iter().collect::<std::collections::HashSet<_>>().len(), 3, "{order:?}");
+
+    fs::write(engine.registry.account_dir("a-2").join("mock_quota_5h"), "10").unwrap();
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    let (to, reason) =
+        engine.plan_switch(&current, chain.clone(), Default::default()).await.unwrap();
+    assert_eq!((to.to_spec().as_str(), to.effort.as_deref()), ("a-2/mock-smart", Some("low")));
+    assert_eq!(reason, "a-1 is at 85% (switches at 80%)");
+    let refused = std::collections::HashSet::from(["a-2/mock-smart".to_owned()]);
+    assert_eq!(engine.plan_switch(&current, chain.clone(), refused).await, None);
+
+    // Least busy sees a running turn, and sees it end.
+    let cwd = tmp.path().display().to_string();
+    let session = engine
+        .create_session(None, cwd, None, Default::default(), Default::default(), Some(current), vec![])
+        .await
+        .unwrap();
+    assert_eq!(session.running_account().await, None);
+    let (_, ()) = tokio::join!(
+        session.prompt(vec![AcpContentBlock::Text { text: "slow".into() }]),
+        async {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            assert_eq!(session.running_account().await.as_deref(), Some("a-1"));
+            session.cancel().await;
+        }
+    );
+    assert_eq!(session.running_account().await, None);
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn custom_rule_moves_a_running_session_between_turns() {
+    use omni_core::conductor::SessionConductor;
+    use omni_protocol::{
+        AcpContentBlock, MetaKind, ModelTarget, SessionPromptResult, SwitchRule, SystemPromptConfig,
+    };
+
+    async fn say(session: &SessionConductor, text: &str) -> Result<SessionPromptResult, String> {
+        let block = AcpContentBlock::Text { text: text.into() };
+        tokio::time::timeout(Duration::from_secs(15), session.prompt(vec![block])).await.unwrap()
+    }
+    fn omni(result: &SessionPromptResult, key: &str) -> Value {
+        result.meta.as_ref().map(|m| m["omni"][key].clone()).unwrap_or(Value::Null)
+    }
+
+    let tmp = tempfile::tempdir().unwrap();
+    let engine = OmniEngine::open(OmniPaths::new(tmp.path().join("omni-home"))).unwrap();
+    let pkg_dir = stage_mock_plugin_dir(tmp.path());
+    engine.install_plugin(pkg_dir.to_str().unwrap()).await.unwrap();
+    for id in ["claude-1", "codex-2", "slow"] {
+        engine.create_account(id.into(), "mock".into(), None).unwrap();
+        let AuthStep::Form { step_id, .. } =
+            engine.auth_start(id, "primary".into(), "api_key".into()).await.unwrap()
+        else {
+            panic!("expected form");
+        };
+        engine.auth_submit(id, step_id, json!({ "api_key": format!("sk-{id}") })).await.unwrap();
+        fs::write(engine.registry.account_dir(id).join("mock_cache_ttl"), "1").unwrap();
+    }
+    let set_usage = |id: &str, percent: &str| {
+        fs::write(engine.registry.account_dir(id).join("mock_quota_5h"), percent).unwrap();
+    };
+    let next_reading = || tokio::time::sleep(Duration::from_millis(1100));
+    let open = async |target: &str| {
+        let cwd = tmp.path().display().to_string();
+        let target = Some(ModelTarget::parse_spec(target).unwrap());
+        let prompt = SystemPromptConfig { mode: Default::default(), text: "be kind".into() };
+        engine
+            .create_session(None, cwd, Some(prompt), Default::default(), Default::default(), target, vec![])
+            .await
+            .unwrap()
+    };
+
+    let mut cfg = engine.get_routing_config();
+    cfg.switch_algorithms.get_mut("round_robin").unwrap().rules = vec![SwitchRule {
+        id: "claude-to-codex".into(),
+        enabled: true,
+        account: "claude-1".into(),
+        used_percent: 20,
+        window_secs: Some(18_000),
+        to: "codex-2/mock-fast".into(),
+    }];
+    engine.update_routing_config(cfg).unwrap();
+
+    set_usage("claude-1", "5");
+    fs::write(engine.registry.account_dir("codex-2").join("mock_ignores_system_prompt"), "").unwrap();
+    let session = open("claude-1/mock-smart").await;
+    let first = say(&session, "remember the blue door").await.unwrap();
+    assert_eq!(omni(&first, "switched"), Value::Null);
+
+    set_usage("claude-1", "20");
+    next_reading().await;
+    let second = say(&session, "which door").await.unwrap();
+    let switched = omni(&second, "switched");
+    assert_eq!(switched["from"], "claude-1/mock-smart");
+    assert_eq!(switched["to"], "codex-2/mock-fast");
+    assert_eq!(switched["reason"], "claude-1 is at 20% (your rule: 20%)");
+    assert_eq!(session.meta_snapshot().await.active_target.unwrap().to_spec(), "codex-2/mock-fast");
+
+    let events = engine.read_session_events(&session.session_id(), None).unwrap();
+    let reply: String = events
+        .iter()
+        .rev()
+        .find_map(|e| match &e.payload {
+            EventPayload::Text { blocks } => Some(serde_json::to_string(blocks).unwrap()),
+            _ => None,
+        })
+        .unwrap();
+    assert!(reply.contains("codex-2/mock-fast") && reply.contains("blue door"), "{reply}");
+    // A provider without its own system prompt gets it as text, also when it joins later on.
+    assert!(reply.contains("<system_instructions_override>"), "{reply}");
+    let switch = events
+        .iter()
+        .find(|e| matches!(&e.payload, EventPayload::Meta { kind: MetaKind::AccountSwitched, .. }))
+        .unwrap();
+    let message = events.iter().rfind(|e| matches!(&e.payload, EventPayload::User { .. })).unwrap();
+    assert_eq!(switch.turn, message.turn);
+
+    // It stays there, even when the first account frees up again.
+    set_usage("claude-1", "0");
+    next_reading().await;
+    let third = say(&session, "still here").await.unwrap();
+    assert_eq!(omni(&third, "switched"), Value::Null);
+    assert_eq!(session.meta_snapshot().await.active_target.unwrap().to_spec(), "codex-2/mock-fast");
+
+    // The provider can refuse before the reading catches up. The rule still decides where to go.
+    let refused = open("claude-1/mock-fail-429").await;
+    let result = say(&refused, "hello").await.unwrap();
+    assert_eq!(omni(&result, "failover")["to"], "codex-2/mock-fast");
+
+    // A destination that refuses is not tried again on the next message.
+    let send_to = |target: &str| {
+        let mut cfg = engine.get_routing_config();
+        cfg.switch_algorithms.get_mut("round_robin").unwrap().rules[0].to = target.into();
+        engine.update_routing_config(cfg).unwrap();
+    };
+    send_to("codex-2/mock-fail-429");
+    set_usage("claude-1", "30");
+    next_reading().await;
+    let bounced = open("claude-1/mock-smart").await;
+    let result = say(&bounced, "hello").await.unwrap();
+    assert_eq!(omni(&result, "switched")["to"], "codex-2/mock-fail-429");
+    assert_eq!(omni(&result, "failover")["to"], "claude-1/mock-smart");
+    assert_eq!(say(&bounced, "hello again").await.unwrap().meta, None);
+    send_to("codex-2/mock-fast");
+
+    // With the rule off, the session keeps its account.
+    let mut cfg = engine.get_routing_config();
+    cfg.switch_algorithms.get_mut("round_robin").unwrap().rules[0].enabled = false;
+    engine.update_routing_config(cfg).unwrap();
+    set_usage("claude-1", "90");
+    next_reading().await;
+    let kept = open("claude-1/mock-smart").await;
+    assert_eq!(omni(&say(&kept, "hello").await.unwrap(), "switched"), Value::Null);
+
+    // An unrelated account's provider hangs. Without rules, a refused session does not wait for it.
+    let hang = |secs: &str| {
+        fs::write(engine.registry.account_dir("slow").join("mock_limits_delay_secs"), secs).unwrap();
+    };
+    let refused = open("claude-1/mock-smart").await;
+    refused.set_model_target(ModelTarget::parse_spec("claude-1/mock-fail-429").unwrap()).await.unwrap();
+    let moving = open("claude-1/mock-smart").await;
+    hang("30");
+    next_reading().await;
+    let started = std::time::Instant::now();
+    let _ = say(&refused, "hello").await;
+    assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
+
+    // With a rule, a session waits a few seconds at most and then moves on the last readings.
+    let mut cfg = engine.get_routing_config();
+    cfg.switch_algorithms.get_mut("round_robin").unwrap().rules[0].enabled = true;
+    engine.update_routing_config(cfg).unwrap();
+    // Stop works during that wait, and a stopped message does not move the session.
+    let started = std::time::Instant::now();
+    let (stopped, ()) = tokio::join!(say(&moving, "never mind"), async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        moving.cancel().await;
+    });
+    assert_eq!(stopped.unwrap().stop_reason, "cancelled");
+    assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
+    assert_eq!(moving.meta_snapshot().await.active_target.unwrap().to_spec(), "claude-1/mock-smart");
+
+    let moved = say(&moving, "hello").await.unwrap();
+    assert_eq!(omni(&moved, "switched")["to"], "codex-2/mock-fast");
+    assert!(started.elapsed() < Duration::from_secs(10), "{:?}", started.elapsed());
+    // Only one message pays for the slow provider.
+    let next = open("claude-1/mock-smart").await;
+    let started = std::time::Instant::now();
+    assert_eq!(omni(&say(&next, "hello").await.unwrap(), "switched")["to"], "codex-2/mock-fast");
+    assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
+
+    hang("0");
+    engine.shutdown().await;
+}

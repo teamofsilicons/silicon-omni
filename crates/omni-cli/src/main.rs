@@ -353,11 +353,318 @@ enum RouteCmd {
         #[command(subcommand)]
         action: ReplaceCmd,
     },
+    /// Choose how Omni switches between accounts, and add your own rules
+    Switch {
+        #[command(subcommand)]
+        action: SwitchCmd,
+    },
     /// Override an account's plan tier (`20x`, `10x`, `team`, `1x`, `local`, `api`, or `auto`)
     Tier {
         account_id: String,
         tier: String,
     },
+}
+
+#[derive(Subcommand)]
+enum SwitchCmd {
+    /// List the switching algorithms and their settings
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Use an algorithm for everything, or for one model family
+    Use {
+        /// Algorithm id. With --family, `default` follows the main choice again
+        id: String,
+        /// Model family, e.g. `claude` or `gpt`
+        #[arg(long)]
+        family: Option<String>,
+    },
+    /// Create your own algorithm on top of a built-in strategy
+    Create {
+        id: String,
+        /// round_robin, most_left, drain_first, reset_soonest, weighted or least_busy
+        #[arg(long, default_value = "round_robin")]
+        strategy: String,
+        #[arg(long)]
+        label: Option<String>,
+    },
+    /// Change an algorithm's settings
+    Set {
+        id: String,
+        /// Leave an account at this percentage used (100 = only when it runs out)
+        #[arg(long, value_parser = clap::value_parser!(u8).range(1..=100))]
+        at: Option<u8>,
+        /// Which limit counts: `any` (the fullest), or a window such as `5h` or `7d`
+        #[arg(long, value_parser = parse_window)]
+        window: Option<LimitWindow>,
+        /// Choose among all plan tiers together
+        #[arg(long)]
+        across_tiers: Option<bool>,
+        /// drain_first: accounts to use up first, in order (comma-separated). Pass "" to clear it
+        #[arg(long, value_delimiter = ',')]
+        order: Option<Vec<String>>,
+        /// weighted: `account=weight`, repeatable
+        #[arg(long = "weight", value_parser = parse_weight)]
+        weights: Vec<(String, u32)>,
+    },
+    /// Delete an algorithm you created
+    Delete { id: String },
+    /// Add a rule, e.g. `omni route switch rule round_robin --when claude-1 --at 20 --to codex-2`
+    Rule {
+        /// Algorithm to add the rule to
+        id: String,
+        /// Account to watch
+        #[arg(long)]
+        when: String,
+        /// Percentage used that triggers the switch
+        #[arg(long, value_parser = clap::value_parser!(u8).range(1..=100))]
+        at: u8,
+        /// Which limit counts: `any` (the fullest), or a window such as `5h` or `7d`
+        #[arg(long, value_parser = parse_window, default_value = "any")]
+        window: LimitWindow,
+        /// Account, `<account>/<model>`, model query or work category to continue on
+        #[arg(long)]
+        to: String,
+    },
+    /// Remove a rule by the id shown in `list`
+    Unrule { id: String, rule_id: String },
+}
+
+/// `None` = whichever limit is fullest.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct LimitWindow(Option<u64>);
+
+fn parse_window(raw: &str) -> Result<LimitWindow, String> {
+    let raw = raw.trim().to_lowercase();
+    if raw == "any" {
+        return Ok(LimitWindow(None));
+    }
+    let unit = match raw.chars().last() {
+        Some('h') => 3_600,
+        Some('d') => 86_400,
+        _ => 0,
+    };
+    raw.get(..raw.len().saturating_sub(1))
+        .and_then(|n| n.parse::<u64>().ok())
+        .and_then(|n| n.checked_mul(unit))
+        .filter(|secs| *secs > 0)
+        .map(|secs| LimitWindow(Some(secs)))
+        .ok_or_else(|| "expected `any`, or hours or days such as `5h` or `7d`".into())
+}
+
+fn parse_weight(raw: &str) -> Result<(String, u32), String> {
+    let (account, weight) = raw.split_once('=').ok_or("expected `account=weight`")?;
+    let weight = weight.trim().parse().map_err(|_| "the weight must be a whole number")?;
+    Ok((account.trim().to_owned(), weight))
+}
+
+fn window_name(secs: Option<u64>) -> String {
+    match secs {
+        None => "fullest limit".into(),
+        Some(s) if s % 86_400 == 0 => format!("{}d limit", s / 86_400),
+        Some(s) => format!("{}h limit", s / 3_600),
+    }
+}
+
+async fn run_switch(engine: &OmniEngine, action: SwitchCmd) -> Result<()> {
+    use omni_protocol::{SwitchAlgorithm, SwitchRule, SwitchStrategy};
+
+    let mut cfg = engine.get_routing_config();
+    let find = |cfg: &omni_protocol::RoutingConfig, id: &str| -> Result<String> {
+        let typed = [id.trim().to_owned(), id.trim().to_lowercase().replace('-', "_")];
+        if let Some(id) = typed.into_iter().find(|id| cfg.switch_algorithms.contains_key(id)) {
+            return Ok(id);
+        }
+        let known: Vec<_> = cfg.switch_algorithms.keys().map(String::as_str).collect();
+        anyhow::bail!("unknown algorithm `{id}`; available: {}", known.join(", "))
+    };
+    // A typo would otherwise save a rule that can never match.
+    let check_account = |id: &str| -> Result<()> {
+        let accounts = engine.list_accounts().map_err(anyhow::Error::msg)?;
+        if accounts.iter().any(|a| a.id == id) {
+            return Ok(());
+        }
+        let known: Vec<_> = accounts.iter().map(|a| a.id.as_str()).collect();
+        anyhow::bail!("unknown account `{id}`; available: {}", known.join(", "))
+    };
+
+    let done = match action {
+        SwitchCmd::List { json } => {
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "switchAlgorithm": cfg.switch_algorithm,
+                        "families": cfg.families.values()
+                            .filter_map(|p| Some((p.family.clone(), p.switch_algorithm.clone()?)))
+                            .collect::<std::collections::BTreeMap<_, _>>(),
+                        "switchAlgorithms": cfg.switch_algorithms,
+                    }))?
+                );
+                return Ok(());
+            }
+            for a in cfg.switch_algorithms.values() {
+                let mark = if a.id == cfg.switch_algorithm { "*" } else { " " };
+                let mut about = match a.switch_at_percent {
+                    100 => "switches when an account runs out".into(),
+                    n => format!("switches at {n}%"),
+                };
+                if a.switch_at_percent < 100 || a.window_secs.is_some() {
+                    about.push_str(&format!(", counts the {}", window_name(a.window_secs)));
+                }
+                if a.across_tiers {
+                    about.push_str(", all plan tiers together");
+                }
+                if a.strategy.as_str() != a.id {
+                    about.push_str(&format!(", based on {}", a.strategy.as_str()));
+                }
+                println!("{mark} {:<16} {:<18} {about}", a.id, a.label);
+                if !a.weights.is_empty() {
+                    let shares: Vec<_> = a.weights.iter().map(|(id, w)| format!("{id}={w}")).collect();
+                    println!("    weights: {}", shares.join(", "));
+                }
+                if !a.account_order.is_empty() {
+                    println!("    order: {}", a.account_order.join(", "));
+                }
+                for rule in &a.rules {
+                    println!(
+                        "    {} {}: {} at {}% of the {} -> {}",
+                        if rule.enabled { "on " } else { "off" },
+                        rule.id,
+                        rule.account,
+                        rule.used_percent,
+                        window_name(rule.window_secs),
+                        rule.to
+                    );
+                }
+            }
+            for policy in cfg.families.values() {
+                if let Some(id) = &policy.switch_algorithm {
+                    println!("  {} models use {id}", policy.family);
+                }
+            }
+            return Ok(());
+        }
+        SwitchCmd::Use { id, family: None } => {
+            let id = find(&cfg, &id)?;
+            cfg.switch_algorithm = id.clone();
+            format!("Switching with `{id}`")
+        }
+        SwitchCmd::Use { id, family: Some(family) } => {
+            let family = omni_protocol::normalize_family(&family);
+            let choice = if id == "default" { None } else { Some(find(&cfg, &id)?) };
+            let tier_order = cfg.default_tier_order.clone();
+            let policy = cfg.families.entry(family.clone()).or_insert_with(|| {
+                let mut policy = omni_protocol::FamilyRoutingPolicy::default_for(&family);
+                policy.tier_order = tier_order;
+                policy
+            });
+            policy.switch_algorithm = choice.clone();
+            match choice {
+                Some(id) => format!("{family} models switch with `{id}`"),
+                None => format!("{family} models follow the main choice, `{}`", cfg.switch_algorithm),
+            }
+        }
+        SwitchCmd::Create { id, strategy, label } => {
+            let id = id.trim().to_lowercase().replace('-', "_");
+            if id.is_empty() || id == "default" || cfg.switch_algorithms.contains_key(&id) {
+                anyhow::bail!("`{id}` is taken; choose another id");
+            }
+            let base = SwitchStrategy::parse(&strategy).ok_or_else(|| {
+                let known = SwitchStrategy::ALL.map(|s| s.as_str()).join(", ");
+                anyhow::anyhow!("unknown strategy `{strategy}`; expected {known}")
+            })?;
+            let mut algorithm = SwitchAlgorithm::builtin(base);
+            algorithm.label = label.unwrap_or_else(|| id.clone());
+            cfg.switch_algorithms.insert(id.clone(), algorithm);
+            format!("Created `{id}`. Start using it with: omni route switch use {id}")
+        }
+        SwitchCmd::Set { id, at, window, across_tiers, order, weights } => {
+            let order = order.map(|ids| ids.into_iter().filter(|id| !id.is_empty()).collect::<Vec<_>>());
+            for account in order.iter().flatten().chain(weights.iter().map(|(a, _)| a)) {
+                check_account(account)?;
+            }
+            let id = find(&cfg, &id)?;
+            let algorithm = cfg.switch_algorithms.get_mut(&id).expect("found above");
+            if let Some(at) = at {
+                algorithm.switch_at_percent = at;
+            }
+            if let Some(LimitWindow(secs)) = window {
+                algorithm.window_secs = secs;
+            }
+            if let Some(across) = across_tiers {
+                algorithm.across_tiers = across;
+            }
+            if let Some(order) = order {
+                algorithm.account_order = order;
+            }
+            algorithm.weights.extend(weights);
+            format!("Saved `{id}`")
+        }
+        SwitchCmd::Delete { id } => {
+            let id = find(&cfg, &id)?;
+            if SwitchStrategy::parse(&id).is_some() {
+                anyhow::bail!("`{id}` is built in and cannot be deleted");
+            }
+            if cfg.switch_algorithm == id {
+                anyhow::bail!("`{id}` is in use; pick another with: omni route switch use round_robin");
+            }
+            cfg.switch_algorithms.remove(&id);
+            for policy in cfg.families.values_mut() {
+                if policy.switch_algorithm.as_ref() == Some(&id) {
+                    policy.switch_algorithm = None;
+                }
+            }
+            format!("Deleted `{id}`")
+        }
+        SwitchCmd::Rule { id, when, at, window: LimitWindow(window_secs), to } => {
+            check_account(&when)?;
+            let id = find(&cfg, &id)?;
+            let rules = &cfg.switch_algorithms[&id].rules;
+            let rule_id = (1..)
+                .map(|n| format!("rule-{n}"))
+                .find(|candidate| rules.iter().all(|r| r.id != *candidate))
+                .expect("an unused number exists");
+            let mut done = format!("Added `{rule_id}` to `{id}`: {when} at {at}% -> {to}");
+            if check_account(&to).is_err()
+                && let Ok(route) = engine.resolve_route(std::slice::from_ref(&to), None, None, false).await
+                && !route.matched
+            {
+                done.push_str(&format!("\nNote: no signed-in account offers `{to}` right now, so check the spelling."));
+            }
+            if id == cfg.switch_algorithm {
+                for policy in cfg.families.values() {
+                    if let Some(own) = policy.switch_algorithm.as_ref().filter(|own| **own != id) {
+                        done.push_str(&format!("\nNote: {} models use `{own}`, so this rule does not apply to them.", policy.family));
+                    }
+                }
+            }
+            let rules = &mut cfg.switch_algorithms.get_mut(&id).expect("found above").rules;
+            rules.push(SwitchRule {
+                id: rule_id,
+                enabled: true,
+                account: when,
+                used_percent: at,
+                window_secs,
+                to,
+            });
+            done
+        }
+        SwitchCmd::Unrule { id, rule_id } => {
+            let id = find(&cfg, &id)?;
+            let rules = &mut cfg.switch_algorithms.get_mut(&id).expect("found above").rules;
+            let before = rules.len();
+            rules.retain(|r| r.id != rule_id);
+            if rules.len() == before {
+                anyhow::bail!("`{id}` has no rule `{rule_id}`");
+            }
+            format!("Removed `{rule_id}` from `{id}`")
+        }
+    };
+    engine.update_routing_config(cfg).map_err(anyhow::Error::msg)?;
+    println!("{done}");
+    Ok(())
 }
 
 #[derive(Subcommand)]
@@ -796,6 +1103,7 @@ async fn main() -> Result<()> {
                                 .collect::<Vec<_>>()
                                 .join(" > ")
                         );
+                        println!("  Switching:    {}", cfg.switch_algorithm);
                         println!("  Categories:   {}", cfg.categories.len());
                         println!("  Replacements: {}", cfg.replacements.len());
                         if !cfg.account_tier_overrides.is_empty() {
@@ -841,19 +1149,23 @@ async fn main() -> Result<()> {
                             if let Some(ref rule) = sel.rewritten_by {
                                 println!("  Rewritten by rule: {rule}");
                             }
+                            if let Some(ref reason) = sel.switch_reason {
+                                println!("  Switched: {reason}");
+                            }
                         }
                         if res.candidates.len() > 1 {
                             println!("
 Fallback order ({}):", res.candidates.len());
                             for (i, c) in res.candidates.iter().enumerate() {
                                 println!(
-                                    "  {}. {:<40} tier={:<5} effort={:<6} fast={} healthy={}",
+                                    "  {}. {:<40} tier={:<5} effort={:<6} fast={} healthy={}{}",
                                     i + 1,
                                     c.spec,
                                     c.tier.as_str(),
                                     c.effort.as_deref().unwrap_or("medium"),
                                     if c.fast_mode { "on" } else { "off" },
-                                    c.healthy
+                                    c.healthy,
+                                    c.used_percent.map(|u| format!(" used={u}%")).unwrap_or_default()
                                 );
                             }
                         }
@@ -946,6 +1258,7 @@ Fallback order ({}):", res.candidates.len());
                         println!("Removed replacement rule `{id}`");
                     }
                 },
+                RouteCmd::Switch { action } => run_switch(&engine, action).await?,
                 RouteCmd::Tier { account_id, tier } => {
                     let mut cfg = engine.get_routing_config();
                     if tier.eq_ignore_ascii_case("auto") || tier.eq_ignore_ascii_case("clear") {
@@ -2265,6 +2578,25 @@ async fn run_service_cmd(paths: OmniPaths, action: ServiceCmd) -> Result<()> {
                 res["shutdownPlugins"].as_u64().unwrap_or(0)
             );
             Ok(())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn switch_windows_and_weights_parse() {
+        assert_eq!(parse_window("any"), Ok(LimitWindow(None)));
+        assert_eq!(parse_window("5h"), Ok(LimitWindow(Some(18_000))));
+        assert_eq!(parse_window(" 7D "), Ok(LimitWindow(Some(604_800))));
+        for bad in ["", "h", "0h", "5", "3x", "-1d", "99999999999999999999d", "5é"] {
+            assert!(parse_window(bad).is_err(), "{bad}");
+        }
+        assert_eq!(parse_weight("claude-1=3"), Ok(("claude-1".into(), 3)));
+        for bad in ["claude-1", "claude-1=", "claude-1=-2", "claude-1=1.5"] {
+            assert!(parse_weight(bad).is_err(), "{bad}");
         }
     }
 }

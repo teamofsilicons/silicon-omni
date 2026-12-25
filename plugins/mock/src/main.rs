@@ -318,6 +318,10 @@ impl PluginHandler for MockPlugin {
     async fn limits_get(&self, params: AccountDirParams) -> Result<LimitsGetResult, RpcError> {
         let auth = read_auth(&params.account_dir);
         let now = Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        let delay = fs::read_to_string(Path::new(&params.account_dir).join("mock_limits_delay_secs"));
+        if let Some(secs) = delay.ok().and_then(|s| s.trim().parse().ok()) {
+            tokio::time::sleep(Duration::from_secs(secs)).await;
+        }
         let used_5h = fs::read_to_string(Path::new(&params.account_dir).join("mock_quota_5h"))
             .ok()
             .and_then(|s| s.trim().parse::<f64>().ok())
@@ -428,7 +432,9 @@ impl PluginHandler for MockPlugin {
             args,
             env: Default::default(),
             cwd: Some(params.cwd),
-            system_prompt_applied: true,
+            system_prompt_applied: !Path::new(&params.account_dir)
+                .join("mock_ignores_system_prompt")
+                .exists(),
             acp_model_config_id: Some("model".into()),
             acp_model_value: Some(params.model),
             acp_effort_config_id: None,

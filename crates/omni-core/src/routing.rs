@@ -1,20 +1,25 @@
-//! Canonical model classification, plan-tier ranking, per-session round-robin,
+//! Canonical model classification, plan-tier ranking, account switching,
 //! replacement rules, work-based categories with 3-way upstream merge, and route resolution.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::Mutex;
+use std::time::SystemTime;
 
 use omni_protocol::{
     AccountLimitsReport, BillingModel, CanonicalModelInfo, CategoriesSyncReport,
     CategoryMergeEntry, CategoryMergeOutcome, DEFAULT_UPSTREAM_CATEGORIES_URL, EffortSpec,
     FamilyRoutingPolicy, FastSpec, MeterState, ModelDescriptor, ModelQuery, ModelVersion, PlanTier,
     ROUTING_SCHEMA_VERSION, ReplacementRule, ResolvedCandidate, RouteResolution, RouteStepTrace,
-    RoutingConfig, UpstreamCategoriesPayload, VersionConstraint, WorkCategory, normalize_family,
+    RoutingConfig, SwitchStrategy, UpstreamCategoriesPayload, VersionConstraint, WorkCategory,
+    builtin_switch_algorithms, normalize_family,
 };
 
 use crate::engine::AccountModelEntry;
 use crate::paths::{OmniPaths, atomic_write_private};
 use crate::store::now_iso;
+use crate::switching::{
+    LiveState, is_backup, matching_rule, order_accounts, past_switch_point, used_percent,
+};
 
 /// Default Omni-maintained work-based categories.
 ///
@@ -167,6 +172,8 @@ pub fn default_routing_config() -> RoutingConfig {
         last_synced_at: None,
         default_tier_order: PlanTier::default_order(),
         account_tier_overrides: BTreeMap::new(),
+        switch_algorithm: SwitchStrategy::default().as_str().into(),
+        switch_algorithms: builtin_switch_algorithms(),
         families,
         upstream_snapshot: categories.clone(),
         categories,
@@ -178,26 +185,42 @@ pub fn default_routing_config() -> RoutingConfig {
 /// Persistent routing configuration + per-session round-robin scheduler.
 pub struct RoutingStore {
     paths: OmniPaths,
-    config: Mutex<RoutingConfig>,
-    /// Round-robin counters keyed by `"{family}:{tier}"`, incremented once per new session resolution.
+    /// The config and the modification time of the file it came from.
+    config: Mutex<(RoutingConfig, Option<SystemTime>)>,
+    /// Turn counters keyed by `"{family}:{tier}"`, incremented once per new session resolution.
     rr_counters: Mutex<HashMap<String, usize>>,
 }
 
 impl RoutingStore {
     pub fn open(paths: OmniPaths) -> Self {
-        let config = load_routing_config(&paths);
+        let modified = file_modified(&paths);
+        let config = read_routing_config(&paths).unwrap_or_else(default_routing_config);
         Self {
             paths,
-            config: Mutex::new(config),
+            config: Mutex::new((config, modified)),
             rr_counters: Mutex::new(HashMap::new()),
         }
     }
 
+    /// The current config. Picks up edits made by the CLI or by hand while the daemon runs.
     pub fn get_config(&self) -> RoutingConfig {
-        self.config
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
+        let mut current = self.config.lock().unwrap_or_else(|e| e.into_inner());
+        let modified = file_modified(&self.paths);
+        if modified != current.1 {
+            current.1 = modified;
+            // Keep the last good config when the file is missing or does not parse.
+            if let Some(config) = read_routing_config(&self.paths) {
+                current.0 = config;
+            }
+        }
+        current.0.clone()
+    }
+
+    fn store(&self, next: &RoutingConfig) -> Result<(), String> {
+        let mut current = self.config.lock().unwrap_or_else(|e| e.into_inner());
+        save_routing_config(&self.paths, next)?;
+        *current = (next.clone(), file_modified(&self.paths));
+        Ok(())
     }
 
     pub fn update_config(&self, mut next: RoutingConfig) -> Result<RoutingConfig, String> {
@@ -221,9 +244,10 @@ impl RoutingStore {
         for (id, cat) in &mut next.categories {
             cat.id = id.clone();
         }
+        next.normalize_switching();
+        next.validate_switching()?;
 
-        save_routing_config(&self.paths, &next)?;
-        *self.config.lock().unwrap_or_else(|e| e.into_inner()) = next.clone();
+        self.store(&next)?;
         Ok(next)
     }
 
@@ -249,8 +273,7 @@ impl RoutingStore {
     ) -> Result<CategoriesSyncReport, String> {
         let mut cfg = self.get_config();
         let report = merge_upstream_categories(&mut cfg, source_url, payload, &now_iso());
-        save_routing_config(&self.paths, &cfg)?;
-        *self.config.lock().unwrap_or_else(|e| e.into_inner()) = cfg;
+        self.store(&cfg)?;
         Ok(report)
     }
 
@@ -292,9 +315,9 @@ impl RoutingStore {
         self.apply_upstream_payload(&url, &payload)
     }
 
-    /// Peek or advance the round-robin index for `(family, tier)`.
-    pub fn next_rr_offset(&self, family: &str, tier: PlanTier, advance: bool) -> usize {
-        let key = format!("{family}:{}", tier.as_str());
+    /// Peek or advance the turn counter for a family's accounts in `tier` (`None` = all tiers).
+    pub fn next_rr_offset(&self, family: &str, tier: Option<PlanTier>, advance: bool) -> usize {
+        let key = format!("{family}:{}", tier.map_or("all", |t| t.as_str()));
         let mut map = self.rr_counters.lock().unwrap_or_else(|e| e.into_inner());
         let entry = map.entry(key).or_insert(0);
         let current = *entry;
@@ -305,20 +328,21 @@ impl RoutingStore {
     }
 }
 
-fn load_routing_config(paths: &OmniPaths) -> RoutingConfig {
-    let path = paths.routing_file();
-    if let Ok(raw) = std::fs::read_to_string(&path)
-        && let Ok(mut cfg) = serde_json::from_str::<RoutingConfig>(&raw)
-    {
-        if cfg.default_tier_order.is_empty() {
-            cfg.default_tier_order = PlanTier::default_order();
-        }
-        if cfg.upstream_url.trim().is_empty() {
-            cfg.upstream_url = DEFAULT_UPSTREAM_CATEGORIES_URL.to_owned();
-        }
-        return cfg;
+fn file_modified(paths: &OmniPaths) -> Option<SystemTime> {
+    std::fs::metadata(paths.routing_file()).and_then(|m| m.modified()).ok()
+}
+
+fn read_routing_config(paths: &OmniPaths) -> Option<RoutingConfig> {
+    let raw = std::fs::read_to_string(paths.routing_file()).ok()?;
+    let mut cfg = serde_json::from_str::<RoutingConfig>(&raw).ok()?;
+    if cfg.default_tier_order.is_empty() {
+        cfg.default_tier_order = PlanTier::default_order();
     }
-    default_routing_config()
+    if cfg.upstream_url.trim().is_empty() {
+        cfg.upstream_url = DEFAULT_UPSTREAM_CATEGORIES_URL.to_owned();
+    }
+    cfg.normalize_switching();
+    Some(cfg)
 }
 
 fn save_routing_config(paths: &OmniPaths, cfg: &RoutingConfig) -> Result<(), String> {
@@ -1048,6 +1072,7 @@ pub fn resolve_route(
     models: &[AccountModelEntry],
     known_account_ids: &HashSet<String>,
     limits_by_account: &HashMap<String, AccountLimitsReport>,
+    live: &LiveState,
     config: &RoutingConfig,
     routing_store: &RoutingStore,
     advance_round_robin: bool,
@@ -1062,6 +1087,190 @@ pub fn resolve_route(
         };
     }
 
+    // Track `(family, tier)` pairs we already advanced RR for during this resolution call
+    // so one session doesn't advance the same RR counter twice if multiple selectors touch the same tier.
+    let mut rr_used: HashMap<(String, Option<PlanTier>), usize> = HashMap::new();
+    let mut collect = |selectors: &[String],
+                       effort: Option<&str>,
+                       fast: Option<bool>,
+                       models: &[AccountModelEntry]| {
+        collect_candidates(
+            selectors,
+            effort,
+            fast,
+            models,
+            known_account_ids,
+            limits_by_account,
+            live,
+            config,
+            routing_store,
+            advance_round_robin,
+            &mut rr_used,
+        )
+    };
+    let (found, mut steps) =
+        collect(selectors, explicit_effort_override, explicit_fast_override, models);
+
+    // Apply each family's switching algorithm: a custom rule puts its destination in the
+    // account's place, and accounts past their switch point go behind the others.
+    let mut placed: Vec<Placed> = Vec::new();
+    let mut seen: HashSet<(String, String)> = HashSet::new();
+    let mut queue = VecDeque::from(found);
+    while let Some(mut cand) = queue.pop_front() {
+        if !seen.insert((cand.account_id.clone(), cand.model.clone())) {
+            continue;
+        }
+        cand.healthy &= !live.refused.contains(&cand.spec);
+        let algorithm =
+            config.switch_algorithm_for(cand.canonical.as_ref().map(|c| c.family.as_str()));
+        let slot = models
+            .iter()
+            .find(|m| m.account_id == cand.account_id && m.model.id == cand.model)
+            .and_then(|m| m.model.slot.as_deref());
+        let report = limits_by_account.get(&cand.account_id);
+        let usage = |window| {
+            if live.spent.as_ref() == Some(&cand.spec) {
+                return Some(100.0);
+            }
+            used_percent(report, window, slot, cand.canonical.as_ref())
+        };
+        let rule = matching_rule(&algorithm, &cand.account_id, usage);
+        let past_point = past_switch_point(&algorithm, &cand.account_id, usage).is_some();
+        cand.used_percent = usage(algorithm.window_secs).map(|u| u as u8);
+        let rank = if !cand.healthy { 2 } else { u8::from(past_point) };
+        let Some((rule, reason)) = rule else {
+            placed.push(Placed { rank, rule_targets: Vec::new(), cand });
+            continue;
+        };
+        let effort = cand.effort.as_deref();
+        let fast = Some(cand.fast_mode);
+        let mut targets = if known_account_ids.contains(&rule.to) {
+            // A bare account id: the same model there, otherwise that account's first model.
+            // The exact id goes first, because canonical names do not tell `opus[1m]` from `opus`.
+            let own: Vec<AccountModelEntry> = models
+                .iter()
+                .filter(|m| m.account_id == rule.to && !is_non_interactive_variant(&m.model.id))
+                .cloned()
+                .collect();
+            let same_id = own.iter().find(|m| m.model.id == cand.model).map(|m| vec![m.spec.clone()]);
+            let same_name = cand
+                .canonical
+                .as_ref()
+                .map(|c| vec![c.canonical_id.clone(), format!("{}/{}", c.family, c.name)]);
+            let first = own.first().map(|m| vec![m.spec.clone()]);
+            [same_id, same_name, first]
+                .iter()
+                .flatten()
+                .map(|selectors| {
+                    let mut found = collect(selectors, effort, fast, &own).0;
+                    // A family's own fallback list can name other accounts.
+                    found.retain(|c| c.account_id == rule.to);
+                    found
+                })
+                .find(|found| !found.is_empty())
+                .unwrap_or_default()
+        } else {
+            collect(std::slice::from_ref(&rule.to), effort, fast, models).0
+        };
+        // The rule also points here, for example from Opus to Haiku on the same account. Then this
+        // stays an option, whatever the switch point says, but other destinations go first.
+        let offered = targets.len();
+        targets.retain(|t| t.spec != cand.spec);
+        let rank = if offered > targets.len() && cand.healthy { 0 } else { rank };
+        if offered == 0 {
+            steps.push(RouteStepTrace {
+                input: rule.to.clone(),
+                expanded_from_category: None,
+                rewritten_to: None,
+                rule_id: Some(rule.id.clone()),
+                matched_count: 0,
+                note: Some(format!("{reason}, but no available model matched its destination")),
+            });
+        }
+        let rule_targets = targets.iter().map(|t| t.spec.clone()).collect();
+        while let Some(mut target) = targets.pop() {
+            target.switch_reason = Some(reason.clone());
+            queue.push_front(target);
+        }
+        placed.push(Placed { rank, rule_targets, cand });
+    }
+    // A rule counts only if it leads, directly or through other rules, to an account that can
+    // take the session. Otherwise (used up, deleted, a loop) its account keeps its own rank.
+    let mut ready: HashMap<String, bool> = placed
+        .iter()
+        .filter(|p| p.rule_targets.is_empty())
+        .map(|p| (p.cand.spec.clone(), p.rank == 0))
+        .collect();
+    loop {
+        let before = ready.len();
+        for p in placed.iter_mut() {
+            if ready.contains_key(&p.cand.spec) {
+                continue;
+            }
+            let targets: Vec<Option<bool>> =
+                p.rule_targets.iter().map(|t| ready.get(t).copied()).collect();
+            if targets.contains(&Some(true)) {
+                p.rank = p.rank.max(1);
+                ready.insert(p.cand.spec.clone(), true);
+            } else if targets.iter().all(|t| *t == Some(false)) {
+                ready.insert(p.cand.spec.clone(), p.rank == 0);
+            }
+        }
+        if ready.len() == before {
+            break;
+        }
+    }
+    // Keep configured order within each group, trying known exhausted accounts last
+    // across the whole chain, including explicit account/model selectors.
+    placed.sort_by_key(|p| p.rank);
+    let all_candidates: Vec<ResolvedCandidate> = placed.into_iter().map(|p| p.cand).collect();
+
+    if all_candidates.is_empty() {
+        let summary = selectors.join(" -> ");
+        RouteResolution {
+            matched: false,
+            selected: None,
+            candidates: Vec::new(),
+            steps,
+            error: Some(format!(
+                "no available provider/model could satisfy route `{summary}` (check authenticated accounts, available local models, or version constraints)"
+            )),
+        }
+    } else {
+        let selected = all_candidates.first().cloned();
+        RouteResolution {
+            matched: true,
+            selected,
+            candidates: all_candidates,
+            steps,
+            error: None,
+        }
+    }
+}
+
+/// A candidate and its place: 0 ready, 1 only if nothing better is left, 2 used up or unavailable.
+struct Placed {
+    rank: u8,
+    /// Where a custom rule sends sessions from this candidate.
+    rule_targets: Vec<String>,
+    cand: ResolvedCandidate,
+}
+
+/// Expand selectors into candidates in the order their selectors, tiers and strategy give.
+#[allow(clippy::too_many_arguments)]
+fn collect_candidates(
+    selectors: &[String],
+    explicit_effort_override: Option<&str>,
+    explicit_fast_override: Option<bool>,
+    models: &[AccountModelEntry],
+    known_account_ids: &HashSet<String>,
+    limits_by_account: &HashMap<String, AccountLimitsReport>,
+    live: &LiveState,
+    config: &RoutingConfig,
+    routing_store: &RoutingStore,
+    advance_round_robin: bool,
+    rr_used: &mut HashMap<(String, Option<PlanTier>), usize>,
+) -> (Vec<ResolvedCandidate>, Vec<RouteStepTrace>) {
     // Precompute highest known version per `(family, name)` across the live catalog
     // so replacement rules like `claude/opus/>4.5/x/y` also match `claude/opus/latest/high/fast`.
     let mut latest_known: HashMap<(String, String), ModelVersion> = HashMap::new();
@@ -1116,14 +1325,10 @@ pub fn resolve_route(
         expanded_work.push((sel.to_owned(), None));
     }
 
-    // Track `(family, tier)` pairs we already advanced RR for during this resolution call
-    // so one session doesn't advance the same RR counter twice if multiple selectors touch the same tier.
-    let mut rr_used: HashMap<(String, PlanTier), usize> = HashMap::new();
-
     // Explicit selectors take priority. Append each family's configured backups
     // once, even if its primary matched but later fails during a turn.
     let mut expanded_families = HashSet::new();
-    let mut work = std::collections::VecDeque::from(expanded_work);
+    let mut work = VecDeque::from(expanded_work);
     while let Some((selector, from_category)) = work.pop_front() {
         // 1. Check explicit `<account_id>/<model_id>` target (preserves 100% backward compatibility!).
         if let Some((acct_id, model_id)) = parse_explicit_account_target(&selector, known_account_ids) {
@@ -1160,6 +1365,8 @@ pub fn resolve_route(
                     rewritten_by: None,
                     category: from_category.clone(),
                     healthy,
+                    used_percent: None,
+                    switch_reason: None,
                 });
                 matched = 1;
             }
@@ -1215,10 +1422,11 @@ pub fn resolve_route(
             models,
             &latest_known,
             limits_by_account,
+            live,
             config,
             routing_store,
             advance_round_robin,
-            &mut rr_used,
+            rr_used,
             &selector,
             rule_applied.as_ref().map(|(_, desc)| desc.clone()),
             from_category.clone(),
@@ -1261,30 +1469,7 @@ pub fn resolve_route(
         });
     }
 
-    // Keep configured order within each group, trying known exhausted accounts last
-    // across the whole chain, including explicit account/model selectors.
-    all_candidates.sort_by_key(|candidate| !candidate.healthy);
-    if all_candidates.is_empty() {
-        let summary = selectors.join(" -> ");
-        RouteResolution {
-            matched: false,
-            selected: None,
-            candidates: Vec::new(),
-            steps,
-            error: Some(format!(
-                "no available provider/model could satisfy route `{summary}` (check authenticated accounts, available local models, or version constraints)"
-            )),
-        }
-    } else {
-        let selected = all_candidates.first().cloned();
-        RouteResolution {
-            matched: true,
-            selected,
-            candidates: all_candidates,
-            steps,
-            error: None,
-        }
-    }
+    (all_candidates, steps)
 }
 
 fn match_category_selector(sel: &str, config: &RoutingConfig) -> Option<String> {
@@ -1359,10 +1544,11 @@ fn resolve_canonical_query(
     models: &[AccountModelEntry],
     latest_known: &HashMap<(String, String), ModelVersion>,
     limits_by_account: &HashMap<String, AccountLimitsReport>,
+    live: &LiveState,
     config: &RoutingConfig,
     routing_store: &RoutingStore,
     advance_round_robin: bool,
-    rr_used: &mut HashMap<(String, PlanTier), usize>,
+    rr_used: &mut HashMap<(String, Option<PlanTier>), usize>,
     original_selector: &str,
     rewritten_by: Option<String>,
     category: Option<String>,
@@ -1376,6 +1562,13 @@ fn resolve_canonical_query(
             p.tier_order = config.default_tier_order.clone();
             p
         });
+
+    let algorithm = config.switch_algorithm_for(Some(&query.family));
+    // "One at a time" uses its accounts in the given order, ahead of the tier ladder.
+    let mut pinned_accounts = policy.pinned_accounts.clone();
+    if algorithm.strategy == SwitchStrategy::DrainFirst {
+        pinned_accounts.extend(algorithm.account_order.iter().cloned());
+    }
 
     let disabled: HashSet<&str> = policy.disabled_accounts.iter().map(String::as_str).collect();
 
@@ -1470,8 +1663,7 @@ fn resolve_canonical_query(
             .iter()
             .position(|&t| t == tier)
             .unwrap_or(policy.tier_order.len());
-        let pinned_rank = policy
-            .pinned_accounts
+        let pinned_rank = pinned_accounts
             .iter()
             .position(|a| a == &entry.account_id)
             .unwrap_or(usize::MAX);
@@ -1552,12 +1744,12 @@ fn resolve_canonical_query(
     let mut deduped: Vec<ScoredEntry<'_>> = best_per_acct_model.into_values().collect();
 
     // Step 4: Group by `(pinned_rank, tier_rank, healthy_rank, fast_match_bonus)`
-    // and apply round-robin rotation within each same-tier bucket!
+    // and let the switching algorithm order the accounts within each bucket.
     //
     // Pinned accounts come first in explicit pinned order; then healthy tiers in `policy.tier_order`;
     // then exhausted accounts as last-resort fallback.
     let mut pinned: Vec<ScoredEntry<'_>> = Vec::new();
-    let mut by_tier_healthy: BTreeMap<(usize, PlanTier), Vec<ScoredEntry<'_>>> = BTreeMap::new();
+    let mut by_tier_healthy: BTreeMap<(usize, Option<PlanTier>), Vec<ScoredEntry<'_>>> = BTreeMap::new();
     let mut exhausted: Vec<ScoredEntry<'_>> = Vec::new();
 
     for item in deduped.drain(..) {
@@ -1566,8 +1758,15 @@ fn resolve_canonical_query(
         } else if item.pinned_rank != usize::MAX {
             pinned.push(item);
         } else {
+            let bucket = if is_backup(&algorithm, &item.entry.account_id) {
+                (usize::MAX, None)
+            } else if algorithm.across_tiers {
+                (0, None)
+            } else {
+                (item.tier_rank, Some(item.tier))
+            };
             by_tier_healthy
-                .entry((item.tier_rank, item.tier))
+                .entry(bucket)
                 .or_default()
                 .push(item);
         }
@@ -1596,9 +1795,8 @@ fn resolve_canonical_query(
                 .then_with(|| a.entry.model.id.cmp(&b.entry.model.id))
         });
 
-        // Round-robin per new session across multiple accounts at the SAME tier & top version!
-        if policy.round_robin_same_tier && bucket.len() > 1 {
-            // Rotate only equally good matches. A lower effort must not displace native Max.
+        if bucket.len() > 1 {
+            // Reorder only equally good matches. A lower effort must not displace native Max.
             let mut i = 0;
             while i < bucket.len() {
                 let mut j = i + 1;
@@ -1615,8 +1813,7 @@ fn resolve_canonical_query(
                     let offset = *rr_used.entry(rr_key).or_insert_with(|| {
                         routing_store.next_rr_offset(&query.family, tier, advance_round_robin)
                     });
-                    let rot = offset % slice.len();
-                    slice.rotate_left(rot);
+                    order_accounts(slice, &algorithm, offset, limits_by_account, live, |s| s.entry);
                 }
                 i = j;
             }
@@ -1649,6 +1846,8 @@ fn resolve_canonical_query(
             rewritten_by: rewritten_by.clone(),
             category: category.clone(),
             healthy: s.healthy,
+            used_percent: None,
+            switch_reason: None,
         })
         .collect()
 }
@@ -2142,6 +2341,7 @@ mod tests {
                 &models,
                 &known,
                 &HashMap::new(),
+                &LiveState::default(),
                 &store.get_config(),
                 &store,
                 false,
@@ -2166,7 +2366,7 @@ mod tests {
         for _ in 0..3 {
             let route = resolve_route(
                 &["design".into()], None, None, &models, &known,
-                &HashMap::new(), &store.get_config(), &store, true,
+                &HashMap::new(), &LiveState::default(), &store.get_config(), &store, true,
             );
             assert_eq!(route.candidates.len(), 2);
             assert_eq!(route.selected.unwrap().account_id, "b");
@@ -2193,6 +2393,7 @@ mod tests {
                 &models,
                 &known,
                 &HashMap::new(),
+                &LiveState::default(),
                 &store.get_config(),
                 &store,
                 false,
@@ -2236,6 +2437,7 @@ mod tests {
             &models,
             &known,
             &limits,
+            &LiveState::default(),
             &cfg,
             &store,
             true,
@@ -2252,12 +2454,281 @@ mod tests {
             &models,
             &known,
             &limits,
+            &LiveState::default(),
             &cfg,
             &store,
             true,
         );
         let ids2: Vec<&str> = r2.candidates.iter().map(|c| c.account_id.as_str()).collect();
         assert_eq!(ids2, vec!["c-20x-b", "c-20x-a", "c-10x", "c-team", "c-1x", "or-api"]);
+    }
+
+    fn usage(acct: &str, plugin: &str, used: f64, resets_in_hours: i64) -> (String, AccountLimitsReport) {
+        let mut report = make_limits(acct, plugin, "max_20x", BillingModel::Subscription);
+        let mut week = omni_protocol::QuotaMeter::new(
+            "7d", "7-day window", omni_protocol::QuotaKind::RollingWindow, now_iso(),
+        );
+        week.window_secs = Some(604_800);
+        week.used_ratio = Some(used / 100.0);
+        week.reset_at = Some((chrono::Utc::now() + chrono::Duration::hours(resets_in_hours)).to_rfc3339());
+        report.meters = vec![week];
+        (acct.to_owned(), report)
+    }
+
+    /// Two Claude accounts and two Codex accounts, resolved with `cfg` for `sessions` new sessions.
+    fn first_accounts(
+        cfg: &RoutingConfig,
+        limits: &HashMap<String, AccountLimitsReport>,
+        live: &LiveState,
+        sessions: usize,
+    ) -> Vec<String> {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = RoutingStore::open(OmniPaths::new(tmp.path()));
+        let models = switching_models();
+        let known = models.iter().map(|m| m.account_id.clone()).collect();
+        (0..sessions)
+            .map(|_| {
+                resolve_route(
+                    &["claude/opus".into()], None, None, &models, &known, limits, live, cfg, &store, true,
+                )
+                .selected
+                .unwrap()
+                .account_id
+            })
+            .collect()
+    }
+
+    fn switching_models() -> Vec<AccountModelEntry> {
+        vec![
+            make_entry("claude-1", "claude-code", "claude-opus-5-5", "Opus", Some("anthropic"), true),
+            make_entry("claude-2", "claude-code", "claude-opus-5-5", "Opus", Some("anthropic"), true),
+            make_entry("codex-1", "codex", "gpt-6.3-astra", "Astra", Some("openai"), true),
+            make_entry("codex-2", "codex", "gpt-6.3-astra", "Astra", Some("openai"), true),
+        ]
+    }
+
+    #[test]
+    fn each_builtin_algorithm_picks_its_own_account() {
+        let mut cfg = default_routing_config();
+        assert_eq!(cfg.switch_algorithm, "round_robin");
+        let limits = HashMap::from([usage("claude-1", "claude-code", 60.0, 2), usage("claude-2", "claude-code", 10.0, 90)]);
+        let mut live = LiveState::default();
+        live.running.insert("claude-1".into(), 1);
+
+        assert_eq!(first_accounts(&cfg, &limits, &live, 4), ["claude-1", "claude-2", "claude-1", "claude-2"]);
+        for (algorithm, expected) in [
+            ("most_left", "claude-2"),
+            ("drain_first", "claude-1"),
+            ("reset_soonest", "claude-1"),
+            ("least_busy", "claude-2"),
+        ] {
+            cfg.switch_algorithm = algorithm.into();
+            assert_eq!(first_accounts(&cfg, &limits, &live, 3), [expected; 3], "{algorithm}");
+        }
+
+        cfg.switch_algorithm = "weighted".into();
+        cfg.switch_algorithms.get_mut("weighted").unwrap().weights = BTreeMap::from([("claude-2".into(), 2)]);
+        assert_eq!(first_accounts(&cfg, &limits, &live, 3), ["claude-2", "claude-1", "claude-2"]);
+
+        // Weight 0 is a backup even in a better plan tier.
+        cfg.switch_algorithms.get_mut("weighted").unwrap().weights = BTreeMap::from([("claude-1".into(), 0)]);
+        cfg.account_tier_overrides.insert("claude-2".into(), PlanTier::Plan1x);
+        assert_eq!(first_accounts(&cfg, &limits, &live, 2), ["claude-2", "claude-2"]);
+        cfg.account_tier_overrides.clear();
+
+        // An account that reports no usage is not assumed to be unused.
+        cfg.switch_algorithm = "most_left".into();
+        let only_first = HashMap::from([usage("claude-1", "claude-code", 60.0, 2)]);
+        assert_eq!(first_accounts(&cfg, &only_first, &live, 2), ["claude-1", "claude-1"]);
+
+        // A family's own choice beats the default.
+        cfg.families.get_mut("claude").unwrap().switch_algorithm = Some("drain_first".into());
+        assert_eq!(first_accounts(&cfg, &limits, &live, 2), ["claude-1", "claude-1"]);
+    }
+
+    #[test]
+    fn switch_point_and_account_order_move_new_sessions_across_tiers() {
+        let mut cfg = default_routing_config();
+        cfg.switch_algorithm = "drain_first".into();
+        cfg.account_tier_overrides.insert("claude-2".into(), PlanTier::Plan1x);
+        let live = LiveState::default();
+        let at = |used| HashMap::from([usage("claude-1", "claude-code", used, 5), usage("claude-2", "claude-code", 0.0, 5)]);
+        assert_eq!(first_accounts(&cfg, &at(89.0), &live, 1), ["claude-1"]);
+        assert_eq!(first_accounts(&cfg, &at(90.0), &live, 1), ["claude-2"]);
+
+        cfg.switch_algorithms.get_mut("drain_first").unwrap().account_order = vec!["claude-2".into()];
+        assert_eq!(first_accounts(&cfg, &at(0.0), &live, 1), ["claude-2"]);
+
+        // Tiers normally come first. `across_tiers` lets the 1x account take its turn.
+        cfg.switch_algorithm = "round_robin".into();
+        assert_eq!(first_accounts(&cfg, &at(0.0), &live, 2), ["claude-1", "claude-1"]);
+        cfg.switch_algorithms.get_mut("round_robin").unwrap().across_tiers = true;
+        assert_eq!(first_accounts(&cfg, &at(0.0), &live, 2), ["claude-1", "claude-2"]);
+    }
+
+    #[test]
+    fn custom_rules_cross_providers_chain_and_never_loop() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = RoutingStore::open(OmniPaths::new(tmp.path()));
+        let models = switching_models();
+        let known: HashSet<String> = models.iter().map(|m| m.account_id.clone()).collect();
+        let rule = |account: &str, used_percent, to: &str| omni_protocol::SwitchRule {
+            id: format!("{account}-{to}"),
+            enabled: true,
+            account: account.into(),
+            used_percent,
+            window_secs: None,
+            to: to.into(),
+        };
+        let mut cfg = default_routing_config();
+        let mut mine = omni_protocol::SwitchAlgorithm::builtin(SwitchStrategy::DrainFirst);
+        mine.switch_at_percent = 100;
+        mine.rules = vec![rule("claude-1", 20, "codex-2")];
+        cfg.switch_algorithms.insert("mine".into(), mine);
+        cfg.switch_algorithm = "mine".into();
+        let route = |cfg: &RoutingConfig, claude: f64, codex: f64, spent: Option<&str>| {
+            // The second Claude account is nearly full, so moving there would be a mistake.
+            let limits = HashMap::from([
+                usage("claude-1", "claude-code", claude, 5),
+                usage("claude-2", "claude-code", 95.0, 5),
+                usage("codex-2", "codex", codex, 5),
+            ]);
+            let live = LiveState { spent: spent.map(Into::into), ..Default::default() };
+            resolve_route(
+                &["claude/opus/latest/high".into()], None, None, &models, &known, &limits, &live, cfg, &store, false,
+            )
+        };
+        let order = |r: &RouteResolution| r.candidates.iter().map(|c| c.account_id.clone()).collect::<Vec<_>>();
+
+        assert_eq!(order(&route(&cfg, 19.0, 0.0, None)), ["claude-1", "claude-2"]);
+        let moved = route(&cfg, 20.0, 0.0, None);
+        assert_eq!(order(&moved), ["codex-2", "claude-2", "claude-1"]);
+        let selected = moved.selected.unwrap();
+        assert_eq!(selected.spec, "codex-2/gpt-6.3-astra");
+        assert_eq!(selected.effort.as_deref(), Some("high"), "the session keeps its effort");
+        assert_eq!(selected.switch_reason.as_deref(), Some("claude-1 is at 20% (your rule: 20%)"));
+        // A provider refusing for its limit counts as used up, whatever the last reading said.
+        assert_eq!(order(&route(&cfg, 5.0, 0.0, Some("claude-1/claude-opus-5-5")))[0], "codex-2");
+        // A rule whose destination has run out does nothing.
+        assert_eq!(order(&route(&cfg, 50.0, 100.0, None)), ["claude-1", "claude-2", "codex-2"]);
+        cfg.switch_algorithms.get_mut("mine").unwrap().switch_at_percent = 90;
+        assert_eq!(order(&route(&cfg, 25.0, 100.0, None)), ["claude-1", "claude-2", "codex-2"]);
+        cfg.switch_algorithms.get_mut("mine").unwrap().switch_at_percent = 100;
+
+        // Rules chain, and two that point at each other leave the session where it is.
+        let rules = &mut cfg.switch_algorithms.get_mut("mine").unwrap().rules;
+        rules.push(rule("codex-2", 50, "codex-1/gpt-6.3-astra"));
+        // The Codex rule lives in the same algorithm, which is the default for both families.
+        assert_eq!(order(&route(&cfg, 30.0, 60.0, None))[0], "codex-1");
+        cfg.switch_algorithms.get_mut("mine").unwrap().rules[1].to = "claude-1".into();
+        assert_eq!(order(&route(&cfg, 30.0, 60.0, None))[0], "claude-1");
+        // The Codex account's own rule leads nowhere, so that account still takes the session.
+        cfg.switch_algorithms.get_mut("mine").unwrap().rules[1].to = "gone".into();
+        assert_eq!(order(&route(&cfg, 30.0, 60.0, None))[0], "codex-2");
+
+        // A deleted destination is reported and ignored.
+        cfg.switch_algorithms.get_mut("mine").unwrap().rules[0].to = "gone".into();
+        let missing = route(&cfg, 30.0, 0.0, None);
+        assert_eq!(order(&missing), ["claude-1", "claude-2"]);
+        assert!(missing.steps.iter().any(|s| s.note.as_deref().is_some_and(|n| n.contains("no available model"))));
+    }
+
+    #[test]
+    fn rules_keep_the_exact_model_and_can_change_only_the_model() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = RoutingStore::open(OmniPaths::new(tmp.path()));
+        let claude = |acct: &str, id: &str, name: &str| make_entry(acct, "claude-code", id, name, Some("anthropic"), true);
+        let models = vec![
+            claude("claude-1", "opus", "Opus 5.5"),
+            claude("claude-1", "opus[1m]", "Opus 5.5 (1M)"),
+            claude("claude-1", "haiku", "Haiku 4.5"),
+            claude("claude-1", "sonnet", "Sonnet 5"),
+            claude("claude-2", "haiku", "Haiku 4.5"),
+            claude("claude-2", "opus", "Opus 5.5"),
+            claude("claude-2", "opus[1m]", "Opus 5.5 (1M)"),
+            make_entry("codex-2", "codex", "gpt-6.3-astra", "Astra", Some("openai"), true),
+        ];
+        let known: HashSet<String> = models.iter().map(|m| m.account_id.clone()).collect();
+        let limits = HashMap::from([usage("claude-1", "claude-code", 60.0, 5)]);
+        let mut cfg = default_routing_config();
+        let mut route = |to: &str, query: &str, fallbacks: &[&str]| {
+            cfg.switch_algorithms.get_mut("round_robin").unwrap().rules = vec![omni_protocol::SwitchRule {
+                id: "r".into(),
+                enabled: true,
+                account: "claude-1".into(),
+                used_percent: 20,
+                window_secs: None,
+                to: to.into(),
+            }];
+            cfg.families.get_mut("claude").unwrap().fallback_models = fallbacks.iter().map(|f| f.to_string()).collect();
+            resolve_route(
+                &[query.into()], None, None, &models, &known, &limits, &LiveState::default(), &cfg, &store, false,
+            )
+            .selected
+            .unwrap()
+            .spec
+        };
+        // A long conversation must not lose its 1M context window on the way.
+        assert_eq!(route("claude-2", "claude-1/opus[1m]", &[]), "claude-2/opus[1m]");
+        // Same account, cheaper model. Once there, the session stays there.
+        assert_eq!(route("claude-1/haiku", "claude-1/opus", &[]), "claude-1/haiku");
+        assert_eq!(route("claude-1/haiku", "claude-1/haiku", &[]), "claude-1/haiku");
+        assert_eq!(route("claude/sonnet", "claude-1/opus", &[]), "claude-1/sonnet");
+        assert_eq!(route("claude/sonnet", "claude-1/sonnet", &[]), "claude-1/sonnet");
+        // Another account that has the model goes first, since the rule is about leaving this one.
+        assert_eq!(route("claude/opus", "claude-1/opus", &[]), "claude-2/opus");
+        // The family's own fallback list does not redirect a rule that names an account.
+        assert_eq!(route("codex-2", "claude-1/opus", &["claude-2/opus"]), "codex-2/gpt-6.3-astra");
+    }
+
+    #[test]
+    fn switching_config_upgrades_validates_and_reloads_from_disk() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = OmniPaths::new(tmp.path());
+        // An older file has no switching settings and may have rotation turned off.
+        let mut old = serde_json::to_value(default_routing_config()).unwrap();
+        for key in ["switchAlgorithm", "switchAlgorithms"] {
+            old.as_object_mut().unwrap().remove(key);
+        }
+        old["families"]["gpt"]["roundRobinSameTier"] = false.into();
+        old["families"]["claude"]["roundRobinSameTier"] = true.into();
+        paths.ensure_layout().unwrap();
+        std::fs::write(paths.routing_file(), old.to_string()).unwrap();
+
+        let store = RoutingStore::open(paths.clone());
+        let cfg = store.get_config();
+        assert_eq!(cfg.switch_algorithm, "round_robin");
+        assert_eq!(cfg.switch_algorithms.len(), 6);
+        assert_eq!(cfg.switch_algorithm_for(Some("gpt")).strategy, SwitchStrategy::DrainFirst);
+        assert_eq!(cfg.switch_algorithm_for(Some("claude")).strategy, SwitchStrategy::RoundRobin);
+
+        let mut bad = cfg.clone();
+        bad.switch_algorithm = "typo".into();
+        assert!(store.update_config(bad).unwrap_err().contains("typo"));
+        let mut bad = cfg.clone();
+        bad.switch_algorithms.get_mut("weighted").unwrap().switch_at_percent = 0;
+        assert!(store.update_config(bad).is_err());
+
+        let mut bad = cfg.clone();
+        bad.switch_algorithms.get_mut("weighted").unwrap().rules.push(omni_protocol::SwitchRule {
+            id: "r".into(),
+            enabled: true,
+            account: "claude-1".into(),
+            used_percent: 20,
+            window_secs: None,
+            to: "claude-1".into(),
+        });
+        assert!(store.update_config(bad).unwrap_err().contains("itself"));
+
+        // Another process (the CLI) saves: this store sees it without a restart.
+        let cli = RoutingStore::open(paths.clone());
+        let mut next = cli.get_config();
+        next.switch_algorithm = "most_left".into();
+        cli.update_config(next).unwrap();
+        assert_eq!(store.get_config().switch_algorithm, "most_left");
+        // A half-written or broken file never replaces the working config.
+        std::fs::write(paths.routing_file(), "{").unwrap();
+        assert_eq!(store.get_config().switch_algorithm, "most_left");
     }
 
     #[test]
@@ -2290,6 +2761,7 @@ mod tests {
             &models,
             &known,
             &limits,
+            &LiveState::default(),
             &cfg,
             &store,
             false,
@@ -2310,6 +2782,7 @@ mod tests {
             &models,
             &known,
             &limits,
+            &LiveState::default(),
             &cfg,
             &store,
             false,
@@ -2344,6 +2817,7 @@ mod tests {
             &models,
             &known,
             &HashMap::new(),
+            &LiveState::default(),
             &cfg,
             &store,
             false,
@@ -2359,6 +2833,7 @@ mod tests {
             &models,
             &known,
             &HashMap::new(),
+            &LiveState::default(),
             &cfg,
             &store,
             false,
@@ -2453,6 +2928,7 @@ mod tests {
             &models,
             &HashSet::from(["work".to_owned()]),
             &HashMap::new(),
+            &LiveState::default(),
             &cfg,
             &store,
             false,
@@ -2489,6 +2965,7 @@ mod tests {
             &models,
             &known,
             &limits,
+            &LiveState::default(),
             &cfg,
             &store,
             false,
@@ -2497,7 +2974,7 @@ mod tests {
         assert_eq!(res.selected.unwrap().account_id, "c-healthy");
         let chain = resolve_route(
             &["c-exhausted/claude-opus-5-5".into(), "c-healthy/claude-sonnet-5-5".into()],
-            None, None, &models, &known, &limits, &cfg, &store, false,
+            None, None, &models, &known, &limits, &LiveState::default(), &cfg, &store, false,
         );
         assert_eq!(chain.selected.unwrap().account_id, "c-healthy");
         assert_eq!(chain.candidates.last().unwrap().account_id, "c-exhausted");
@@ -2553,6 +3030,7 @@ mod tests {
             &models,
             &known,
             &limits,
+            &LiveState::default(),
             &cfg,
             &store,
             true,
@@ -2574,8 +3052,8 @@ mod tests {
             "alice-agy".into(),
             make_limits("alice-agy", "antigravity", "ultra", BillingModel::Subscription),
         );
-        let r1 = resolve_route(&["claude/opus/latest/high".into()], None, None, &models, &known, &limits, &cfg, &store, true);
-        let r2 = resolve_route(&["claude/opus/latest/high".into()], None, None, &models, &known, &limits, &cfg, &store, true);
+        let r1 = resolve_route(&["claude/opus/latest/high".into()], None, None, &models, &known, &limits, &LiveState::default(), &cfg, &store, true);
+        let r2 = resolve_route(&["claude/opus/latest/high".into()], None, None, &models, &known, &limits, &LiveState::default(), &cfg, &store, true);
         assert_ne!(
             r1.selected.as_ref().unwrap().account_id,
             r2.selected.as_ref().unwrap().account_id,
