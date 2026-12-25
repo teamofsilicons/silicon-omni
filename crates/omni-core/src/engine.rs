@@ -32,6 +32,13 @@ use crate::trace::{RequestTrace, TraceStore};
 /// Default idle duration (no connected clients & no running turns) before entering Sleep mode.
 pub const DEFAULT_SLEEP_AFTER_SECS: u64 = 600;
 const ACTIVE_PLUGIN_PING_INTERVAL: Duration = Duration::from_secs(45);
+/// An idle agent process holds 100-350 MB and starts again in well under a second, so it is let go
+/// soon after its turn. `OMNI_WARM_IDLE_SECS` changes how soon.
+const DEFAULT_WARM_IDLE_SECS: u64 = 60;
+/// How long an agent process stays when something it started is still running.
+const MAX_WARM_IDLE: Duration = Duration::from_secs(15 * 60);
+/// Plugin helpers are small, and one may be fetching an update, so they stay longer.
+const PLUGIN_IDLE: Duration = Duration::from_secs(5 * 60);
 
 /// Power state of the independent background Omni daemon.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -231,11 +238,14 @@ impl OmniEngine {
         // - While Sleeping: performs ZERO provider IPC or ping-pong until a client wakes Omni.
         if tokio::runtime::Handle::try_current().is_ok() {
             let weak = Arc::downgrade(&engine);
+            let warm_idle = std::env::var("OMNI_WARM_IDLE_SECS")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .map_or(Duration::from_secs(DEFAULT_WARM_IDLE_SECS), Duration::from_secs);
             let tick_every = sleep_after
                 .min(Duration::from_secs(15))
                 .max(Duration::from_millis(200));
             tokio::spawn(async move {
-                const IDLE_TTL: Duration = Duration::from_secs(15 * 60);
                 const MAX_WARM_HARNESSES: usize = 6;
                 let mut ticker = tokio::time::interval(tick_every);
                 ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -276,11 +286,17 @@ impl OmniEngine {
 
                     let mut reaped = 0usize;
                     for c in &conductors {
-                        reaped += c.reap_idle_harnesses(IDLE_TTL).await;
+                        reaped += c.reap_idle_harnesses(warm_idle, MAX_WARM_IDLE).await;
                     }
                     reaped += eng.enforce_warm_cap(MAX_WARM_HARNESSES, None).await;
                     if reaped > 0 {
                         tracing::info!(reaped, "reaped idle/LRU warm southbound harnesses");
+                    }
+
+                    // A client that stays connected keeps Omni from sleeping, so idle plugin helpers
+                    // are let go here. A running turn may need its plugin's state to steer.
+                    if busy_sessions == 0 && !eng.has_pending_auth() {
+                        eng.plugins.reap_idle(PLUGIN_IDLE).await;
                     }
 
                     // Active-only plugin ping-pong heartbeat (keeps warm plugin control helpers ready
@@ -1663,18 +1679,28 @@ impl OmniEngine {
     }
 
     pub async fn load_session(&self, session_id: &str) -> Result<Arc<SessionConductor>, String> {
-        if let Some(existing) = self.conductors.lock().await.get(session_id) {
+        // Held while loading, so that two requests cannot open the same session twice.
+        let mut open = self.conductors.lock().await;
+        if let Some(existing) = open.get(session_id) {
             return Ok(Arc::clone(existing));
         }
         let meta = self
             .store
-            .load_meta(session_id)
+            .open_session(session_id)
             .map_err(|e| e.to_string())?;
-        Ok(self.register_conductor(meta).await)
+        let conductor = self.build_conductor(meta).await;
+        open.insert(session_id.to_owned(), Arc::clone(&conductor));
+        Ok(conductor)
     }
 
     async fn register_conductor(&self, meta: SessionMeta) -> Arc<SessionConductor> {
         let sid = meta.session_id.clone();
+        let conductor = self.build_conductor(meta).await;
+        self.conductors.lock().await.insert(sid, Arc::clone(&conductor));
+        conductor
+    }
+
+    async fn build_conductor(&self, meta: SessionMeta) -> Arc<SessionConductor> {
         let conductor = SessionConductor::new(
             meta,
             self.store.clone(),
@@ -1718,7 +1744,8 @@ impl OmniEngine {
             });
             conductor.set_route_resolver(Some(resolver)).await;
         }
-        // Forward both live ACP stream chunks and committed canonical events to the dashboard WS.
+        // Forward both live ACP stream chunks and committed canonical events to the dashboard WS,
+        // if one is listening.
         let mut rx = conductor.subscribe();
         let dash_tx = self.dashboard_tx.clone();
         tokio::spawn(async move {
@@ -1728,20 +1755,15 @@ impl OmniEngine {
                     Err(broadcast::error::RecvError::Lagged(_)) => continue,
                     Err(broadcast::error::RecvError::Closed) => break,
                 };
-                match msg {
-                    SessionBroadcast::CanonicalEvent(event) => {
-                        let _ = dash_tx.send(DashboardEvent::SessionEvent { event });
-                    }
-                    SessionBroadcast::AcpUpdate(update) => {
-                        let _ = dash_tx.send(DashboardEvent::AcpStreamUpdate { update });
-                    }
+                if dash_tx.receiver_count() == 0 {
+                    continue;
                 }
+                let _ = dash_tx.send(match msg.as_ref().clone() {
+                    SessionBroadcast::CanonicalEvent(event) => DashboardEvent::SessionEvent { event },
+                    SessionBroadcast::AcpUpdate(update) => DashboardEvent::AcpStreamUpdate { update },
+                });
             }
         });
-        self.conductors
-            .lock()
-            .await
-            .insert(sid, Arc::clone(&conductor));
         conductor
     }
 

@@ -1,5 +1,5 @@
 import { listPlugins, summary } from "@/lib/plugin-store"
-import { errorResponse, json, optionalAccount } from "@/lib/store-auth"
+import { errorResponse, listing, optionalAccount } from "@/lib/store-auth"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -8,8 +8,9 @@ export const dynamic = "force-dynamic"
 export async function GET(request: Request): Promise<Response> {
   try {
     const query = new URL(request.url).searchParams.get("q") || ""
-    const { plugins, ranking, weak, degraded } = await listPlugins(query, await optionalAccount(request))
-    return json({ plugins: plugins.map(summary), ranking, weak, degraded })
+    const viewer = await optionalAccount(request)
+    const { plugins, ranking, weak, degraded } = await listPlugins(query, viewer)
+    return listing({ plugins: plugins.map(summary), ranking, weak, degraded }, viewer)
   } catch (error) {
     return errorResponse(error)
   }

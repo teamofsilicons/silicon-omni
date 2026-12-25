@@ -26,7 +26,7 @@ use tokio::sync::{Mutex, Notify, RwLock, broadcast, mpsc};
 use crate::acp_client::{AcpClient, AcpClientError, PermissionCallback};
 use crate::plugin_client::PluginClientPool;
 use crate::registry::{LoadedPlugin, Registry};
-use crate::store::{SessionStore, now_iso};
+use crate::store::{SessionStore, StoreError, now_iso};
 use crate::trace::{RequestTrace, TraceStore};
 use crate::transform;
 
@@ -205,7 +205,8 @@ pub struct SessionConductor {
     registry: Registry,
     plugins: PluginClientPool,
     traces: TraceStore,
-    tx: broadcast::Sender<SessionBroadcast>,
+    /// Shared, because the channel keeps room for 1024 of them in every open session.
+    tx: broadcast::Sender<Arc<SessionBroadcast>>,
     permission_forwarder: RwLock<Option<PermissionCallback>>,
     route_resolver: RwLock<Option<RouteResolverFn>>,
     /// Targets that failed recently and when to try them in their usual place again
@@ -276,7 +277,7 @@ impl SessionConductor {
         Ok(updated)
     }
 
-    pub fn subscribe(&self) -> broadcast::Receiver<SessionBroadcast> {
+    pub fn subscribe(&self) -> broadcast::Receiver<Arc<SessionBroadcast>> {
         self.tx.subscribe()
     }
 
@@ -381,9 +382,10 @@ impl SessionConductor {
 
     /// Evict and shut down one warm harness on this session if not currently busy.
     pub async fn evict_warm_harness(&self, account_id: &str) -> bool {
-        if self.is_busy().await {
+        // Held so that no turn starts on the harness while it is being shut down.
+        let Ok(_guard) = self.turn_lock.try_lock() else {
             return false;
-        }
+        };
         let removed = self.warm.lock().await.remove(account_id);
         if let Some(h) = removed {
             h.client.shutdown().await;
@@ -393,28 +395,29 @@ impl SessionConductor {
         }
     }
 
-    /// Reap warm harnesses that have been idle longer than `max_idle` (skipped while busy).
-    pub async fn reap_idle_harnesses(&self, max_idle: Duration) -> usize {
-        if self.is_busy().await {
+    /// Shut down warm harnesses that have been idle for `idle`, or for `max_idle` if they still
+    /// have work running in the background, such as a dev server (skipped while busy).
+    pub async fn reap_idle_harnesses(&self, idle: Duration, max_idle: Duration) -> usize {
+        let Ok(_guard) = self.turn_lock.try_lock() else {
             return 0;
-        }
-        let evicted: Vec<WarmHarness> = {
-            let mut warm = self.warm.lock().await;
-            let stale_keys: Vec<String> = warm
-                .iter()
-                .filter(|(_, h)| !h.client.is_alive() || h.last_used.elapsed() >= max_idle)
-                .map(|(k, _)| k.clone())
-                .collect();
-            stale_keys
-                .into_iter()
-                .filter_map(|k| warm.remove(&k))
-                .collect()
         };
-        let count = evicted.len();
-        for h in evicted {
-            h.client.shutdown().await;
+        let mut warm = self.warm.lock().await;
+        let mut stale = Vec::new();
+        for (account_id, h) in warm.iter() {
+            let unused = h.last_used.elapsed();
+            if !h.client.is_alive()
+                || unused >= max_idle
+                || (unused >= idle && !h.client.has_background_work().await)
+            {
+                stale.push(account_id.clone());
+            }
         }
-        count
+        for account_id in &stale {
+            if let Some(h) = warm.remove(account_id) {
+                h.client.shutdown().await;
+            }
+        }
+        stale.len()
     }
 
     /// Pre-warm the southbound ACP harness for the session's active target before the user sends a prompt.
@@ -545,7 +548,7 @@ impl SessionConductor {
         )
         .with_origin(&target.account_id, &account.plugin_id, &target.model);
         let _ = self.store.append_event(&ev);
-        let _ = self.tx.send(SessionBroadcast::CanonicalEvent(ev));
+        let _ = self.tx.send(Arc::new(SessionBroadcast::CanonicalEvent(ev)));
         Ok(meta.clone())
     }
 
@@ -626,7 +629,7 @@ impl SessionConductor {
         )
         .with_origin(&target.account_id, plugin_id, &target.model);
         let _ = self.store.append_event(&ev);
-        let _ = self.tx.send(SessionBroadcast::CanonicalEvent(ev));
+        let _ = self.tx.send(Arc::new(SessionBroadcast::CanonicalEvent(ev)));
         Ok(())
     }
 
@@ -832,7 +835,7 @@ impl SessionConductor {
         drop(warm);
 
         if let Some(ev) = ev_opt {
-            let _ = self.tx.send(SessionBroadcast::CanonicalEvent(ev));
+            let _ = self.tx.send(Arc::new(SessionBroadcast::CanonicalEvent(ev)));
         }
         Ok(snapshot)
     }
@@ -929,7 +932,7 @@ impl SessionConductor {
                                 true,
                             )
                             .await?;
-                        let _ = self.tx.send(SessionBroadcast::CanonicalEvent(ev));
+                        let _ = self.tx.send(Arc::new(SessionBroadcast::CanonicalEvent(ev)));
                         return Ok(SessionPromptResult {
                             stop_reason: "end_turn".into(),
                             usage: None,
@@ -996,7 +999,7 @@ impl SessionConductor {
             turn
         };
         let primary_account = self.registry.get_account(&primary_target.account_id).ok();
-        let user = self.commit_event_for_turn(
+        let user = self.commit_user_event(
             turn_id,
             EventPayload::User {
                 message_id: uuid::Uuid::new_v4().to_string(),
@@ -1004,10 +1007,9 @@ impl SessionConductor {
                 injected: false,
             },
             primary_account.as_ref().map(|a| (a.id.as_str(), a.plugin_id.as_str(), primary_target.model.as_str())),
-            false,
         ).await?;
         let user_seq = user.seq;
-        let _ = self.tx.send(SessionBroadcast::CanonicalEvent(user));
+        let _ = self.tx.send(Arc::new(SessionBroadcast::CanonicalEvent(user)));
 
         let mut route = TurnRoute {
             selectors: route_chain,
@@ -1362,7 +1364,7 @@ impl SessionConductor {
                     }
 
                     // Forward live streaming update to northbound ACP clients & dashboard immediately.
-                    let _ = tx_stream.send(SessionBroadcast::AcpUpdate(notif));
+                    let _ = tx_stream.send(Arc::new(SessionBroadcast::AcpUpdate(notif)));
                 }
 
                 flush_thought(&mut thought_seen, &mut thought_buf, &mut collected);
@@ -1437,7 +1439,7 @@ impl SessionConductor {
                         )
                         .await?;
                     for ev in committed {
-                        let _ = self.tx.send(SessionBroadcast::CanonicalEvent(ev));
+                        let _ = self.tx.send(Arc::new(SessionBroadcast::CanonicalEvent(ev)));
                     }
 
                     let status_str = if was_preempted || stop_reason == TurnStopReason::Cancelled {
@@ -1492,7 +1494,7 @@ impl SessionConductor {
                             Some((&account.id, &plugin.manifest.id, &target.model)),
                             false,
                         ).await?;
-                        let _ = self.tx.send(SessionBroadcast::CanonicalEvent(event));
+                        let _ = self.tx.send(Arc::new(SessionBroadcast::CanonicalEvent(event)));
                         route.attempted.remove(&target_key);
                         route.candidates.push_front(target);
                         continue;
@@ -1527,7 +1529,7 @@ impl SessionConductor {
             None,
             false,
         ).await?;
-        let _ = self.tx.send(SessionBroadcast::CanonicalEvent(event));
+        let _ = self.tx.send(Arc::new(SessionBroadcast::CanonicalEvent(event)));
         Ok(cancelled_result())
     }
 
@@ -1597,7 +1599,7 @@ impl SessionConductor {
             turn, progress, Some((&target.account_id, &plugin_id, &target.model)), false, None,
         ).await?;
         for event in events {
-            let _ = self.tx.send(SessionBroadcast::CanonicalEvent(event));
+            let _ = self.tx.send(Arc::new(SessionBroadcast::CanonicalEvent(event)));
         }
         if cancelled {
             route.candidates.clear();
@@ -1801,7 +1803,7 @@ impl SessionConductor {
                             false,
                         )
                         .await?;
-                    let _ = self.tx.send(SessionBroadcast::CanonicalEvent(ev));
+                    let _ = self.tx.send(Arc::new(SessionBroadcast::CanonicalEvent(ev)));
                     return Ok((None, Some(native_session_id), true));
                 }
                 Ok(SeedSessionResult::Preamble { custom_preamble }) => {
@@ -1833,7 +1835,7 @@ impl SessionConductor {
                 false,
             )
             .await?;
-        let _ = self.tx.send(SessionBroadcast::CanonicalEvent(ev));
+        let _ = self.tx.send(Arc::new(SessionBroadcast::CanonicalEvent(ev)));
 
         Ok((Some(preamble), existing_native, false))
     }
@@ -1997,7 +1999,7 @@ impl SessionConductor {
                     false,
                 )
                 .await?;
-            let _ = self.tx.send(SessionBroadcast::CanonicalEvent(ev));
+            let _ = self.tx.send(Arc::new(SessionBroadcast::CanonicalEvent(ev)));
         }
 
         let forwarder = self.permission_forwarder.read().await.clone();
@@ -2078,10 +2080,9 @@ impl SessionConductor {
                 entry.told_system_prompt = None;
             }
             entry.updated_at = now_iso();
-            meta.updated_at = now_iso();
-            self.store.save_meta(&meta).map_err(|e| e.to_string())?;
         }
 
+        // Saves the binding too.
         let ev = self
             .commit_event(
                 EventPayload::Meta {
@@ -2097,7 +2098,7 @@ impl SessionConductor {
                 false,
             )
             .await?;
-        let _ = self.tx.send(SessionBroadcast::CanonicalEvent(ev));
+        let _ = self.tx.send(Arc::new(SessionBroadcast::CanonicalEvent(ev)));
 
         self.warm.lock().await.insert(
             account_id.to_owned(),
@@ -2138,11 +2139,43 @@ impl SessionConductor {
         origin: Option<(&str, &str, &str)>,
         mark_originated: bool,
     ) -> Result<Event, String> {
+        let mut events = self
+            .commit_events_batch_for_turn(turn, vec![payload], origin, mark_originated, None)
+            .await?;
+        Ok(events.remove(0))
+    }
+
+    /// Record the message that starts a turn. The turn does not wait for the disk: whatever ends
+    /// it syncs the same log and saves the metadata, and `open_session` recovers both from the log.
+    async fn commit_user_event(
+        &self,
+        turn: u64,
+        payload: EventPayload,
+        origin: Option<(&str, &str, &str)>,
+    ) -> Result<Event, String> {
         let mut meta = self.meta.lock().await;
+        let ev = self.next_event(&mut meta, turn, payload, origin, false);
+        let file = self.store.write_events(std::slice::from_ref(&ev)).map_err(|e| e.to_string())?;
+        self.store.note_meta(&meta);
+        tokio::task::spawn_blocking(move || {
+            if let Some(Err(err)) = file.map(|f| f.sync_data()) {
+                tracing::warn!("could not sync a session log: {err}");
+            }
+        });
+        Ok(ev)
+    }
+
+    fn next_event(
+        &self,
+        meta: &mut SessionMeta,
+        turn: u64,
+        payload: EventPayload,
+        origin: Option<(&str, &str, &str)>,
+        mark_originated: bool,
+    ) -> Event {
         let seq = meta.next_seq;
         meta.next_seq += 1;
         meta.updated_at = now_iso();
-
         let mut ev = Event::new(seq, turn, self.session_id(), payload);
         if let Some((acct, plug, model)) = origin {
             ev.account_id = Some(acct.to_owned());
@@ -2156,10 +2189,7 @@ impl SessionConductor {
                 binding.record_originated(seq);
             }
         }
-
-        self.store.append_event(&ev).map_err(|e| e.to_string())?;
-        self.store.save_meta(&meta).map_err(|e| e.to_string())?;
-        Ok(ev)
+        ev
     }
 
     /// Commit multiple canonical events for a turn in a single batched `fdatasync` + single `save_meta`.
@@ -2172,43 +2202,29 @@ impl SessionConductor {
         advance_watermark_account: Option<&str>,
     ) -> Result<Vec<Event>, String> {
         let mut meta = self.meta.lock().await;
-        let now = now_iso();
-        meta.updated_at = now.clone();
-        let mut events = Vec::with_capacity(payloads.len());
-
-        let sid = self.session_id();
-        for payload in payloads {
-            let seq = meta.next_seq;
-            meta.next_seq += 1;
-            let mut ev = Event::new(seq, turn, &sid, payload);
-            if let Some((acct, plug, model)) = origin {
-                ev.account_id = Some(acct.to_owned());
-                ev.plugin_id = Some(plug.to_owned());
-                if !model.is_empty() {
-                    ev.model = Some(model.to_owned());
-                }
-                if mark_originated
-                    && let Some(binding) = meta.bindings.get_mut(acct)
-                {
-                    binding.record_originated(seq);
-                }
-            }
-            events.push(ev);
-        }
+        let events: Vec<Event> = payloads
+            .into_iter()
+            .map(|payload| self.next_event(&mut meta, turn, payload, origin, mark_originated))
+            .collect();
 
         if let Some(acct_id) = advance_watermark_account {
             let latest = meta.next_seq.saturating_sub(1);
             if let Some(binding) = meta.bindings.get_mut(acct_id) {
                 binding.synced_seq = latest;
-                binding.updated_at = now;
+                binding.updated_at = now_iso();
             }
         }
 
-        self.store
-            .append_events_batch(&events)
-            .map_err(|e| e.to_string())?;
-        self.store.save_meta(&meta).map_err(|e| e.to_string())?;
-        Ok(events)
+        // Off the async threads: waiting for the disk here would hold up every other session.
+        let (store, saved) = (self.store.clone(), meta.clone());
+        tokio::task::spawn_blocking(move || {
+            store.append_events_batch(&events)?;
+            store.save_meta(&saved)?;
+            Ok::<_, StoreError>(events)
+        })
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
     }
 
     /// Replay canonical history as ACP `session/update` notifications (used by `session/load`).

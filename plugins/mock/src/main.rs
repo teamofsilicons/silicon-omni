@@ -811,6 +811,24 @@ async fn handle_acp_request(
                 return RpcResponse::ok(req.id, json!({ "stopReason": "rate_limited" }));
             }
 
+            // `stream:<n>` sends n small chunks (scripts/bench.py).
+            if let Some(count) = prompt_text.trim().strip_prefix("stream:").and_then(|n| n.parse::<u32>().ok()) {
+                for _ in 0..count {
+                    send_update(AcpSessionUpdate::AgentMessageChunk {
+                        content: AcpContentBlock::Text { text: "a few words ".into() },
+                    });
+                }
+                state.lock().await.cancels.remove(&p.session_id);
+                return RpcResponse::ok(req.id, json!({ "stopReason": "end_turn" }));
+            }
+
+            // Leave commands running after the turn, like a dev server an agent started.
+            if prompt_text.trim() == "background" {
+                for _ in 0..2 {
+                    let _ = tokio::process::Command::new("sleep").arg("20").spawn();
+                }
+            }
+
             // Simulate slow streaming turn when prompt asks for "slow" so cancel/inject can be tested.
             if prompt_text.to_lowercase().contains("slow") {
                 send_update(AcpSessionUpdate::AgentMessageChunk {

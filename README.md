@@ -89,6 +89,14 @@ omni route replace add "claude/opus/>4.5/x/y" "gemini/neon/4/x/y"
 omni acp
 ```
 
+### Several people on one server
+
+Give each person their own OS user and run `omni service install --no-dashboard` as that user. Each daemon keeps its own accounts, sessions and private socket. Do not share one daemon: it does not separate users. Leave the dashboard off on such a server, because every user of the machine can reach its local port.
+
+Install the agent CLIs and plugins once for the whole machine. The system then keeps one copy of their program code in memory for everyone. Point each daemon at the shared plugins with `OMNI_PLUGINS_DIR=/opt/omni/plugins`; plugins in a person's own `~/.omni/plugins` win.
+
+Agent processes run only while they are working and are released a minute later. Set `OMNI_WARM_IDLE_SECS` to change that.
+
 ### Building from source
 
 ```bash

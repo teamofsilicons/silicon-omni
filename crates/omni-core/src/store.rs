@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, OpenOptions};
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, Seek, SeekFrom, Write};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
@@ -207,6 +207,30 @@ impl SessionStore {
         Ok(())
     }
 
+    /// Show `meta` in session lists without writing it. For state the log can restore.
+    pub fn note_meta(&self, meta: &SessionMeta) {
+        let path = self.paths.session_meta(&meta.session_id);
+        if let Ok(mtime) = fs::metadata(&path).and_then(|md| md.modified())
+            && let Ok(mut cache) = self.meta_cache.lock()
+        {
+            cache.insert(path, (mtime, Some(meta.clone())));
+        }
+    }
+
+    /// Load a session nobody has open. The log is written first, so after a crash it can be ahead
+    /// of the metadata, or end in half a record that the next event must not be appended to.
+    pub fn open_session(&self, session_id: &str) -> Result<SessionMeta, StoreError> {
+        let mut meta = self.load_meta(session_id)?;
+        if let Ok(log) = OpenOptions::new().read(true).write(true).open(self.paths.session_log(session_id)) {
+            repair_tail(log)?;
+        }
+        for ev in self.read_events(session_id, Some(meta.next_seq))? {
+            meta.next_seq = ev.seq + 1;
+            meta.next_turn = meta.next_turn.max(ev.turn + 1);
+        }
+        Ok(meta)
+    }
+
     /// Delete a session's `.meta.json` and `.jsonl` files from disk and index cache.
     pub fn delete_session(&self, session_id: &str) -> Result<(), StoreError> {
         let meta_path = self.paths.session_meta(session_id);
@@ -396,35 +420,33 @@ impl SessionStore {
 
     /// Append a batch of canonical events durably in a single open + single `fdatasync`.
     pub fn append_events_batch(&self, events: &[Event]) -> Result<(), StoreError> {
+        if let Some(file) = self.write_events(events)? {
+            file.sync_data()?;
+        }
+        Ok(())
+    }
+
+    /// Append events without waiting for the disk. The caller syncs the returned file.
+    pub fn write_events(&self, events: &[Event]) -> Result<Option<fs::File>, StoreError> {
         let Some(first) = events.first() else {
-            return Ok(());
+            return Ok(None);
         };
         self.paths.ensure_layout()?;
         let path = self.paths.session_log(&first.session_id);
-        let mut buf = String::new();
+        let mut buf = Vec::new();
         for ev in events {
-            buf.push_str(&serde_json::to_string(ev)?);
-            buf.push('\n');
+            serde_json::to_writer(&mut buf, ev)?;
+            buf.push(b'\n');
         }
         let mut file = OpenOptions::new().create(true).append(true).open(&path)?;
         set_private_file_perms(&path)?;
-        file.write_all(buf.as_bytes())?;
-        file.sync_data()?;
-        Ok(())
+        file.write_all(&buf)?;
+        Ok(Some(file))
     }
 
     /// Append one canonical event durably (`fdatasync`) to `<session_id>.jsonl`.
     pub fn append_event(&self, event: &Event) -> Result<(), StoreError> {
-        self.paths.ensure_layout()?;
-        let path = self.paths.session_log(&event.session_id);
-        let mut line = serde_json::to_string(event)?;
-        line.push('\n');
-
-        let mut file = OpenOptions::new().create(true).append(true).open(&path)?;
-        set_private_file_perms(&path)?;
-        file.write_all(line.as_bytes())?;
-        file.sync_data()?;
-        Ok(())
+        self.append_events_batch(std::slice::from_ref(event))
     }
 
     /// Read canonical events from `<session_id>.jsonl`, optionally starting at `since_seq`.
@@ -444,7 +466,9 @@ impl SessionStore {
             return Err(StoreError::NotFound(session_id.to_owned()));
         }
 
-        let file = fs::File::open(&path)?;
+        let mut file = fs::File::open(&path)?;
+        let offset = tail_offset(&mut file, since_seq.unwrap_or(0))?;
+        file.seek(SeekFrom::Start(offset))?;
         let mut reader = BufReader::new(file);
         let mut out = Vec::new();
         let mut buf = String::new();
@@ -478,9 +502,10 @@ impl SessionStore {
                     break;
                 }
                 Err(err) => {
+                    let skipped = fs::read(&path)?.iter().take(offset as usize).filter(|b| **b == b'\n').count();
                     return Err(StoreError::CorruptLog {
                         path: path.display().to_string(),
-                        line: line_no,
+                        line: skipped + line_no,
                         reason: err.to_string(),
                     });
                 }
@@ -614,6 +639,59 @@ impl SessionStore {
     }
 }
 
+/// Where to start reading to get every event from `since` on. The log is in `seq` order, so this
+/// looks back from the end: a turn must not cost more the longer the conversation is.
+fn tail_offset(file: &mut fs::File, since: u64) -> io::Result<u64> {
+    #[derive(serde::Deserialize)]
+    struct Line {
+        seq: u64,
+    }
+    let len = file.metadata()?.len();
+    let mut window = 64 * 1024;
+    while since > 1 && window < len {
+        let start = len - window;
+        file.seek(SeekFrom::Start(start))?;
+        let mut reader = BufReader::new(&mut *file);
+        let mut line = Vec::new();
+        let partial = reader.read_until(b'\n', &mut line)? as u64;
+        line.clear();
+        reader.read_until(b'\n', &mut line)?;
+        if serde_json::from_slice::<Line>(&line).is_ok_and(|first| first.seq < since) {
+            return Ok(start + partial);
+        }
+        window *= 4;
+    }
+    Ok(0)
+}
+
+/// End the log with a newline: complete a whole last record, drop half of one.
+fn repair_tail(mut file: fs::File) -> io::Result<()> {
+    let len = file.metadata()?.len();
+    let mut tail = Vec::new();
+    let mut window = 64 * 1024;
+    let start = loop {
+        let from = len.saturating_sub(window);
+        file.seek(SeekFrom::Start(from))?;
+        tail.clear();
+        io::Read::read_to_end(&mut file, &mut tail)?;
+        match tail.iter().rposition(|b| *b == b'\n') {
+            Some(at) => break at + 1,
+            None if from == 0 => break 0,
+            None => window *= 4,
+        }
+    };
+    let last = &tail[start..];
+    if last.is_empty() {
+        return Ok(());
+    }
+    if serde_json::from_slice::<Event>(last).is_ok() {
+        file.seek(SeekFrom::End(0))?;
+        return file.write_all(b"\n");
+    }
+    tracing::warn!(bytes = last.len(), "dropping an incomplete record at the end of a session log");
+    file.set_len(len - last.len() as u64)
+}
+
 pub fn now_iso() -> String {
     Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
@@ -676,6 +754,53 @@ mod tests {
         } else {
             panic!("expected user event");
         }
+    }
+
+    fn text_event(seq: u64, text: &str) -> Event {
+        Event::new(seq, seq / 10, "s", EventPayload::Text { blocks: vec![Block::text(text)] })
+    }
+
+    #[test]
+    fn reads_only_the_end_of_a_long_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SessionStore::new(OmniPaths::new(dir.path()));
+        // Records from tiny to larger than the first window.
+        let events: Vec<Event> =
+            (1..=600).map(|seq| text_event(seq, &"x".repeat(if seq % 97 == 0 { 90_000 } else { 300 }))).collect();
+        store.append_events_batch(&events).unwrap();
+        for since in [0, 1, 2, 97, 98, 300, 582, 583, 599, 600, 601, 900] {
+            let expected: Vec<u64> = (1..=600).filter(|seq| *seq >= since).collect();
+            let got: Vec<u64> =
+                store.read_events("s", Some(since)).unwrap().iter().map(|ev| ev.seq).collect();
+            assert_eq!(got, expected, "since {since}");
+        }
+        let mut log = fs::File::open(store.paths().session_log("s")).unwrap();
+        assert!(tail_offset(&mut log, 600).unwrap() > 0, "read the whole log for one event");
+    }
+
+    #[test]
+    fn opens_a_session_whose_log_is_ahead_of_its_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SessionStore::new(OmniPaths::new(dir.path()));
+        store
+            .create_session(Some("s".into()), "/tmp".into(), None, PermissionMode::AllowAll,
+                DeliveryMode::Inject, None, vec![])
+            .unwrap();
+        store.append_events_batch(&[text_event(1, "a"), text_event(25, "b")]).unwrap();
+        let log = store.paths().session_log("s");
+        let append = |bytes: &[u8]| {
+            OpenOptions::new().append(true).open(&log).unwrap().write_all(bytes).unwrap();
+        };
+        append(b"{\"v\":1,\"seq\":26,\"tu");
+
+        let meta = store.open_session("s").unwrap();
+        assert_eq!((meta.next_seq, meta.next_turn), (26, 3));
+        // A whole record that only lost its newline is kept.
+        append(serde_json::to_string(&text_event(26, "c")).unwrap().as_bytes());
+        assert_eq!(store.open_session("s").unwrap().next_seq, 27);
+        store.append_event(&text_event(27, "d")).unwrap();
+        let seqs: Vec<u64> = store.read_events("s", None).unwrap().iter().map(|ev| ev.seq).collect();
+        assert_eq!(seqs, [1, 25, 26, 27]);
     }
 
     #[test]

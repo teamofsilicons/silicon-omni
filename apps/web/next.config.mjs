@@ -27,6 +27,12 @@ export default {
           { key: "Cache-Control", value: "public, max-age=300, s-maxage=600, stale-while-revalidate=86400" },
         ],
       })),
+      // Signed-out store pages are the same for everyone. A new publish shows within a minute.
+      ...["/plugins", "/plugins/:path*"].map((source) => ({
+        source,
+        missing: [{ type: "header", key: "authorization" }],
+        headers: [{ key: "Cache-Control", value: "public, max-age=0, s-maxage=60" }],
+      })),
     ]
   },
 }

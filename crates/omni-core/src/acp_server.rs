@@ -18,7 +18,7 @@ use omni_protocol::{
     RoutingConfig, RequestPermissionResult, RpcError, RpcId, RpcMessage, RpcNotification, RpcRequest, RpcResponse,
     SessionCancelParams, SessionLoadParams, SessionLoadResult, SessionNewParams, SessionNewResult,
     SessionPromptParams, SessionSetConfigOptionParams, SessionSetConfigOptionResult,
-    SystemPromptConfig, SystemPromptMode, acp_method, omni_method,
+    SessionUpdateParams, SystemPromptConfig, SystemPromptMode, acp_method, omni_method,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -59,9 +59,8 @@ impl AcpConnection {
         self.pending_client_requests.lock().await.clear();
     }
 
-    fn send_notification(&self, method: &str, params: Value) {
-        let notif = RpcNotification::new(method, Some(params));
-        if let Ok(line) = serde_json::to_string(&notif) {
+    fn send_update(&self, update: &SessionUpdateParams) {
+        if let Ok(line) = notification_line(acp_method::SESSION_UPDATE, update) {
             let _ = self.out_tx.send(line);
         }
     }
@@ -220,16 +219,11 @@ impl AcpConnection {
                     Err(broadcast::error::RecvError::Lagged(_)) => continue,
                     Err(broadcast::error::RecvError::Closed) => break,
                 };
-                if let SessionBroadcast::AcpUpdate(update) = msg {
-                    let notif = RpcNotification::new(
-                        acp_method::SESSION_UPDATE,
-                        serde_json::to_value(update).ok(),
-                    );
-                    if let Ok(line) = serde_json::to_string(&notif)
-                        && out_tx.send(line).is_err()
-                    {
-                        break;
-                    }
+                if let SessionBroadcast::AcpUpdate(update) = msg.as_ref()
+                    && let Ok(line) = notification_line(acp_method::SESSION_UPDATE, update)
+                    && out_tx.send(line).is_err()
+                {
+                    break;
                 }
             }
             subscribed_ref.lock().await.remove(&key);
@@ -480,17 +474,13 @@ impl AcpConnection {
 
                 // Replay persisted canonical history to the loading client before live subscription.
                 let replay = conductor.replay_as_acp_updates().map_err(RpcError::internal)?;
-                for update in replay {
-                    if let Ok(val) = serde_json::to_value(update) {
-                        self.send_notification(acp_method::SESSION_UPDATE, val);
-                    }
+                for update in &replay {
+                    self.send_update(update);
                 }
                 // Also replay any currently streaming in-flight turn output so reconnects never miss partial state.
                 let in_flight_updates = conductor.in_flight_as_acp_updates().await;
-                for update in in_flight_updates {
-                    if let Ok(val) = serde_json::to_value(update) {
-                        self.send_notification(acp_method::SESSION_UPDATE, val);
-                    }
+                for update in &in_flight_updates {
+                    self.send_update(update);
                 }
                 self.ensure_subscribed(&p.session_id).await;
                 self.attach_permission_forwarder(&conductor).await;
@@ -1568,6 +1558,13 @@ where
     let write_task = tokio::spawn(async move {
         while let Some(mut line) = out_rx.recv().await {
             line.push('\n');
+            // Whatever else is ready goes out in the same write.
+            while line.len() < 64 * 1024
+                && let Ok(next) = out_rx.try_recv()
+            {
+                line.push_str(&next);
+                line.push('\n');
+            }
             if writer.write_all(line.as_bytes()).await.is_err() {
                 break;
             }
@@ -1597,6 +1594,17 @@ where
 /// Serve ACP over stdin/stdout directly (used for standalone `omni acp --standalone`).
 pub async fn serve_acp_stdio(engine: Arc<OmniEngine>) -> std::io::Result<()> {
     serve_acp_stream(engine, BufReader::new(tokio::io::stdin()), tokio::io::stdout()).await
+}
+
+/// A notification written straight from its params: this runs for every streamed token.
+fn notification_line<T: serde::Serialize>(method: &str, params: &T) -> serde_json::Result<String> {
+    #[derive(serde::Serialize)]
+    struct Line<'a, T> {
+        jsonrpc: &'a str,
+        method: &'a str,
+        params: &'a T,
+    }
+    serde_json::to_string(&Line { jsonrpc: omni_protocol::JSONRPC_VERSION, method, params })
 }
 
 fn parse<T: DeserializeOwned>(params: Option<Value>) -> Result<T, RpcError> {
