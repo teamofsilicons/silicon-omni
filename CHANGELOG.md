@@ -1,5 +1,15 @@
 # Changelog
 
+## v2.4.1 — 2026-12-26
+
+**This is a security fix for every 2.x version. Install 2.4.1 and restart Omni:** run `omni service restart`, or stop `omni daemon` and start it again. Until the restart, the old version keeps running. Then reload open dashboard tabs.
+
+- Security: the local dashboard accepts only its own page. Before this, a website open in a browser on the same computer could connect to it and control Omni.
+- Clients of `ws://127.0.0.1:4242/acp` need a key that is new each time Omni starts. The TypeScript SDK gets it by itself. `omni acp` and `omni.sock` need none.
+- To open the dashboard by a host name, list the name in `OMNI_DASHBOARD_HOSTS`.
+- The dashboard has a new, more compact look, with smaller buttons and fields and softer badges.
+- `serde` moves from the withdrawn 1.0.229 to 1.0.230.
+
 ## v2.4.0 — 2026-12-25
 
 - Idle agent processes are released about a minute after their turn and start again on the next message. Before this, up to six stayed in memory for 15 minutes. One that still has something running, such as a dev server or an MCP server, stays for 15 minutes as before. Set `OMNI_WARM_IDLE_SECS` to change the minute.
