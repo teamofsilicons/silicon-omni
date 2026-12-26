@@ -27,6 +27,14 @@ export default {
           { key: "Cache-Control", value: "public, max-age=300, s-maxage=600, stale-while-revalidate=86400" },
         ],
       })),
+      // No Cache-Control here: the answer depends on the question, so the route sets it.
+      {
+        source: "/choose.json",
+        headers: [
+          { key: "Access-Control-Allow-Origin", value: "*" },
+          { key: "Access-Control-Allow-Methods", value: "GET, OPTIONS" },
+        ],
+      },
       // Signed-out store pages are the same for everyone. A new publish shows within a minute.
       ...["/plugins", "/plugins/:path*"].map((source) => ({
         source,
