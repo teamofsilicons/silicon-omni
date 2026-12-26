@@ -56,10 +56,14 @@
 
 [data-theme="dark"] {
   color-scheme: dark;
-  --canvas: oklch(13% 0 0);
   --surface: oklch(17% 0 0);
   --background: oklch(15% 0 0);
   --text-soft: oklch(82% 0 0);
+}
+
+/* Silicon UI also sets these two for dark, on this same selector. Anything weaker loses to it. */
+:root[data-theme="dark"] {
+  --canvas: oklch(13% 0 0);
   --accent-ink: #7aa2ff;
 }
 

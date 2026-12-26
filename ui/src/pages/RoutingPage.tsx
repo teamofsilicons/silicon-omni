@@ -831,8 +831,7 @@ export function RoutingPage({
                   })
                 }
               >
-                Round-robin same tier per session:{" "}
-                {currentFamilyPolicy.roundRobinPerSession ? "ON" : "OFF"}
+                {`Round-robin same tier per session: ${currentFamilyPolicy.roundRobinPerSession ? "ON" : "OFF"}`}
               </Button>
             </div>
           </div>
