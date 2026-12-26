@@ -504,7 +504,8 @@ impl PluginHandler for MockPlugin {
 }
 
 /// Answer like a provider whose model holds only as many bytes as the account's `mock_window`
-/// says. The size of every call is noted in `mock_calls`, one per line.
+/// says. The size of every call is noted in `mock_calls`, one per line. What does fit gets the
+/// text in `mock_no_quota` as an error, if there is one.
 fn too_long(account_dir: &str, history: &[String], prompt: &str) -> Option<RpcError> {
     let dir = Path::new(account_dir);
     let window: usize = fs::read_to_string(dir.join("mock_window")).ok()?.trim().parse().ok()?;
@@ -512,9 +513,12 @@ fn too_long(account_dir: &str, history: &[String], prompt: &str) -> Option<RpcEr
     let mut calls = fs::read_to_string(dir.join("mock_calls")).unwrap_or_default();
     calls.push_str(&format!("{size}\n"));
     let _ = fs::write(dir.join("mock_calls"), calls);
-    let answer = fs::read_to_string(dir.join("mock_too_long"))
-        .unwrap_or_else(|_| "Prompt is too long".into());
-    (size > window).then(|| RpcError::internal(answer))
+    let answer = |file: &str| fs::read_to_string(dir.join(file)).ok();
+    if size > window {
+        let words = answer("mock_too_long").unwrap_or_else(|| "Prompt is too long".into());
+        return Some(RpcError::internal(words));
+    }
+    answer("mock_no_quota").map(RpcError::internal)
 }
 
 // ---- Embedded Mock ACP v1 Harness (`--acp-harness`) ----

@@ -5,6 +5,7 @@
 - A conversation that is too long for its model no longer goes from account to account and from model to model, with the whole history sent again each time. Omni recognises the answer of Claude and Codex, shortens the history, and tries the same model once more. If that is still too long, it stops and says so in one sentence.
 - Shortening cuts long tool results first and then leaves out the oldest part. The first request, the latest one and the newest part stay, and the model is told that something is missing. Omni's own log keeps everything. The session stays short from then on, also on other accounts.
 - One message is tried at most 8 times, whatever goes wrong.
+- Claude's "You've hit your weekly limit" counts as a used-up account, not as a crash.
 - A failed try no longer leaves a full copy of the history in Claude's or Codex's folder. This needs the new `claude-code` and `codex` plugins too. Plugins can offer it with the new optional method `session/discard`.
 
 ## v2.4.1 — 2026-12-26

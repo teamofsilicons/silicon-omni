@@ -452,6 +452,8 @@ async fn a_history_too_long_is_shortened_once_on_the_same_model() {
         "Prompt is too long",
         "Codex ran out of room in the model's context window. Start a new thread or clear earlier \
          history before retrying.",
+        "Autocompact is thrashing: the context refilled to the limit within 3 turns of the previous \
+         compact, 3 times in a row.",
     ] {
         let lab = Lab::new(&["a", "b", "c"]).await;
         let session = lab.long_session().await;
@@ -556,5 +558,24 @@ async fn a_turn_that_outgrows_the_model_goes_on_once_with_what_it_did() {
     let calls = lab.calls("a");
     assert!(calls.len() == 2 && calls[1] > calls[0], "the second try knows the first: {calls:?}");
     assert!(lab.calls("b").is_empty());
+    assert_eq!(lab.provider_logs("a"), 0);
+}
+
+#[tokio::test]
+async fn an_account_without_quota_hands_on_the_short_form() {
+    let lab = Lab::new(&["a", "b", "c"]).await;
+    let session = lab.long_session().await;
+    lab.option(&session, "route", "a/mock-smart,b/mock-smart").await;
+    lab.set("a", "mock_window", "1000000");
+    lab.set("b", "mock_window", "1000000");
+    let limit = "You've hit your weekly limit · resets 6am (UTC)";
+    lab.set("a", "mock_too_long", &format!("Prompt is too long · automatic compaction failed: {limit}"));
+    lab.set("a", "mock_no_quota", limit);
+
+    assert!(failed_over(&say(&session, "go on").await.unwrap()));
+    assert_eq!(lab.last_reply(&session).0, "b/mock-smart");
+    assert_eq!(lab.calls("a").len(), 2);
+    let calls = lab.calls("b");
+    assert!(calls.len() == 1 && calls[0] < 210_000, "{calls:?}");
     assert_eq!(lab.provider_logs("a"), 0);
 }

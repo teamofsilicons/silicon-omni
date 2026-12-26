@@ -241,6 +241,8 @@ pub fn classify_error(text: &str) -> ErrorKind {
         || phrase(&["exceeds", "the", "maximum", "length"])
         || phrase(&["exceeds", "the", "maximum", "number", "of", "tokens"])
         || phrase(&["too", "many", "total", "text", "bytes"])
+        || phrase(&["autocompact", "is", "thrashing"])
+        || phrase(&["too", "large", "for", "the", "context"])
     {
         return ErrorKind::ContextLimit;
     }
@@ -263,13 +265,16 @@ pub fn classify_error(text: &str) -> ErrorKind {
         return ErrorKind::Auth;
     }
 
-    if has(&["ratelimit", "ratelimits", "ratelimitexceeded", "usagelimitexceeded",
+    // "You've hit your limit", but also "your weekly limit" or "your 5-hour limit".
+    let hit_a_limit = words.windows(2).enumerate().any(|(at, pair)| {
+        pair == ["hit", "your"] && words[at + 2..].iter().take(3).any(|word| *word == "limit")
+    });
+    if hit_a_limit || has(&["ratelimit", "ratelimits", "ratelimitexceeded", "usagelimitexceeded",
         "limited", "quota", "429"])
         || lowered.contains("(-32001)")
         || phrase(&["rate", "limit"])
         || phrase(&["usage", "limit"])
         || phrase(&["limit", "reached"])
-        || phrase(&["hit", "your", "limit"])
         || phrase(&["too", "many", "requests"])
         || phrase(&["resource", "exhausted"])
         || phrase(&["insufficient", "credits"])
@@ -510,6 +515,8 @@ mod tests {
             "input length and `max_tokens` exceed context limit: 190000 + 32000 > 200000",
             "Request too large (max 32MB). Double press esc to go back",
             "413 Payload Too Large",
+            "Autocompact is thrashing: the context refilled to the limit within 3 turns of the previous compact, 3 times in a row.",
+            "Prompt is too long · automatic compaction failed: You've hit your weekly limit · resets 6am (UTC)",
             "Codex ran out of room in the model's context window. Start a new thread or clear earlier history before retrying.",
             "Input exceeds the maximum length of 1048576 characters.",
             "Your input exceeds the context window of this model.",
@@ -519,6 +526,14 @@ mod tests {
             assert_eq!(classify_error(text), ErrorKind::ContextLimit, "{text}");
         }
         assert_ne!(classify_error("context deadline exceeded"), ErrorKind::ContextLimit);
+        for text in [
+            "You've hit your limit",
+            "You've hit your weekly limit · resets 6am (UTC)",
+            "You've hit your 5-hour limit",
+            "You've hit your usage limit. Upgrade to Pro or try again at Jan 15th, 2027 5:00 PM.",
+        ] {
+            assert_eq!(classify_error(text), ErrorKind::Limit, "{text}");
+        }
         assert_eq!(classify_error("upstream 503 overloaded"), ErrorKind::Unavailable);
         assert_eq!(classify_error("process panicked"), ErrorKind::Crash);
         assert_eq!(classify_error("Invalid API key"), ErrorKind::Auth);
