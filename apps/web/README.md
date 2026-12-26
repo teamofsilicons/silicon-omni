@@ -8,6 +8,7 @@ The public site `omni.teamofsilicons.com`: the home page, the documentation, and
 
 - **Pages** are in `app/`: home (`page.tsx` and `landing/`), `docs/`, `models/`, `power-users/`, `routing/` and `plugins/`. `preview/` holds design studies that search engines are told to skip.
 - **Feeds** are fixed data from `lib/omni-data.ts`: `/categories.json` (also `/api/categories`) and `/registry.json`. `/health` says that the site is up.
+- **`/choose.json`** names the model for a word such as `fast` or `code`. Omni 0.10, which is built into Silicon, asks it at `backend.omni.teamofsilicons.com`. Its list is `models.json`, and `lib/choose.ts` picks from it.
 - **The store** is `app/api/`, with the work done in `lib/`:
 
 | Request | What happens |
@@ -46,4 +47,5 @@ In a private S3 bucket made by `infra/store.yml`: `store.json` lists all plugins
 - `store.json` is one file. Each write checks that nobody changed it in between, and earlier copies are kept by S3.
 - A published version can never be replaced, only followed by a newer one.
 - The categories here and those built into `crates/omni-core/src/routing.rs` are two copies. Change both, with the same revision.
+- `/choose.json` looks unused, because nothing in this repository asks it. Without it, a Silicon with a `silicon.yaml` and no saved answer can't start its AI. It was missing from 28 November to 26 December 2026.
 - `lib/legacy-catalog.json` is a frozen list of early releases. Nothing updates it.
