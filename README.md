@@ -115,7 +115,7 @@ Each folder below has its own `README.md` with how it works, how to run it and w
 - `crates/omni-protocol` — Canonical `Event`/`Block` vocabulary, 4-key routing & replacement types, ACP v1 + `_omni/*` wire schemas, Plugin Control Protocol, `AuthStep`, and `QuotaMeter` types.
 - `crates/omni-plugin-sdk` — Lightweight Rust SDK (`PluginHandler` + `serve_stdio`) for writing out-of-process plugins.
 - `crates/omni-core` — Session store, canonical routing & 3-way merge engine, Omni-owned block transform pipeline, plugin host, southbound ACP client, per-session conductor with restart-from-start failover, SQLite trace store, and northbound ACP server.
-- `crates/omni-dashboard` — Embedded Axum HTTP + WebSocket dashboard server (`/api/*`, `/ws/events`, `/acp`).
+- `crates/omni-dashboard` — Embedded Axum HTTP + WebSocket dashboard server (`/acp`), open only to its own page and to clients with the key of this run.
 - `crates/omni-cli` (`silicon-omni-cli`) — Unified `omni` binary (`daemon`, `service`, `acp`, `search`, `init`, `add`, `publish`, `invite`, `plugin`, `account`, `auth`, `limits`, `models`, `route`, `session`, `dashboard`, `accounts`, `login`).
 - `plugins/` — Out-of-process plugins available from the marketplace: `claude-code`, `codex`, `antigravity`, `opencode`, `pi`. `mock` is a test fixture and is never published.
 - `sdk/ts/` — Zero-dependency TypeScript SDK (`@teamofsilicons/omni-acp`).

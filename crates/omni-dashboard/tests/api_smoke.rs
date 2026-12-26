@@ -12,12 +12,155 @@ use omni_dashboard::AcpUpstream;
 use serde_json::{Value, json};
 use tokio::io::BufReader;
 use tokio::net::UnixListener;
-use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::{Error, Message};
+
+type Ws = tokio_tungstenite::WebSocketStream<
+    tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+>;
+
+/// Connects like the dashboard page does. `None` leaves a header as it is or out.
+async fn connect(
+    addr: SocketAddr,
+    host: Option<&str>,
+    origin: Option<&str>,
+    key: Option<&str>,
+) -> Result<Ws, u16> {
+    let mut request = format!("ws://{addr}/acp").into_client_request().unwrap();
+    let headers = request.headers_mut();
+    if let Some(host) = host {
+        headers.insert("host", host.parse().unwrap());
+    }
+    if let Some(origin) = origin {
+        headers.insert("origin", origin.parse().unwrap());
+    }
+    if let Some(key) = key {
+        headers.insert("sec-websocket-protocol", format!("omni-acp, {key}").parse().unwrap());
+    }
+    match tokio_tungstenite::connect_async(request).await {
+        Ok((ws, _)) => Ok(ws),
+        Err(Error::Http(response)) => Err(response.status().as_u16()),
+        Err(err) => panic!("unexpected failure: {err}"),
+    }
+}
+
+async fn get_key(addr: SocketAddr) -> String {
+    reqwest::get(format!("http://{addr}/acp/token")).await.unwrap().text().await.unwrap()
+}
+
+async fn start(engine: &Arc<OmniEngine>) -> SocketAddr {
+    let app = omni_dashboard::build_router(AcpUpstream::Embedded(Arc::clone(engine)));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    addr
+}
+
+#[tokio::test]
+async fn other_websites_cannot_use_normal_requests() {
+    let tmp = tempfile::tempdir().unwrap();
+    let engine = OmniEngine::open(OmniPaths::new(tmp.path().join("home"))).unwrap();
+    let addr = start(&engine).await;
+    let key = get_key(addr).await;
+    assert_eq!(key.len(), 32);
+    let (own, other_port) = (format!("http://{addr}"), format!("http://127.0.0.1:{}", addr.port() ^ 1));
+    let evil_host = format!("evil.example:{}", addr.port());
+    let evil_origin = format!("http://{evil_host}");
+
+    let refused: &[&[(&str, &str)]] = &[
+        &[("origin", "https://evil.example")],
+        &[("origin", "null")],
+        &[("origin", &other_port)],
+        // A domain that was pointed at this computer: the browser believes it is the same site.
+        &[("host", &evil_host)],
+        &[("host", &evil_host), ("origin", &evil_origin), ("sec-fetch-site", "same-origin")],
+        // Scripts, images and frames on another page, also one on another local port.
+        &[("sec-fetch-site", "cross-site"), ("sec-fetch-mode", "no-cors"), ("sec-fetch-dest", "script")],
+        &[("sec-fetch-site", "same-site"), ("sec-fetch-mode", "no-cors"), ("sec-fetch-dest", "image")],
+        &[("sec-fetch-site", "cross-site"), ("sec-fetch-mode", "navigate"), ("sec-fetch-dest", "iframe")],
+    ];
+    let allowed: &[&[(&str, &str)]] = &[
+        &[],
+        &[("origin", &own)],
+        &[("sec-fetch-site", "same-origin"), ("sec-fetch-mode", "cors")],
+        &[("sec-fetch-site", "none"), ("sec-fetch-mode", "navigate"), ("sec-fetch-dest", "document")],
+        // A link on the Omni website.
+        &[("sec-fetch-site", "cross-site"), ("sec-fetch-mode", "navigate"), ("sec-fetch-dest", "document")],
+    ];
+    let http = reqwest::Client::new();
+    for path in ["/", "/acp/token", "/index.html", "/acp"] {
+        for method in [reqwest::Method::GET, reqwest::Method::POST, reqwest::Method::OPTIONS] {
+            for headers in refused {
+                let mut request = http.request(method.clone(), format!("http://{addr}{path}"));
+                for (name, value) in *headers {
+                    request = request.header(*name, *value);
+                }
+                let response = request.send().await.unwrap();
+                assert_eq!(response.status(), 403, "{method} {path} {headers:?}");
+                assert!(!response.headers().contains_key("access-control-allow-origin"));
+                assert!(!response.text().await.unwrap().contains(&key));
+            }
+        }
+    }
+    for path in ["/", "/acp/token"] {
+        for headers in allowed {
+            let mut request = http.get(format!("http://{addr}{path}"));
+            for (name, value) in *headers {
+                request = request.header(*name, *value);
+            }
+            let response = request.send().await.unwrap();
+            assert_eq!(response.status(), 200, "{path} {headers:?}");
+            assert!(!response.headers().contains_key("access-control-allow-origin"));
+            assert_eq!(response.headers()["x-frame-options"], "DENY");
+        }
+    }
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn other_websites_cannot_open_a_live_connection() {
+    let tmp = tempfile::tempdir().unwrap();
+    let engine = OmniEngine::open(OmniPaths::new(tmp.path().join("home"))).unwrap();
+    let addr = start(&engine).await;
+    let earlier = get_key(start(&engine).await).await;
+    let key = get_key(addr).await;
+    assert_ne!(key, earlier, "every start makes a new key");
+    let own = format!("http://{addr}");
+    let evil_host = format!("evil.example:{}", addr.port());
+    let evil_origin = format!("http://{evil_host}");
+    let localhost = format!("localhost:{}", addr.port());
+
+    // Each check holds alone: these all have the right key.
+    for (host, origin) in [
+        (None, Some("https://evil.example")),
+        (None, Some("null")),
+        (None, Some("http://127.0.0.1:1")),
+        (Some(&*evil_host), None),
+        (Some(&*evil_host), Some(&*evil_origin)),
+    ] {
+        let result = connect(addr, host, origin, Some(&key)).await;
+        assert_eq!(result.err(), Some(403), "{host:?} {origin:?}");
+    }
+    // And these all come from the right place, without the right key.
+    for wrong in [None, Some("wrong"), Some(&*earlier)] {
+        assert_eq!(connect(addr, None, Some(&own), wrong).await.err(), Some(401), "{wrong:?}");
+        assert_eq!(connect(addr, None, None, wrong).await.err(), Some(401), "{wrong:?}");
+    }
+    for (host, origin) in [
+        (None, Some(own.clone())),
+        (None, None),
+        (Some(&*localhost), Some(format!("http://{localhost}"))),
+    ] {
+        let mut ws = connect(addr, host, origin.as_deref(), Some(&key)).await.unwrap();
+        let params = json!({ "protocolVersion": 1, "clientCapabilities": {} });
+        let (init, _) = ws_rpc(&mut ws, 1, "initialize", params).await;
+        assert_eq!(init["agentInfo"]["name"], "omni");
+    }
+    engine.shutdown().await;
+}
 
 async fn ws_rpc(
-    ws: &mut tokio_tungstenite::WebSocketStream<
-        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
-    >,
+    ws: &mut Ws,
     id: i64,
     method: &str,
     params: Value,
@@ -101,9 +244,8 @@ async fn standalone_dashboard_bridges_pure_acp_over_unix_socket() {
     assert!(!js.contains("\"/api/"), "dashboard UI must speak pure ACP, not /api/* REST");
 
     // 4. Connect as a pure ACP WebSocket client on `ws://<addr>/acp` (exact same path the browser uses).
-    let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/acp"))
-        .await
-        .unwrap();
+    let key = get_key(addr).await;
+    let mut ws = connect(addr, None, Some(&format!("http://{addr}")), Some(&key)).await.unwrap();
 
     let (init, _) = ws_rpc(
         &mut ws,

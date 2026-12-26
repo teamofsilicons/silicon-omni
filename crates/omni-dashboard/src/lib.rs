@@ -3,6 +3,9 @@
 //! Zero bespoke REST endpoints and zero separate code paths: the browser UI is a
 //! genuine **ACP v1 JSON-RPC 2.0 client** talking over `ws://<host>/acp`, bridged
 //! directly to Omni's ACP Unix socket (`~/.omni/omni.sock`) or an embedded `OmniEngine`.
+//!
+//! Whoever reaches `/acp` controls Omni, so `access` lets in only the dashboard's own page and
+//! clients that hold the key of this run.
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -11,7 +14,7 @@ use std::sync::Arc;
 use axum::Router;
 use axum::extract::State;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::http::{HeaderValue, StatusCode, Uri, header};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use futures::{SinkExt, StreamExt};
@@ -20,7 +23,10 @@ use omni_core::acp_server::AcpConnection;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 use tokio::sync::mpsc;
-use tower_http::cors::{Any, CorsLayer};
+
+mod access;
+
+use access::Access;
 
 mod embedded {
     include!(concat!(env!("OUT_DIR"), "/embedded_ui.rs"));
@@ -35,17 +41,20 @@ pub enum AcpUpstream {
     Embedded(Arc<OmniEngine>),
 }
 
-pub fn build_router(upstream: AcpUpstream) -> Router {
-    let cors = CorsLayer::new()
-        .allow_origin(Any)
-        .allow_methods(Any)
-        .allow_headers(Any);
+#[derive(Clone)]
+struct Dashboard {
+    upstream: AcpUpstream,
+    access: Access,
+}
 
+pub fn build_router(upstream: AcpUpstream) -> Router {
+    let access = Access::new();
     Router::new()
         .route("/acp", get(ws_acp))
+        .route("/acp/token", get(acp_token))
         .fallback(serve_ui_asset)
-        .layer(cors)
-        .with_state(upstream)
+        .layer(axum::middleware::from_fn_with_state(access.clone(), access::guard))
+        .with_state(Dashboard { upstream, access })
 }
 
 pub async fn serve(upstream: AcpUpstream, addr: SocketAddr) -> anyhow::Result<()> {
@@ -56,9 +65,22 @@ pub async fn serve(upstream: AcpUpstream, addr: SocketAddr) -> anyhow::Result<()
     Ok(())
 }
 
-async fn ws_acp(ws: WebSocketUpgrade, State(upstream): State<AcpUpstream>) -> impl IntoResponse {
-    ws.on_upgrade(move |socket| async move {
-        match upstream {
+/// The key of this run. Only the dashboard's own page can read the answer: `access::guard` turns
+/// other websites away, and without CORS headers a browser would not show it to them either.
+async fn acp_token(State(dashboard): State<Dashboard>) -> Response {
+    ([(header::CACHE_CONTROL, "no-store")], dashboard.access.key().to_owned()).into_response()
+}
+
+async fn ws_acp(
+    State(dashboard): State<Dashboard>,
+    headers: HeaderMap,
+    ws: WebSocketUpgrade,
+) -> Response {
+    if !dashboard.access.has_key(&headers) {
+        return (StatusCode::UNAUTHORIZED, "Get the key from /acp/token first.").into_response();
+    }
+    ws.protocols([access::PROTOCOL]).on_upgrade(move |socket| async move {
+        match dashboard.upstream {
             AcpUpstream::UnixSocket(path) => bridge_ws_to_unix_socket(socket, path).await,
             AcpUpstream::Embedded(engine) => bridge_ws_to_embedded(socket, engine).await,
         }

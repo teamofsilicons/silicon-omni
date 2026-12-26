@@ -859,8 +859,13 @@ export class OmniClient {
     if (!WsCtor) {
       throw new Error("globalThis.WebSocket is unavailable (requires Node 22+ or browser)");
     }
+    // Omni makes a new key each time it starts. Versions up to 2.4.0 have none and answer with a page.
+    const keyUrl = new URL(url.replace(/^ws/, "http"));
+    keyUrl.pathname = keyUrl.pathname.replace(/\/$/, "") + "/token";
+    const answer = await fetch(keyUrl).then((r) => (r.ok ? r.text() : "")).catch(() => "");
+    const protocols = /^[0-9a-f]{32}$/.test(answer) ? ["omni-acp", answer] : [];
     const ws = await new Promise<WebSocket>((resolve, reject) => {
-      const w = new WsCtor(url);
+      const w = new WsCtor(url, protocols);
       w.addEventListener("open", () => resolve(w), { once: true });
       w.addEventListener("error", () => reject(new Error(`WebSocket connection failed: ${url}`)), {
         once: true,

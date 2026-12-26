@@ -533,8 +533,11 @@ export class AcpClient {
   connect(): Promise<unknown> {
     this.closed = false;
     this.cb.onStatus("connecting", "Connecting ACP…");
-    this.readyPromise = new Promise((resolve, reject) => {
-      const ws = new WebSocket(this.url);
+    this.readyPromise = new Promise(async (resolve, reject) => {
+      // Omni makes a new key each time it starts, so ask before every connection.
+      const key = await fetch("/acp/token").then((r) => (r.ok ? r.text() : "")).catch(() => "");
+      if (this.closed) return;
+      const ws = new WebSocket(this.url, key ? ["omni-acp", key] : "omni-acp");
       this.ws = ws;
 
       ws.onopen = async () => {
