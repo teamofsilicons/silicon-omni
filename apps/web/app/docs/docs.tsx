@@ -52,7 +52,7 @@ export function DocsView({ sections }: { sections: DocSection[] }) {
 
       <article className="docs-article">
         <header className="section-header">
-          <div className="eyebrow">Silicon Omni · v2.4.0</div>
+          <div className="eyebrow">Silicon Omni · v2.4.1</div>
           <h1>Set up and use Omni.</h1>
           <p>Choose a plugin, connect your accounts and route work between models. Start with the <Link href="/#get-started">setup guide</Link> or follow a <Link href="/power-users">power user example</Link>.</p>
         </header>
