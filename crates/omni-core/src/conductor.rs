@@ -37,6 +37,8 @@ const MAX_TRIES: usize = 8;
 /// What a provider gets of a conversation that was too long for a model, in bytes of text. That
 /// is about 60,000 tokens: it fits the usual models and leaves room to go on.
 const SHORT_HISTORY: usize = 200_000;
+/// More than a million tokens. That is not worth a try, so it is shortened right away.
+const LONGEST_HISTORY: usize = 5_000_000;
 /// Any shorter and there would be too little left to go on with.
 const SHORTEST_HISTORY: usize = 20_000;
 
@@ -1689,14 +1691,15 @@ impl SessionConductor {
     }
 
     /// The history is too long. That is nobody's fault, and another account or model would be sent
-    /// just as much. So nothing else is tried, only the same target once more with less of it.
+    /// just as much. So nothing else is tried, only the same target once more with less of it. The
+    /// other targets stay in line in case that try fails for another reason.
     /// `added` is the size of what this try did before it failed.
     async fn shorten_and_try_again(&self, target: &ModelTarget, route: &mut TurnRoute, added: usize) {
-        route.candidates.clear();
         let mut meta = self.meta.lock().await;
         let asked_for = meta.history_limit;
         meta.history_limit.get_or_insert(SHORT_HISTORY);
         if route.history_limit.is_some() {
+            route.candidates.clear();
             return;
         }
         let known = route.continuing
@@ -1718,6 +1721,8 @@ impl SessionConductor {
             route.history_limit = Some(limit);
             route.attempted.remove(&(again.account_id.clone(), again.model.clone()));
             route.candidates.push_front(again);
+        } else {
+            route.candidates.clear();
         }
     }
 
@@ -1892,7 +1897,9 @@ impl SessionConductor {
         };
 
         let mut entries = transform::build_seed_entries(&inputs, plugin_transforms.as_deref());
-        if let Some(limit) = history_limit {
+        let too_long = transform::seed_size(&entries) > LONGEST_HISTORY;
+        if let Some(limit) = history_limit.or(too_long.then_some(SHORT_HISTORY)) {
+            self.meta.lock().await.history_limit.get_or_insert(limit);
             transform::shorten(&mut entries, limit);
         }
         if entries.is_empty() {

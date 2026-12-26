@@ -946,13 +946,14 @@ impl PluginHandler for ClaudeCodePlugin {
     }
 }
 
-/// Delete the log of one conversation, and the folder Claude Code may keep next to it.
+/// Delete the log of one conversation. The folder next to it stays unless it is empty: Claude Code
+/// saves long tool results there, and the history that goes on may point to them.
 fn discard(params: &DiscardSessionParams) -> Result<Value, RpcError> {
     uuid::Uuid::parse_str(&params.native_session_id)
         .map_err(|_| RpcError::invalid_params("not a Claude Code session ID"))?;
     let log = claude_session_path(&params.account_dir, &params.cwd, &params.native_session_id);
     let removed = fs::remove_file(&log).is_ok();
-    let _ = fs::remove_dir_all(log.with_extension(""));
+    let _ = fs::remove_dir(log.with_extension(""));
     Ok(json!({ "discarded": removed }))
 }
 
@@ -2363,6 +2364,10 @@ mod tests {
         assert_eq!(discard(&params(&gone)).unwrap()["discarded"], true);
         assert!(!path(&gone).exists() && !path(&gone).with_extension("").exists());
         assert!(path(&kept).exists() && path(&kept).with_extension("").exists());
+        let saved = path(&kept).with_extension("").join("tool-result.txt");
+        fs::write(&saved, "full output").unwrap();
+        assert_eq!(discard(&params(&kept)).unwrap()["discarded"], true);
+        assert!(!path(&kept).exists() && saved.exists());
         assert!(discard(&params("../../../work")).is_err());
         fs::remove_dir_all(dir).unwrap();
     }

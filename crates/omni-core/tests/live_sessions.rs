@@ -10,8 +10,8 @@ use omni_core::acp_server::AcpConnection;
 use omni_core::conductor::SessionConductor;
 use omni_core::{OmniEngine, OmniPaths};
 use omni_protocol::{
-    AcpContentBlock, AuthStep, Block, DeliveryMode, Event, EventPayload, MetaKind, PermissionMode,
-    PlanTier, SessionPromptResult,
+    AcpContentBlock, AuthStep, Block, DeliveryMode, Event, EventPayload, MetaKind, ModelTarget,
+    PermissionMode, PlanTier, SessionPromptResult,
 };
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -144,15 +144,24 @@ impl Lab {
         }).collect()
     }
 
-    /// A session with 1.2 MB of history, most of it tool results, that starts on `a/mock-smart`
-    /// and has four more targets to fall back on.
-    async fn long_session(&self) -> Arc<SessionConductor> {
+    /// A session with a history of 12 KB per turn, most of it tool results, that starts on
+    /// `a/mock-smart` and has four more targets to fall back on.
+    async fn long_session(&self, turns: u64) -> Arc<SessionConductor> {
+        let session = self.long_session_on(turns, &[]).await;
+        self.option(&session, "route", "a/mock-smart,a/mock-fast,b/mock-smart,b/mock-fast,c/mock-fast").await;
+        session
+    }
+
+    /// The same with fixed targets and no route, as older versions saved it.
+    async fn long_session_on(&self, turns: u64, targets: &[&str]) -> Arc<SessionConductor> {
         let cwd = self.tmp.path().display().to_string();
-        let meta = self.engine.store.create_session(
-            None, cwd, None, PermissionMode::default(), DeliveryMode::default(), None, Vec::new(),
+        let mut targets = targets.iter().map(|t| ModelTarget::parse_spec(t).unwrap());
+        let meta = self.engine.store.create_session_full(
+            None, None, cwd, None, PermissionMode::default(), DeliveryMode::default(),
+            targets.next(), targets.collect(), Vec::new(),
         ).unwrap();
         let text = |text: String| vec![Block::Text { text }];
-        let events: Vec<Event> = (0..100)
+        let events: Vec<Event> = (0..turns)
             .flat_map(|turn| {
                 let call_id = format!("call{turn}");
                 [
@@ -178,9 +187,7 @@ impl Lab {
             .map(|(seq, (turn, payload))| Event::new(seq as u64 + 1, turn, &meta.session_id, payload))
             .collect();
         self.engine.store.append_events_batch(&events).unwrap();
-        let session = self.engine.load_session(&meta.session_id).await.unwrap();
-        self.option(&session, "route", "a/mock-smart,a/mock-fast,b/mock-smart,b/mock-fast,c/mock-fast").await;
-        session
+        self.engine.load_session(&meta.session_id).await.unwrap()
     }
 }
 
@@ -456,7 +463,7 @@ async fn a_history_too_long_is_shortened_once_on_the_same_model() {
          compact, 3 times in a row.",
     ] {
         let lab = Lab::new(&["a", "b", "c"]).await;
-        let session = lab.long_session().await;
+        let session = lab.long_session(100).await;
         for id in ["a", "b", "c"] {
             lab.set(id, "mock_window", "1000000");
             lab.set(id, "mock_too_long", answer);
@@ -494,7 +501,7 @@ async fn a_history_too_long_is_shortened_once_on_the_same_model() {
 #[tokio::test]
 async fn a_history_too_long_even_when_shortened_stops_and_says_so() {
     let lab = Lab::new(&["a", "b", "c"]).await;
-    let session = lab.long_session().await;
+    let session = lab.long_session(100).await;
     for id in ["a", "b", "c"] {
         lab.set(id, "mock_window", "1000");
     }
@@ -563,19 +570,45 @@ async fn a_turn_that_outgrows_the_model_goes_on_once_with_what_it_did() {
 
 #[tokio::test]
 async fn an_account_without_quota_hands_on_the_short_form() {
-    let lab = Lab::new(&["a", "b", "c"]).await;
-    let session = lab.long_session().await;
-    lab.option(&session, "route", "a/mock-smart,b/mock-smart").await;
-    lab.set("a", "mock_window", "1000000");
-    lab.set("b", "mock_window", "1000000");
-    let limit = "You've hit your weekly limit · resets 6am (UTC)";
-    lab.set("a", "mock_too_long", &format!("Prompt is too long · automatic compaction failed: {limit}"));
-    lab.set("a", "mock_no_quota", limit);
+    // The next account comes from the route, or from fixed fallbacks without any route.
+    for fixed in [false, true] {
+        let lab = Lab::new(&["a", "b", "c"]).await;
+        let targets = ["a/mock-smart", "b/mock-smart"];
+        let session = lab.long_session_on(100, if fixed { &targets } else { &[] }).await;
+        if !fixed {
+            lab.option(&session, "route", &targets.join(",")).await;
+        }
+        assert_eq!(session.meta_snapshot().await.route_chain.is_empty(), fixed);
+        lab.set("a", "mock_window", "1000000");
+        lab.set("b", "mock_window", "1000000");
+        let limit = "You've hit your weekly limit · resets 6am (UTC)";
+        lab.set("a", "mock_too_long", &format!("Prompt is too long · automatic compaction failed: {limit}"));
+        lab.set("a", "mock_no_quota", limit);
 
-    assert!(failed_over(&say(&session, "go on").await.unwrap()));
-    assert_eq!(lab.last_reply(&session).0, "b/mock-smart");
-    assert_eq!(lab.calls("a").len(), 2);
-    let calls = lab.calls("b");
+        let res = say(&session, "go on").await;
+        assert!(res.as_ref().is_ok_and(failed_over), "fixed={fixed}: {res:?}");
+        assert_eq!(lab.last_reply(&session).0, "b/mock-smart");
+        assert_eq!(lab.calls("a").len(), 2);
+        let calls = lab.calls("b");
+        assert!(calls.len() == 1 && calls[0] < 210_000, "{calls:?}");
+        assert_eq!(lab.provider_logs("a"), 0);
+    }
+}
+
+#[tokio::test]
+async fn a_history_that_fits_no_model_is_short_from_the_first_try() {
+    let lab = Lab::new(&["a", "b", "c"]).await;
+    let session = lab.long_session(450).await;
+    lab.set("a", "mock_window", "1000000");
+    say(&session, "go on").await.unwrap();
+    let calls = lab.calls("a");
     assert!(calls.len() == 1 && calls[0] < 210_000, "{calls:?}");
-    assert_eq!(lab.provider_logs("a"), 0);
+    assert!(lab.last_reply(&session).1.contains("are left out here"));
+
+    // Too long even so: the second try is shorter still.
+    let session = lab.long_session(450).await;
+    lab.set("a", "mock_window", "1000");
+    say(&session, "go on").await.unwrap_err();
+    let calls = lab.calls("a");
+    assert!(calls.len() == 3 && calls[2] < 110_000, "{calls:?}");
 }
