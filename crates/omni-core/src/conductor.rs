@@ -1727,7 +1727,8 @@ impl SessionConductor {
     }
 
     /// Have the provider delete its log of a conversation that is no longer used. Only one that
-    /// never finished a turn: it holds nothing but what Omni sent and has saved itself.
+    /// never finished a turn: Omni has saved what it sent, pictures included, and what came back.
+    /// Only a picture that a Codex tool returned together with text is not saved anywhere else.
     async fn discard_unfinished(&self, binding: AccountBinding) {
         if binding.synced_seq > 0 {
             return;
@@ -1833,6 +1834,7 @@ impl SessionConductor {
                 .filter(|h| h.client.is_alive())
                 .map(|h| h.native_session_id.clone())
         };
+        let shortening = history_limit.is_some();
         let (cwd, binding, system_prompt, history_limit) = {
             let mut meta = self.meta.lock().await;
             // A conversation that never finished a turn only exists while its process runs.
@@ -1898,9 +1900,10 @@ impl SessionConductor {
 
         let mut entries = transform::build_seed_entries(&inputs, plugin_transforms.as_deref());
         let too_long = transform::seed_size(&entries) > LONGEST_HISTORY;
+        let restarted = shortening && binding.is_none();
         if let Some(limit) = history_limit.or(too_long.then_some(SHORT_HISTORY)) {
             self.meta.lock().await.history_limit.get_or_insert(limit);
-            transform::shorten(&mut entries, limit);
+            transform::shorten(&mut entries, limit, restarted);
         }
         if entries.is_empty() {
             return Ok((None, binding.map(|b| b.native_session_id), false));

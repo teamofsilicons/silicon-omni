@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use base64::Engine as _;
 use omni_core::acp_server::AcpConnection;
 use omni_core::conductor::SessionConductor;
 use omni_core::{OmniEngine, OmniPaths};
@@ -523,6 +524,42 @@ async fn a_history_too_long_even_when_shortened_stops_and_says_so() {
     drop(session);
     let store = omni_core::store::SessionStore::new(OmniPaths::new(lab.tmp.path().join("omni-home")));
     assert_eq!(store.load_meta(&id).unwrap().history_limit, Some(200_000));
+}
+
+#[tokio::test]
+async fn pictures_that_are_too_much_stay_with_omni_and_the_model_is_told() {
+    let lab = Lab::new(&["a"]).await;
+    let picture = base64::engine::general_purpose::STANDARD.encode(vec![7u8; 60_000]);
+    let show = async |session: &SessionConductor| {
+        session.prompt(vec![
+            AcpContentBlock::Text { text: "look at this".into() },
+            AcpContentBlock::Image { mime_type: "image/png".into(), data: picture.clone() },
+        ]).await
+    };
+    let omni_has_it = |session: &SessionConductor| {
+        let updates = session.replay_as_acp_updates().unwrap();
+        serde_json::to_string(&updates).unwrap().contains(&picture)
+    };
+
+    // The pictures of a conversation pile up. It starts again without them, and the model knows.
+    let session = lab.session(&["a/mock-smart"], None).await;
+    lab.set("a", "mock_window", "100000");
+    show(&session).await.unwrap();
+    let res = show(&session).await;
+    assert_eq!(lab.calls("a").len(), 3, "{res:?}");
+    res.unwrap();
+    let reply = lab.last_reply(&session).1;
+    assert!(reply.contains("Earlier pictures are no longer included"), "{reply}");
+    assert!(omni_has_it(&session));
+
+    // The very first message fails: the provider's copy goes, the picture stays with Omni.
+    let session = lab.session(&["a/mock-smart"], None).await;
+    lab.set("a", "mock_window", "1000");
+    let logs = lab.provider_logs("a");
+    let error = show(&session).await.unwrap_err();
+    assert!(error.starts_with("This message is too long"), "{error}");
+    assert_eq!(lab.provider_logs("a"), logs);
+    assert!(omni_has_it(&session));
 }
 
 #[tokio::test]

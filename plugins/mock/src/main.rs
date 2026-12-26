@@ -58,6 +58,9 @@ struct MockNativeSession {
     model: String,
     system_prompt: Option<String>,
     history: Vec<String>,
+    /// Bytes of the pictures in it. Omni cannot hand them on.
+    #[serde(default)]
+    pictures: usize,
     native_seeded_items: usize,
 }
 
@@ -478,6 +481,7 @@ impl PluginHandler for MockPlugin {
                 model: params.model.clone(),
                 system_prompt: None,
                 history: Vec::new(),
+                pictures: 0,
                 native_seeded_items: 0,
             }
         });
@@ -506,10 +510,9 @@ impl PluginHandler for MockPlugin {
 /// Answer like a provider whose model holds only as many bytes as the account's `mock_window`
 /// says. The size of every call is noted in `mock_calls`, one per line. What does fit gets the
 /// text in `mock_no_quota` as an error, if there is one.
-fn too_long(account_dir: &str, history: &[String], prompt: &str) -> Option<RpcError> {
+fn too_long(account_dir: &str, size: usize) -> Option<RpcError> {
     let dir = Path::new(account_dir);
     let window: usize = fs::read_to_string(dir.join("mock_window")).ok()?.trim().parse().ok()?;
-    let size = history.iter().map(String::len).sum::<usize>() + prompt.len();
     let mut calls = fs::read_to_string(dir.join("mock_calls")).unwrap_or_default();
     calls.push_str(&format!("{size}\n"));
     let _ = fs::write(dir.join("mock_calls"), calls);
@@ -656,6 +659,7 @@ async fn handle_acp_request(
                 model: st.model.clone(),
                 system_prompt: sp,
                 history: Vec::new(),
+                pictures: 0,
                 native_seeded_items: 0,
             };
             let _ = save_native_session(&st.account_dir, &sess);
@@ -772,7 +776,7 @@ async fn handle_acp_request(
             }
 
             let cancel_notify = Arc::new(Notify::new());
-            let (account_id, model, system_prompt, prior_history, seeded_count) = {
+            let (account_id, model, system_prompt, prior_history, prior_pictures, seeded_count) = {
                 let mut st = state.lock().await;
                 let account_id = st.account_id.clone();
                 let default_model = st.model.clone();
@@ -787,6 +791,7 @@ async fn handle_acp_request(
                         model: default_model,
                         system_prompt: default_sp,
                         history: Vec::new(),
+                        pictures: 0,
                         native_seeded_items: 0,
                     });
                 (
@@ -794,14 +799,24 @@ async fn handle_acp_request(
                     sess.model.clone(),
                     sess.system_prompt.clone(),
                     sess.history.clone(),
+                    sess.pictures,
                     sess.native_seeded_items,
                 )
             };
 
+            let pictures: usize = p.prompt.iter().map(|b| match b {
+                AcpContentBlock::Image { data, .. } => data.len(),
+                _ => 0,
+            }).sum();
             let account_dir = state.lock().await.account_dir.clone();
-            if let Some(error) = too_long(&account_dir, &prior_history, &prompt_text) {
+            let size = prior_history.iter().map(String::len).sum::<usize>()
+                + prompt_text.len() + prior_pictures + pictures;
+            if let Some(error) = too_long(&account_dir, size) {
                 state.lock().await.cancels.remove(&p.session_id);
                 return RpcResponse::err(req.id, error);
+            }
+            if let Some(sess) = state.lock().await.sessions.get_mut(&p.session_id) {
+                sess.pictures += pictures;
             }
 
             let send_update = |upd: AcpSessionUpdate| {
