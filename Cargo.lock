@@ -1068,8 +1068,8 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-tungstenite 0.28.0",
- "tower-http",
  "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -1731,9 +1731,11 @@ dependencies = [
  "omni-core",
  "omni-dashboard",
  "omni-protocol",
+ "reqwest",
  "rpassword",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -2042,7 +2044,6 @@ dependencies = [
  "tower",
  "tower-layer",
  "tower-service",
- "tracing",
  "url",
 ]
 
