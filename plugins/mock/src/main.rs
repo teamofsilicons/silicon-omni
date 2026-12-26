@@ -19,7 +19,8 @@ use omni_protocol::{
     ACP_PROTOCOL_VERSION, AccountAuthReport, AccountDirParams, AcpContentBlock, AcpSessionUpdate,
     AcpToolCallContent, ActionScope, AuthLogoutParams, AuthMethodDescriptor, AuthMethodKind,
     AuthSlotStatus, AuthStartParams, AuthStatus, AuthStep, AuthSubmitParams, BillingModel, Block,
-    FormField, FormFieldKind, ImplementationInfo, InitializeResult, LimitsGetResult,
+    DiscardSessionParams, FormField, FormFieldKind, ImplementationInfo, InitializeResult,
+    LimitsGetResult,
     ModelDescriptor, ModelsListResult, OAuthCallback, PermissionOption, PlanInfo,
     PluginActionDescriptor, PluginHealth, PrepareSpawnParams, QuotaKind, QuotaMeter,
     RequestPermissionParams, RpcError, RpcMessage, RpcNotification, RpcRequest, RpcResponse,
@@ -494,6 +495,26 @@ impl PluginHandler for MockPlugin {
             native_session_id: native_id,
         })
     }
+
+    async fn discard_session(&self, params: DiscardSessionParams) -> Result<Value, RpcError> {
+        let path = native_session_path(&params.account_dir, &params.native_session_id);
+        fs::remove_file(path).map_err(|e| RpcError::internal(e.to_string()))?;
+        Ok(json!({ "discarded": true }))
+    }
+}
+
+/// Answer like a provider whose model holds only as many bytes as the account's `mock_window`
+/// says. The size of every call is noted in `mock_calls`, one per line.
+fn too_long(account_dir: &str, history: &[String], prompt: &str) -> Option<RpcError> {
+    let dir = Path::new(account_dir);
+    let window: usize = fs::read_to_string(dir.join("mock_window")).ok()?.trim().parse().ok()?;
+    let size = history.iter().map(String::len).sum::<usize>() + prompt.len();
+    let mut calls = fs::read_to_string(dir.join("mock_calls")).unwrap_or_default();
+    calls.push_str(&format!("{size}\n"));
+    let _ = fs::write(dir.join("mock_calls"), calls);
+    let answer = fs::read_to_string(dir.join("mock_too_long"))
+        .unwrap_or_else(|_| "Prompt is too long".into());
+    (size > window).then(|| RpcError::internal(answer))
 }
 
 // ---- Embedded Mock ACP v1 Harness (`--acp-harness`) ----
@@ -773,6 +794,12 @@ async fn handle_acp_request(
                 )
             };
 
+            let account_dir = state.lock().await.account_dir.clone();
+            if let Some(error) = too_long(&account_dir, &prior_history, &prompt_text) {
+                state.lock().await.cancels.remove(&p.session_id);
+                return RpcResponse::err(req.id, error);
+            }
+
             let send_update = |upd: AcpSessionUpdate| {
                 let notif = RpcNotification::new(
                     acp_method::SESSION_UPDATE,
@@ -929,7 +956,9 @@ async fn handle_acp_request(
                     content: AcpContentBlock::Text { text: "Saved progress.".into() },
                 });
                 state.lock().await.cancels.remove(&p.session_id);
-                return RpcResponse::err(req.id, RpcError::internal("503 service unavailable"));
+                let error = fs::read_to_string(Path::new(&account_dir).join("mock_too_long"))
+                    .unwrap_or_else(|_| "503 service unavailable".into());
+                return RpcResponse::err(req.id, RpcError::internal(error));
             }
 
             let reply = format!(

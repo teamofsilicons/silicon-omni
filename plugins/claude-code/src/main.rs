@@ -35,8 +35,8 @@ use omni_plugin_sdk::{
 use omni_protocol::{
     ACP_PROTOCOL_VERSION, AccountAuthReport, AccountDirParams, AcpContentBlock, AcpSessionUpdate,
     ActionScope, AuthLogoutParams, AuthMethodDescriptor, AuthMethodKind, AuthSlotStatus,
-    AuthStartParams, AuthStatus, AuthStep, AuthSubmitParams, BillingModel, FormField,
-    FormFieldKind, ImplementationInfo, InitializeResult, LimitsGetResult, McpServerConfig,
+    AuthStartParams, AuthStatus, AuthStep, AuthSubmitParams, BillingModel,
+    DiscardSessionParams, FormField, FormFieldKind, ImplementationInfo, InitializeResult, LimitsGetResult, McpServerConfig,
     MeterState, ModelDescriptor, ModelsListResult, OAuthCallback, PermissionMode, PlanInfo,
     PluginActionDescriptor, PluginHealth, PrepareSpawnParams, QuotaBreakdownRow, QuotaKind,
     QuotaMeter, QuotaScope, PermissionOption, PermissionOutcome, RequestPermissionParams,
@@ -940,6 +940,20 @@ impl PluginHandler for ClaudeCodePlugin {
             native_session_id: native_id,
         })
     }
+
+    async fn discard_session(&self, params: DiscardSessionParams) -> Result<Value, RpcError> {
+        discard(&params)
+    }
+}
+
+/// Delete the log of one conversation, and the folder Claude Code may keep next to it.
+fn discard(params: &DiscardSessionParams) -> Result<Value, RpcError> {
+    uuid::Uuid::parse_str(&params.native_session_id)
+        .map_err(|_| RpcError::invalid_params("not a Claude Code session ID"))?;
+    let log = claude_session_path(&params.account_dir, &params.cwd, &params.native_session_id);
+    let removed = fs::remove_file(&log).is_ok();
+    let _ = fs::remove_dir_all(log.with_extension(""));
+    Ok(json!({ "discarded": removed }))
 }
 
 fn parse_minor_money(obj: &Value) -> Option<f64> {
@@ -2330,6 +2344,28 @@ async fn handle_bridge_req(req: RpcRequest, bridge: Arc<Mutex<ClaudeBridge>>) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn discarding_removes_only_that_conversation() {
+        let dir = std::env::temp_dir().join(format!("omni-discard-{}", uuid::Uuid::new_v4()));
+        let (gone, kept) = (uuid::Uuid::new_v4().to_string(), uuid::Uuid::new_v4().to_string());
+        let account_dir = dir.display().to_string();
+        let path = |id: &str| claude_session_path(&account_dir, "/work/app", id);
+        for id in [&gone, &kept] {
+            fs::create_dir_all(path(id).with_extension("")).unwrap();
+            fs::write(path(id), "{}").unwrap();
+        }
+        let params = |id: &str| DiscardSessionParams {
+            account_dir: account_dir.clone(),
+            cwd: "/work/app".into(),
+            native_session_id: id.into(),
+        };
+        assert_eq!(discard(&params(&gone)).unwrap()["discarded"], true);
+        assert!(!path(&gone).exists() && !path(&gone).with_extension("").exists());
+        assert!(path(&kept).exists() && path(&kept).with_extension("").exists());
+        assert!(discard(&params("../../../work")).is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn a_missing_conversation_is_reported_as_not_found() {

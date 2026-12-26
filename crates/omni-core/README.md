@@ -1,6 +1,6 @@
 # omni-core
 
-Last updated: 2026-12-26
+Last updated: 2026-12-27
 
 The engine of Omni. It keeps sessions, picks the provider and model for each turn, runs plugins and agent programs, and answers clients. `omni-cli` runs it as a daemon, and `omni-dashboard` shows it.
 
@@ -13,7 +13,8 @@ One prompt, from start to end:
 3. Before the turn, `follow_route` asks `src/routing.rs` where the session's route leads now. It weighs live models, limits, plan ranking, replacement rules and categories.
 4. The message is saved first. Then `attach` brings that provider's conversation up to date with what it missed (`src/transform.rs`) and starts the agent program if needed (`src/acp_client.rs`, using the start command from the plugin through `src/plugin_client.rs`).
 5. The answer streams to every connected client and is saved as events (`src/store.rs`).
-6. If the provider fails, the turn goes on with the next target on the route. If none is left, the client gets one clear error.
+6. If the provider fails, the turn goes on with the next target on the route. If none is left, the client gets one clear error. One message is tried at most 8 times.
+7. A conversation that is too long is nobody's fault, so nothing else is tried. The same target gets it once more, shortened to about 200 KB (`shorten` in `src/transform.rs`): long tool results are cut first, then the oldest part goes, but the first and the latest request stay. If that does not fit either, the turn ends with one plain sentence. The session remembers it (`historyLimit` in its metadata), so other providers get the short form too.
 
 Other files: `registry.rs` (installed plugins and accounts), `plugin_store.rs` (calls the plugin store), `trace.rs` (request history for the dashboard), `env.rs` (reads your login shell so agent programs are found), `paths.rs` (where files live).
 
@@ -47,7 +48,7 @@ All in `OMNI_HOME`, readable only by its owner:
 
 ## Things that surprise people
 
-- Omni's saved session is the real one. Provider conversations are copies that can be rebuilt, so a session can move between providers.
+- Omni's saved session is the real one. Provider conversations are copies that can be rebuilt, so a session can move between providers. A copy that never finished a turn is deleted again (`session/discard`).
 - A running session follows its route. Changing a category moves open sessions on their next turn, unless they were set to one exact `account/model`.
 - Private reasoning is never passed from one provider to another.
 - After 10 minutes without clients or work the daemon stops all child processes. The next request wakes it.

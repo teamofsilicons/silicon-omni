@@ -1,6 +1,6 @@
 # Plugins
 
-Last updated: 2026-12-26
+Last updated: 2026-12-27
 
 One folder per agent program that Omni can drive. Each is a small Rust program that Omni starts, built with `crates/omni-plugin-sdk`. People get them from the plugin store with `omni add <id>`: Omni itself comes without any.
 

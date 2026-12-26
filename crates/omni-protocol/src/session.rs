@@ -260,6 +260,10 @@ pub struct SessionMeta {
     /// `None` in sessions saved before 2.3.2.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub route_options: Option<RouteOptions>,
+    /// Set once this conversation was too long for a model: from then on, a provider that has to
+    /// be told the history gets about this many bytes of it. Omni itself keeps everything.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history_limit: Option<usize>,
     #[serde(default)]
     pub mcp_servers: Vec<McpServerConfig>,
     /// Map from `account_id` -> native session binding + sync watermark.

@@ -160,6 +160,7 @@ impl SessionStore {
             fallback_targets,
             route_chain,
             route_options,
+            history_limit: None,
             mcp_servers,
             bindings: BTreeMap::new(),
             next_seq: 1,
@@ -394,6 +395,7 @@ impl SessionStore {
             fallback_targets: source.fallback_targets,
             route_chain,
             route_options,
+            history_limit: source.history_limit,
             mcp_servers: source.mcp_servers,
             // Clean bindings so any target harness seeds full canonical history on first turn.
             bindings: BTreeMap::new(),

@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 
 use omni_protocol::{
     AccountAuthReport, AccountDirParams, AuthLogoutParams, AuthMethodDescriptor,
-    AuthMethodsResult, AuthStartParams, AuthStep, AuthSubmitParams, LimitsGetResult,
-    ModelsListResult, PluginActionDescriptor, PluginActionsResult, PluginHealth, PluginPong,
+    AuthMethodsResult, AuthStartParams, AuthStep, AuthSubmitParams, DiscardSessionParams,
+    LimitsGetResult, ModelsListResult, PluginActionDescriptor, PluginActionsResult, PluginHealth, PluginPong,
     PrepareSpawnParams, RpcError, RpcMessage, RpcRequest, RunActionParams, RunActionResult,
     SeedSessionParams, SeedSessionResult, SpawnSpec, SteerParams, TransformBlocksParams,
     TransformBlocksResult, pcp_method,
@@ -568,6 +568,15 @@ impl PluginClientPool {
         params: &SeedSessionParams,
     ) -> Result<SeedSessionResult, PluginClientError> {
         self.call_with_retry(plugin, pcp_method::SEED, Some(params), DEFAULT_RPC_TIMEOUT)
+            .await
+    }
+
+    pub async fn discard_session(
+        &self,
+        plugin: &LoadedPlugin,
+        params: &DiscardSessionParams,
+    ) -> Result<Value, PluginClientError> {
+        self.call_with_retry(plugin, pcp_method::DISCARD, Some(params), Duration::from_secs(15))
             .await
     }
 

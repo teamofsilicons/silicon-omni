@@ -9,7 +9,10 @@ use std::time::Duration;
 use omni_core::acp_server::AcpConnection;
 use omni_core::conductor::SessionConductor;
 use omni_core::{OmniEngine, OmniPaths};
-use omni_protocol::{AcpContentBlock, AuthStep, EventPayload, MetaKind, PlanTier, SessionPromptResult};
+use omni_protocol::{
+    AcpContentBlock, AuthStep, Block, DeliveryMode, Event, EventPayload, MetaKind, PermissionMode,
+    PlanTier, SessionPromptResult,
+};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
@@ -119,6 +122,65 @@ impl Lab {
     async fn ask(&self, session: &SessionConductor, text: &str) -> (String, String) {
         say(session, text).await.unwrap();
         self.last_reply(session)
+    }
+
+    /// The size of every call that reached this account's model (needs `mock_window`).
+    fn calls(&self, id: &str) -> Vec<usize> {
+        let noted = fs::read_to_string(self.account_file(id, "mock_calls")).unwrap_or_default();
+        noted.lines().map(|size| size.parse().unwrap()).collect()
+    }
+
+    /// How many conversations this account's provider keeps on disk.
+    fn provider_logs(&self, id: &str) -> usize {
+        fs::read_dir(self.account_file(id, "sessions")).map_or(0, |dir| dir.count())
+    }
+
+    /// The errors and shortenings in a session, by what a person reads.
+    fn errors(&self, session: &SessionConductor) -> Vec<String> {
+        let events = self.engine.read_session_events(&session.session_id(), None).unwrap();
+        events.into_iter().filter_map(|e| match e.payload {
+            EventPayload::Error { message, .. } => Some(message),
+            _ => None,
+        }).collect()
+    }
+
+    /// A session with 1.2 MB of history, most of it tool results, that starts on `a/mock-smart`
+    /// and has four more targets to fall back on.
+    async fn long_session(&self) -> Arc<SessionConductor> {
+        let cwd = self.tmp.path().display().to_string();
+        let meta = self.engine.store.create_session(
+            None, cwd, None, PermissionMode::default(), DeliveryMode::default(), None, Vec::new(),
+        ).unwrap();
+        let text = |text: String| vec![Block::Text { text }];
+        let events: Vec<Event> = (0..100)
+            .flat_map(|turn| {
+                let call_id = format!("call{turn}");
+                [
+                    EventPayload::User {
+                        message_id: format!("m{turn}"),
+                        blocks: text(format!("request {turn}.")),
+                        injected: false,
+                    },
+                    EventPayload::ToolCall {
+                        call_id: call_id.clone(), name: "read".into(), kind: Default::default(),
+                        input: json!({ "file": turn }), locations: Vec::new(),
+                    },
+                    EventPayload::ToolResult {
+                        call_id, name: "read".into(), status: Default::default(),
+                        output: text(format!("file {turn}. {}", "tool ".repeat(2_000))),
+                        diff: None, is_error: false,
+                    },
+                    EventPayload::Text { blocks: text(format!("answer {turn}. {}", "word ".repeat(400))) },
+                ]
+                .map(|payload| (turn, payload))
+            })
+            .enumerate()
+            .map(|(seq, (turn, payload))| Event::new(seq as u64 + 1, turn, &meta.session_id, payload))
+            .collect();
+        self.engine.store.append_events_batch(&events).unwrap();
+        let session = self.engine.load_session(&meta.session_id).await.unwrap();
+        self.option(&session, "route", "a/mock-smart,a/mock-fast,b/mock-smart,b/mock-fast,c/mock-fast").await;
+        session
     }
 }
 
@@ -382,4 +444,117 @@ async fn an_open_session_takes_the_levels_only_its_model_has() {
         .await;
     let message = refused["error"]["message"].as_str().unwrap();
     assert!(message.contains("bogus") && message.contains("max, persistent"), "{message}");
+}
+
+#[tokio::test]
+async fn a_history_too_long_is_shortened_once_on_the_same_model() {
+    for answer in [
+        "Prompt is too long",
+        "Codex ran out of room in the model's context window. Start a new thread or clear earlier \
+         history before retrying.",
+    ] {
+        let lab = Lab::new(&["a", "b", "c"]).await;
+        let session = lab.long_session().await;
+        for id in ["a", "b", "c"] {
+            lab.set(id, "mock_window", "1000000");
+            lab.set(id, "mock_too_long", answer);
+        }
+
+        let res = say(&session, "go on").await.unwrap();
+        let calls = lab.calls("a");
+        assert_eq!(calls.len(), 2, "one full try and one short one: {calls:?}");
+        assert!(calls[0] > 1_000_000 && calls[1] < 210_000, "{calls:?}");
+        assert!(lab.calls("b").is_empty() && lab.calls("c").is_empty());
+        assert!(!failed_over(&res));
+        assert_eq!(res.meta.unwrap()["omni"]["historyShortened"], true);
+        let (target, reply) = lab.last_reply(&session);
+        assert_eq!(target, "a/mock-smart");
+        for part in ["request 0.", "request 99.", "file 99.", "answer 99.", "go on", "are left out here"] {
+            assert!(reply.contains(part), "{part} is missing");
+        }
+        assert!(!reply.contains("answer 1."));
+        assert_eq!(lab.provider_logs("a"), 1, "the failed try leaves no copy behind");
+
+        // The next message goes on from there, and so does another account.
+        say(&session, "and on").await.unwrap();
+        assert_eq!(lab.calls("a").len(), 3);
+        lab.set("a", "mock_down", "");
+        assert!(failed_over(&say(&session, "elsewhere").await.unwrap()));
+        let calls = lab.calls("b");
+        assert!(calls.len() == 1 && calls[0] < 210_000, "{calls:?}");
+
+        // Omni itself still has everything.
+        let events = lab.engine.read_session_events(&session.session_id(), None).unwrap();
+        assert!(serde_json::to_string(&events).unwrap().contains("answer 1."));
+    }
+}
+
+#[tokio::test]
+async fn a_history_too_long_even_when_shortened_stops_and_says_so() {
+    let lab = Lab::new(&["a", "b", "c"]).await;
+    let session = lab.long_session().await;
+    for id in ["a", "b", "c"] {
+        lab.set(id, "mock_window", "1000");
+    }
+    for round in 1..=3 {
+        let error = say(&session, "go on").await.unwrap_err();
+        assert!(error.starts_with("This conversation is too long for `mock-smart`"), "{error}");
+        assert!(error.contains("Start a new conversation"), "{error}");
+        assert_eq!(lab.errors(&session).last(), Some(&error));
+        assert_eq!(lab.calls("a").len(), 2 * round, "nothing happens without a new message");
+    }
+    // Only the very first try sent everything.
+    let calls = lab.calls("a");
+    assert!(calls[0] > 1_000_000 && calls[1..].iter().all(|size| *size < 210_000), "{calls:?}");
+    assert!(lab.calls("b").is_empty() && lab.calls("c").is_empty());
+    assert_eq!(lab.provider_logs("a"), 0, "failed tries leave no copies behind");
+
+    // It also knows after a restart that this conversation has to be short.
+    let id = session.session_id();
+    drop(session);
+    let store = omni_core::store::SessionStore::new(OmniPaths::new(lab.tmp.path().join("omni-home")));
+    assert_eq!(store.load_meta(&id).unwrap().history_limit, Some(200_000));
+}
+
+#[tokio::test]
+async fn a_message_that_is_too_long_itself_is_not_sent_twice() {
+    let lab = Lab::new(&["a", "b"]).await;
+    let session = lab.session(&["a/mock-smart", "b/mock-smart"], None).await;
+    lab.set("a", "mock_window", "1000");
+    lab.set("b", "mock_window", "1000");
+    let error = say(&session, &"word ".repeat(1_000)).await.unwrap_err();
+    assert!(error.starts_with("This message is too long for `mock-smart`"), "{error}");
+    assert_eq!(lab.calls("a").len(), 1);
+    assert!(lab.calls("b").is_empty());
+}
+
+#[tokio::test]
+async fn a_message_is_never_tried_more_than_eight_times() {
+    let ids: Vec<String> = (0..10).map(|n| format!("acc{n}")).collect();
+    let lab = Lab::new(&ids.iter().map(String::as_str).collect::<Vec<_>>()).await;
+    let models: Vec<String> = ids.iter().map(|id| format!("{id}/mock-smart")).collect();
+    let session = lab.session(&models.iter().map(String::as_str).collect::<Vec<_>>(), None).await;
+    for id in &ids {
+        lab.set(id, "mock_down", "");
+    }
+    let error = say(&session, "hello").await.unwrap_err();
+    assert!(error.starts_with("Omni tried this message 8 times and stopped."), "{error}");
+    assert!(error.contains("503"), "{error}");
+    assert_eq!(lab.errors(&session).len(), 8);
+    assert_eq!(ids.iter().map(|id| lab.provider_logs(id)).sum::<usize>(), 0);
+}
+
+#[tokio::test]
+async fn a_turn_that_outgrows_the_model_goes_on_once_with_what_it_did() {
+    let lab = Lab::new(&["a", "b"]).await;
+    let session = lab.session(&["a/mock-down-after-progress", "b/mock-smart"], None).await;
+    lab.set("a", "mock_window", "1000000");
+    lab.set("b", "mock_window", "1000000");
+    lab.set("a", "mock_too_long", "Prompt is too long");
+    let error = say(&session, "update the button").await.unwrap_err();
+    assert!(error.contains("even after Omni shortened it"), "{error}");
+    let calls = lab.calls("a");
+    assert!(calls.len() == 2 && calls[1] > calls[0], "the second try knows the first: {calls:?}");
+    assert!(lab.calls("b").is_empty());
+    assert_eq!(lab.provider_logs("a"), 0);
 }

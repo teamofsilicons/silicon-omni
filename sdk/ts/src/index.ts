@@ -298,6 +298,8 @@ export interface PromptResult {
     omni?: {
       reason?: string;
       failover?: { from: string; to: string; reason: string };
+      /** The conversation was too long for the model, so it got a shorter history. */
+      historyShortened?: boolean;
       injected?: boolean;
       mode?: string;
     };

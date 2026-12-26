@@ -10,8 +10,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use omni_protocol::{
-    AccountBinding, AcpContentBlock, AcpSessionUpdate, Block, DeliveryMode, ErrorKind, Event,
-    EventPayload, MetaKind, ModelTarget, PermissionMode, RouteOptions, RpcError,
+    AccountBinding, AcpContentBlock, AcpSessionUpdate, Block, DeliveryMode, DiscardSessionParams,
+    ErrorKind, Event, EventPayload, MetaKind, ModelTarget, PermissionMode, RouteOptions, RpcError,
     SeedSessionParams, SeedSessionResult,
     SessionMeta, SessionPromptResult, SessionUpdateParams, SteerParams, SystemPromptConfig,
     SystemPromptMode, ToolKind, ToolLocation, ToolStatus, TransformBlocksParams, TurnStopReason,
@@ -29,6 +29,16 @@ use crate::registry::{LoadedPlugin, Registry};
 use crate::store::{SessionStore, StoreError, now_iso};
 use crate::trace::{RequestTrace, TraceStore};
 use crate::transform;
+
+/// How often one message is tried, over all accounts and models. Each try may send the whole
+/// conversation again, so no fault may go on without end.
+const MAX_TRIES: usize = 8;
+
+/// What a provider gets of a conversation that was too long for a model, in bytes of text. That
+/// is about 60,000 tokens: it fits the usual models and leaves room to go on.
+const SHORT_HISTORY: usize = 200_000;
+/// Any shorter and there would be too little left to go on with.
+const SHORTEST_HISTORY: usize = 20_000;
 
 /// Live item broadcast to all northbound subscribers of a session (ACP + Dashboard WS).
 #[derive(Debug, Clone)]
@@ -176,8 +186,12 @@ struct TurnRoute {
     selectors: Vec<String>,
     candidates: VecDeque<ModelTarget>,
     attempted: HashSet<(String, String)>,
+    tries: usize,
     last_failover: Option<Value>,
     continuing: bool,
+    user_seq: u64,
+    /// Set once the history was shortened for this message. That happens once.
+    history_limit: Option<usize>,
     /// Accounts whose lost conversation was already rebuilt during this turn.
     rebuilt: HashSet<String>,
 }
@@ -209,9 +223,9 @@ pub struct SessionConductor {
     tx: broadcast::Sender<Arc<SessionBroadcast>>,
     permission_forwarder: RwLock<Option<PermissionCallback>>,
     route_resolver: RwLock<Option<RouteResolverFn>>,
-    /// Targets that failed recently and when to try them in their usual place again
-    /// (`None`: once the route changes). Until then they come last.
-    failures: std::sync::Mutex<HashMap<(String, String), Option<Instant>>>,
+    /// Targets that failed recently and when to try them in their usual place again. Until then
+    /// they come last.
+    failures: std::sync::Mutex<HashMap<(String, String), Instant>>,
     turn_settled: Notify,
 }
 
@@ -449,7 +463,7 @@ impl SessionConductor {
 
         let started = Instant::now();
         let (_, _, native_session_id, _) = self
-            .attach(&account.id, &plugin, &account_dir, &target, None)
+            .attach(&account.id, &plugin, &account_dir, &target, None, None)
             .await?;
         Ok(json!({
             "warmed": true,
@@ -696,21 +710,19 @@ impl SessionConductor {
 
     fn remember_failure(&self, target: &ModelTarget, kind: &ErrorKind) {
         let retry_after = match kind {
-            // The conversation will not get shorter.
-            ErrorKind::ContextLimit => None,
-            ErrorKind::Limit | ErrorKind::Auth => Some(Duration::from_secs(300)),
-            _ => Some(Duration::from_secs(120)),
+            ErrorKind::Limit | ErrorKind::Auth => Duration::from_secs(300),
+            _ => Duration::from_secs(120),
         };
         self.failures.lock().unwrap_or_else(|e| e.into_inner()).insert(
             (target.account_id.clone(), target.model.clone()),
-            retry_after.map(|wait| Instant::now() + wait),
+            Instant::now() + retry_after,
         );
     }
 
     fn put_failures_last(&self, targets: &mut [ModelTarget]) {
         let mut failures = self.failures.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
-        failures.retain(|_, retry_at| retry_at.is_none_or(|at| at > now));
+        failures.retain(|_, retry_at| *retry_at > now);
         targets.sort_by_key(|t| failures.contains_key(&(t.account_id.clone(), t.model.clone())));
     }
 
@@ -1015,8 +1027,11 @@ impl SessionConductor {
             selectors: route_chain,
             candidates,
             attempted: HashSet::new(),
+            tries: 0,
             last_failover: None,
             continuing: false,
+            user_seq,
+            history_limit: None,
             rebuilt: HashSet::new(),
         };
         while let Some(target) = route.candidates.pop_front() {
@@ -1027,7 +1042,8 @@ impl SessionConductor {
             if !route.attempted.insert(target_key.clone()) {
                 continue;
             }
-            let idx = route.attempted.len() - 1;
+            let idx = route.tries;
+            route.tries += 1;
 
             // 1. Resolve account/plugin, delta-seed foreign history, and ensure warm ACP harness.
             let setup: Result<(omni_protocol::AccountRecord, LoadedPlugin, Option<String>, Arc<AcpClient>, String, bool), String> = async {
@@ -1052,6 +1068,7 @@ impl SessionConductor {
                         &account_dir,
                         &target,
                         (!route.continuing).then_some(user_seq),
+                        route.history_limit,
                     )
                     .await?;
                 Ok((account, plugin, preamble, client, native_session_id, system_prompt_applied))
@@ -1422,6 +1439,9 @@ impl SessionConductor {
                     } else {
                         TurnStopReason::from_acp_stop_reason(&res.stop_reason)
                     };
+                    if route.history_limit.is_some() {
+                        self.meta.lock().await.history_limit = route.history_limit;
+                    }
                     let usage = res.usage.clone().or(streamed_usage);
                     collected_payloads.push(EventPayload::TurnEnd {
                         stop_reason: stop_reason.clone(),
@@ -1460,8 +1480,15 @@ impl SessionConductor {
                     if was_preempted {
                         res.stop_reason = "cancelled".into();
                         res.meta = Some(json!({ "omni": { "reason": "preempted_by_inject" } }));
-                    } else if let Some(fo) = route.last_failover {
-                        res.meta = Some(json!({ "omni": { "failover": fo } }));
+                    } else if route.last_failover.is_some() || route.history_limit.is_some() {
+                        let mut omni = json!({});
+                        if let Some(fo) = route.last_failover {
+                            omni["failover"] = fo;
+                        }
+                        if route.history_limit.is_some() {
+                            omni["historyShortened"] = json!(true);
+                        }
+                        res.meta = Some(json!({ "omni": omni }));
                     }
                     res.usage = usage;
                     return Ok(res);
@@ -1475,6 +1502,7 @@ impl SessionConductor {
                     // from its history and send the prompt again.
                     if matches!(&err, AcpClientError::Rpc { code: RpcError::NOT_FOUND, .. })
                         && collected_payloads.is_empty()
+                        && route.tries < MAX_TRIES
                         && route.rebuilt.insert(account.id.clone())
                     {
                         self.traces.finish(
@@ -1545,32 +1573,76 @@ impl SessionConductor {
         usage: Option<TurnUsage>,
     ) -> Result<(), String> {
         let kind = classify_error(&message);
-        if is_failover_error(&kind) {
+        let too_long = kind == ErrorKind::ContextLimit;
+        // Thoughts aren't portable. With no visible work we can resend the original
+        // request. Otherwise seed both sides of the interrupted turn in order.
+        let visible: Vec<_> = progress.iter().filter(|event| matches!(
+            event,
+            EventPayload::Text { .. } | EventPayload::ToolCall { .. } | EventPayload::ToolResult { .. }
+        )).collect();
+        route.continuing |= !visible.is_empty();
+        if too_long {
+            let added = serde_json::to_string(&visible).map_or(0, |text| text.len());
+            self.shorten_and_try_again(target, route, added).await;
+        } else if is_failover_error(&kind) {
             self.remember_failure(target, &kind);
             self.refresh_candidates_from_route_start(target, route).await;
         } else {
             route.candidates.clear();
         }
+        let gave_up = route.tries >= MAX_TRIES && !route.candidates.is_empty();
+        if gave_up {
+            route.candidates.clear();
+        }
 
         let cancelled = self.cancel_requested.load(Ordering::Acquire);
         let next = route.candidates.front().filter(|_| !cancelled);
-        // Thoughts aren't portable. With no visible work we can resend the original
-        // request. Otherwise seed both sides of the interrupted turn in order.
-        route.continuing |= progress.iter().any(|event| matches!(
-            event,
-            EventPayload::Text { .. } | EventPayload::ToolCall { .. } | EventPayload::ToolResult { .. }
-        ));
+        // When this is the end, the person gets a sentence that helps. The trace keeps the
+        // provider's own words.
+        let message = match next {
+            None if cancelled => message,
+            None if gave_up => format!(
+                "Omni tried this message {MAX_TRIES} times and stopped. The last answer came from \
+                 `{}`: {message}",
+                target.to_spec()
+            ),
+            None if too_long && route.history_limit.is_some() => format!(
+                "This conversation is too long for `{}`, even after Omni shortened it. Start a new \
+                 conversation, send a shorter message, or choose a model that can take more.",
+                target.model
+            ),
+            None if too_long => format!(
+                "This message is too long for `{}`. Send a shorter one, or choose a model that can \
+                 take more.",
+                target.model
+            ),
+            _ => message,
+        };
         progress.push(EventPayload::Error {
             kind,
             message: message.clone(),
             retryable: next.is_some(),
         });
+        let mut dropped = None;
         if let Some(next) = next {
-            let mut meta = self.meta.lock().await;
-            meta.active_target = Some(next.clone());
             // A failed process may have persisted only part of the turn. Rebuild
             // from canonical history if another model reuses this account.
-            meta.bindings.remove(&target.account_id);
+            let mut meta = self.meta.lock().await;
+            meta.active_target = Some(next.clone());
+            dropped = meta.bindings.remove(&target.account_id);
+        }
+        if let Some(limit) = route.history_limit.filter(|_| too_long && next.is_some()) {
+            progress.push(EventPayload::Meta {
+                kind: MetaKind::Compacted,
+                message: format!(
+                    "this conversation is too long for `{}`; trying once more with a shorter history",
+                    target.to_spec()
+                ),
+                detail: json!({ "historyLimit": limit, "reason": message }),
+            });
+            tracing::warn!(session_id = %self.session_id(), target = %target.to_spec(), limit,
+                "conversation too long, shortening its history");
+        } else if let Some(next) = next {
             progress.push(EventPayload::Meta {
                 kind: MetaKind::Failover,
                 message: format!("failed over {} -> {}: {message}", target.to_spec(), next.to_spec()),
@@ -1583,10 +1655,11 @@ impl SessionConductor {
                 to = %next.to_spec(), error = %message, "switching to fallback target");
         } else {
             // Keep a conversation worth resuming. One that never finished a turn is not: the
-            // provider may not even have saved it, and resuming it would fail from now on.
+            // provider may not even have saved it, and resuming it would fail from now on. Nor is
+            // one that is too long.
             let mut meta = self.meta.lock().await;
-            if meta.bindings.get(&target.account_id).is_some_and(|b| b.synced_seq == 0) {
-                meta.bindings.remove(&target.account_id);
+            if meta.bindings.get(&target.account_id).is_some_and(|b| b.synced_seq == 0 || too_long) {
+                dropped = meta.bindings.remove(&target.account_id);
             }
             drop(meta);
             let stop_reason = if cancelled { TurnStopReason::Cancelled } else { TurnStopReason::Error };
@@ -1598,6 +1671,10 @@ impl SessionConductor {
         let events = self.commit_events_batch_for_turn(
             turn, progress, Some((&target.account_id, &plugin_id, &target.model)), false, None,
         ).await?;
+        // Only now, when Omni has saved everything that happened in it.
+        if let Some(binding) = dropped {
+            self.discard_unfinished(binding).await;
+        }
         for event in events {
             let _ = self.tx.send(Arc::new(SessionBroadcast::CanonicalEvent(event)));
         }
@@ -1608,6 +1685,58 @@ impl SessionConductor {
             Ok(())
         } else {
             Err(message)
+        }
+    }
+
+    /// The history is too long. That is nobody's fault, and another account or model would be sent
+    /// just as much. So nothing else is tried, only the same target once more with less of it.
+    /// `added` is the size of what this try did before it failed.
+    async fn shorten_and_try_again(&self, target: &ModelTarget, route: &mut TurnRoute, added: usize) {
+        route.candidates.clear();
+        let mut meta = self.meta.lock().await;
+        let asked_for = meta.history_limit;
+        meta.history_limit.get_or_insert(SHORT_HISTORY);
+        if route.history_limit.is_some() {
+            return;
+        }
+        let known = route.continuing
+            || meta.bindings.get(&target.account_id).is_some_and(|b| b.synced_seq > 0);
+        // Stay on a model that was picked while this turn was running.
+        let again = meta.active_target.clone().unwrap_or_else(|| target.clone());
+        drop(meta);
+
+        let mut events = self.store.read_events(&self.session_id(), None).unwrap_or_default();
+        events.retain(|e| route.continuing || e.seq != route.user_seq);
+        let history = transform::slice_delta(&events, None);
+        let entries = transform::build_seed_entries(&transform::events_to_block_inputs(&history), None);
+        // A conversation the provider already worked in also holds things that are not in Omni's
+        // text, such as pictures. So there it helps to start again even if the text is short.
+        let sent = added
+            + transform::seed_size(&entries).min(asked_for.filter(|_| !known).unwrap_or(usize::MAX));
+        let limit = (sent / 2).clamp(SHORTEST_HISTORY, SHORT_HISTORY);
+        if known || limit < sent {
+            route.history_limit = Some(limit);
+            route.attempted.remove(&(again.account_id.clone(), again.model.clone()));
+            route.candidates.push_front(again);
+        }
+    }
+
+    /// Have the provider delete its log of a conversation that is no longer used. Only one that
+    /// never finished a turn: it holds nothing but what Omni sent and has saved itself.
+    async fn discard_unfinished(&self, binding: AccountBinding) {
+        if binding.synced_seq > 0 {
+            return;
+        }
+        let Ok(plugin) = self.registry.get_plugin(&binding.plugin_id) else {
+            return;
+        };
+        let params = DiscardSessionParams {
+            account_dir: self.registry.account_dir(&binding.account_id).display().to_string(),
+            cwd: self.meta.lock().await.cwd.clone(),
+            native_session_id: binding.native_session_id,
+        };
+        if let Err(err) = self.plugins.discard_session(&plugin, &params).await {
+            tracing::debug!(plugin = %binding.plugin_id, "could not discard an unused conversation: {err}");
         }
     }
 
@@ -1656,6 +1785,7 @@ impl SessionConductor {
         account_dir: &str,
         target: &ModelTarget,
         exclude_seq: Option<u64>,
+        history_limit: Option<usize>,
     ) -> Result<(Option<String>, Arc<AcpClient>, String, bool), String> {
         let mut rebuilt = false;
         loop {
@@ -1664,7 +1794,9 @@ impl SessionConductor {
                 meta.bindings.get(account_id).is_some_and(|b| b.synced_seq > 0)
             };
             let (preamble, native_seed_id, needs_reload) = self
-                .prepare_delta_seed(account_id, plugin, account_dir, &target.model, exclude_seq)
+                .prepare_delta_seed(
+                    account_id, plugin, account_dir, &target.model, exclude_seq, history_limit,
+                )
                 .await?;
             let expected = native_seed_id.clone();
             let (client, native_session_id, system_prompt_applied) = self
@@ -1688,6 +1820,7 @@ impl SessionConductor {
         account_dir: &str,
         target_model: &str,
         exclude_seq: Option<u64>,
+        history_limit: Option<usize>,
     ) -> Result<(Option<String>, Option<String>, bool), String> {
         let running = {
             let warm = self.warm.lock().await;
@@ -1695,7 +1828,7 @@ impl SessionConductor {
                 .filter(|h| h.client.is_alive())
                 .map(|h| h.native_session_id.clone())
         };
-        let (cwd, binding, system_prompt) = {
+        let (cwd, binding, system_prompt, history_limit) = {
             let mut meta = self.meta.lock().await;
             // A conversation that never finished a turn only exists while its process runs.
             if meta.bindings.get(account_id).is_some_and(|b| {
@@ -1707,6 +1840,7 @@ impl SessionConductor {
                 meta.cwd.clone(),
                 meta.bindings.get(account_id).cloned(),
                 meta.system_prompt.clone(),
+                history_limit.or(meta.history_limit),
             )
         };
 
@@ -1757,7 +1891,10 @@ impl SessionConductor {
             None
         };
 
-        let entries = transform::build_seed_entries(&inputs, plugin_transforms.as_deref());
+        let mut entries = transform::build_seed_entries(&inputs, plugin_transforms.as_deref());
+        if let Some(limit) = history_limit {
+            transform::shorten(&mut entries, limit);
+        }
         if entries.is_empty() {
             return Ok((None, binding.map(|b| b.native_session_id), false));
         }
@@ -1783,6 +1920,10 @@ impl SessionConductor {
                 .await
             {
                 Ok(SeedSessionResult::Native { native_session_id }) => {
+                    // Known from here on, so that it is cleared away if its process never starts.
+                    self.meta.lock().await.bindings.entry(account_id.to_owned()).or_insert_with(|| {
+                        new_binding(account_id, &plugin.manifest.id, &native_session_id)
+                    });
                     let ev = self
                         .commit_event(
                             EventPayload::Meta {
@@ -2058,21 +2199,15 @@ impl SessionConductor {
         }
 
         // Persist binding in SessionMeta.
+        let mut unused = None;
         {
             let mut meta = self.meta.lock().await;
             let entry = meta
                 .bindings
                 .entry(account_id.to_owned())
-                .or_insert_with(|| AccountBinding {
-                    account_id: account_id.to_owned(),
-                    plugin_id: plugin.manifest.id.clone(),
-                    native_session_id: native_session_id.clone(),
-                    synced_seq: 0,
-                    originated_seqs: Vec::new(),
-                    told_system_prompt: None,
-                    updated_at: now_iso(),
-                });
+                .or_insert_with(|| new_binding(account_id, &plugin.manifest.id, &native_session_id));
             if entry.native_session_id != native_session_id {
+                unused = Some(entry.clone());
                 // What the previous conversation had seen says nothing about this one.
                 entry.native_session_id = native_session_id.clone();
                 entry.synced_seq = 0;
@@ -2080,6 +2215,11 @@ impl SessionConductor {
                 entry.told_system_prompt = None;
             }
             entry.updated_at = now_iso();
+        }
+
+        // Prepared for this process, but it could not be resumed.
+        if let Some(binding) = unused {
+            self.discard_unfinished(binding).await;
         }
 
         // Saves the binding too.
@@ -2378,10 +2518,22 @@ fn cancelled_result() -> SessionPromptResult {
     }
 }
 
+fn new_binding(account_id: &str, plugin_id: &str, native_session_id: &str) -> AccountBinding {
+    AccountBinding {
+        account_id: account_id.to_owned(),
+        plugin_id: plugin_id.to_owned(),
+        native_session_id: native_session_id.to_owned(),
+        synced_seq: 0,
+        originated_seqs: Vec::new(),
+        told_system_prompt: None,
+        updated_at: now_iso(),
+    }
+}
+
 fn is_failover_error(kind: &ErrorKind) -> bool {
     matches!(
         kind,
-        ErrorKind::Limit | ErrorKind::ContextLimit | ErrorKind::Unavailable | ErrorKind::Auth | ErrorKind::Crash
+        ErrorKind::Limit | ErrorKind::Unavailable | ErrorKind::Auth | ErrorKind::Crash
     )
 }
 
