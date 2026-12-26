@@ -80,9 +80,9 @@ function serviceOrigin(value: string): string {
   return url.origin
 }
 
-const accountsOrigin = () => serviceOrigin(process.env.SILICON_ACCOUNTS_URL || "https://accounts.teamofsilicons.com")
+const accountsOrigin = () => serviceOrigin(process.env.SILICON_ACCOUNTS_URL || "https://backend.accounts.teamofsilicons.com")
 const organizationsOrigin = () =>
-  serviceOrigin(process.env.SILICON_ORGANIZATIONS_URL || "https://organizations.teamofsilicons.com")
+  serviceOrigin(process.env.SILICON_ORGANIZATIONS_URL || "https://backend.organizations.teamofsilicons.com")
 
 function appSecret(): string {
   const secret = process.env.SILICON_APP_SECRET
@@ -266,7 +266,7 @@ export async function myOrganizations(viewer: Viewer): Promise<Organizations> {
     found.set(org.org_id.toLowerCase(), {
       name: typeof org.name === "string" ? org.name : org.org_id,
       logo_url: typeof org.logo_url === "string" &&
-        /^https:\/\/organizations\.teamofsilicons\.com\/v1\/logos\/[a-zA-Z0-9_-]+$/.test(org.logo_url) ? org.logo_url : undefined,
+        /^https:\/\/(?:backend\.)?organizations\.teamofsilicons\.com\/v1\/logos\/[a-zA-Z0-9_-]+$/.test(org.logo_url) ? org.logo_url : undefined,
       admin: caps?.owner === true || caps?.admin === true,
     })
   }
