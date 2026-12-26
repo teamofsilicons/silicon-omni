@@ -2,7 +2,13 @@
 
 ## v2.4.1 — 2026-12-26
 
-**This is a security fix for every 2.x version. Install 2.4.1 and restart Omni:** run `omni service restart`, or stop `omni daemon` and start it again. Until the restart, the old version keeps running. Then reload open dashboard tabs.
+**This is a security fix for every 2.x version. Install 2.4.1 and restart Omni.** Until the restart, the old version keeps running.
+
+- Omni runs as a background service: run `omni service install` with the same options as before, then `omni service restart`. `restart` alone starts the old version again, because the service has its own copy of the program.
+- You started `omni daemon` yourself: stop it and start it again.
+- `omni service status --json` shows the version that is running. Reload open dashboard tabs.
+
+What changes:
 
 - Security: the local dashboard accepts only its own page. Before this, a website open in a browser on the same computer could connect to it and control Omni.
 - Clients of `ws://127.0.0.1:4242/acp` need a key that is new each time Omni starts. The TypeScript SDK gets it by itself. `omni acp` and `omni.sock` need none.
