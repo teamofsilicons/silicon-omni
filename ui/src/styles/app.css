@@ -223,7 +223,7 @@
   .mobileTop {
     position: sticky;
     top: 0;
-    z-index: 30;
+    z-index: var(--layer-sticky);
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -1181,7 +1181,7 @@
 .pickerMenu {
   position: absolute;
   left: 0;
-  z-index: 60;
+  z-index: var(--layer-popover);
   min-width: 248px;
   max-width: 340px;
   background: var(--surface);
@@ -1424,7 +1424,7 @@
 
 .controlsGrid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(172px, 1fr));
   gap: 12px;
   align-items: end;
 }
