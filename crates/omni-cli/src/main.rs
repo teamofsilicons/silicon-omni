@@ -308,7 +308,7 @@ enum ServiceCmd {
         #[arg(long)]
         json: bool,
     },
-    /// Restart the installed Omni background service
+    /// Restart the background service with this version of Omni. Its options stay the same
     Restart,
     /// Put an idle running Omni daemon into Sleep mode immediately (shuts down warm harnesses & plugins)
     Sleep {
@@ -1927,6 +1927,52 @@ fn xml_escape(raw: &str) -> String {
         .replace('\'', "&apos;")
 }
 
+fn xml_unescape(raw: &str) -> String {
+    raw.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&amp;", "&")
+}
+
+/// The program and the Omni home that an installed service starts with, from its own file.
+fn service_program(unit: &str) -> Option<(PathBuf, PathBuf)> {
+    if let Some(line) = unit.lines().find_map(|line| line.strip_prefix("ExecStart=")) {
+        let (program, rest) = line.split_once(" --home ")?;
+        let (home, _) = rest.split_once(" daemon ")?;
+        return Some((program.into(), home.into()));
+    }
+    let (_, args) = unit.split_once("<key>ProgramArguments</key>")?;
+    let mut args = args
+        .split("<string>")
+        .skip(1)
+        .filter_map(|arg| Some(xml_unescape(arg.split_once("</string>")?.0)));
+    let program = args.next()?;
+    let home = args.nth(1)?;
+    Some((program.into(), home.into()))
+}
+
+/// Puts this program in the place of the service's own copy, which may be running. It gets there in
+/// one step: macOS kills a changed file, and a half-written one could not start.
+fn install_service_binary(installed_bin: &std::path::Path) -> Result<()> {
+    let current_exe = std::env::current_exe()?.canonicalize()?;
+    if installed_bin.canonicalize().is_ok_and(|bin| bin == current_exe) {
+        return Ok(());
+    }
+    let staged = installed_bin.with_extension("new");
+    let _ = std::fs::remove_file(&staged);
+    std::fs::copy(&current_exe, &staged)
+        .and_then(|_| {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o755))?;
+            }
+            std::fs::rename(&staged, installed_bin)
+        })
+        .with_context(|| format!("failed to install omni binary to {}", installed_bin.display()))
+}
+
 fn resolve_uid() -> String {
     std::process::Command::new("id")
         .arg("-u")
@@ -1954,26 +2000,8 @@ async fn run_service_cmd(paths: OmniPaths, action: ServiceCmd) -> Result<()> {
             omni_core::paths::ensure_private_dir(&bin_dir)?;
             omni_core::paths::ensure_private_dir(&logs_dir)?;
 
-            // Stage binary to `~/.omni/bin/omni` (unlink first to avoid macOS AMFI vnode SIGKILL).
             let installed_bin = bin_dir.join("omni");
-            let current_exe = std::env::current_exe()?;
-            if current_exe != installed_bin {
-                let _ = std::fs::remove_file(&installed_bin);
-                std::fs::copy(&current_exe, &installed_bin).with_context(|| {
-                    format!(
-                        "failed to install omni binary to {}",
-                        installed_bin.display()
-                    )
-                })?;
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    let _ = std::fs::set_permissions(
-                        &installed_bin,
-                        std::fs::Permissions::from_mode(0o755),
-                    );
-                }
-            }
+            install_service_binary(&installed_bin)?;
 
             let merged_path = omni_core::env::child_env()
                 .get("PATH")
@@ -2164,6 +2192,20 @@ async fn run_service_cmd(paths: OmniPaths, action: ServiceCmd) -> Result<()> {
         }
 
         ServiceCmd::Restart => {
+            let unit = std::fs::read_to_string(&unit_path).with_context(|| {
+                format!(
+                    "the background service is not installed ({}); run `omni service install`",
+                    unit_path.display()
+                )
+            })?;
+            // Only Omni's own copy is replaced. Another program belongs to whoever installed it.
+            let program = service_program(&unit);
+            let own_copy = program
+                .as_ref()
+                .filter(|(program, home)| *program == OmniPaths::new(home).bin_dir().join("omni"));
+            if let Some((program, _)) = own_copy {
+                install_service_binary(program)?;
+            }
             #[cfg(target_os = "macos")]
             {
                 let uid = resolve_uid();
@@ -2186,7 +2228,17 @@ async fn run_service_cmd(paths: OmniPaths, action: ServiceCmd) -> Result<()> {
                     anyhow::bail!("systemctl restart failed; is the service installed (`omni service install`)?");
                 }
             }
-            println!("Restarted Omni background service.");
+            match (own_copy, program.as_ref()) {
+                (None, Some((program, _))) => println!(
+                    "Restarted Omni background service. It runs {}, which this command did not change.",
+                    program.display()
+                ),
+                (None, None) => println!("Restarted Omni background service."),
+                (Some(_), _) => println!(
+                    "Restarted Omni background service with Omni {}.",
+                    env!("CARGO_PKG_VERSION")
+                ),
+            }
             Ok(())
         }
 
