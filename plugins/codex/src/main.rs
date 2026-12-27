@@ -32,8 +32,8 @@ use omni_plugin_sdk::{
 use omni_protocol::{
     ACP_PROTOCOL_VERSION, AccountAuthReport, AccountDirParams, AcpContentBlock, AcpSessionUpdate,
     ActionScope, AuthLogoutParams, AuthMethodDescriptor, AuthMethodKind, AuthSlotStatus,
-    AuthStartParams, AuthStatus, AuthStep, AuthSubmitParams, BillingModel, FormField,
-    FormFieldKind, ImplementationInfo, InitializeResult, LimitsGetResult, McpServerConfig,
+    AuthStartParams, AuthStatus, AuthStep, AuthSubmitParams, BillingModel,
+    DiscardSessionParams, FormField, FormFieldKind, ImplementationInfo, InitializeResult, LimitsGetResult, McpServerConfig,
     MeterState, ModelDescriptor, ModelsListResult, OAuthCallback, PermissionMode, PlanInfo,
     PluginActionDescriptor, PluginHealth, PrepareSpawnParams, QuotaKind, QuotaMeter, QuotaScope,
     PermissionOption, RequestPermissionParams, SystemPromptConfig, SystemPromptMode,
@@ -949,6 +949,19 @@ impl PluginHandler for CodexPlugin {
             Ok(Some(native_session_id)) => SeedSessionResult::Native { native_session_id },
             _ => SeedSessionResult::Preamble { custom_preamble: None },
         })
+    }
+
+    async fn discard_session(&self, params: DiscardSessionParams) -> Result<Value, RpcError> {
+        let discarded = tokio::time::timeout(Duration::from_secs(10), async {
+            CodexProbe::start(&params.account_dir)
+                .await?
+                .call("thread/delete", &json!({ "threadId": params.native_session_id }))
+                .await
+        });
+        match discarded.await {
+            Ok(Some(_)) => Ok(json!({ "discarded": true })),
+            _ => Err(RpcError::internal("Codex could not delete the thread")),
+        }
     }
 }
 

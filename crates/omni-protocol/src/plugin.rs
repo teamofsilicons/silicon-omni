@@ -29,6 +29,7 @@ pub mod pcp_method {
     pub const PREPARE_SPAWN: &str = "session/prepare_spawn";
     pub const TRANSFORM_BLOCKS: &str = "session/transform_blocks";
     pub const SEED: &str = "session/seed";
+    pub const DISCARD: &str = "session/discard";
     pub const STEER: &str = "session/steer";
 }
 
@@ -410,6 +411,15 @@ pub struct SeedSessionParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub system_prompt: Option<SystemPromptConfig>,
     pub entries: Vec<SeedEntry>,
+}
+
+/// Request params for `session/discard`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiscardSessionParams {
+    pub account_dir: String,
+    pub cwd: String,
+    pub native_session_id: String,
 }
 
 /// How the seeded history was (or should be) delivered to the harness.

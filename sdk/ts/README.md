@@ -1,6 +1,6 @@
 # `@teamofsilicons/omni-acp`
 
-Last updated: 2026-12-26
+Last updated: 2026-12-27
 
 Zero-dependency TypeScript / Node.js ACP v1 client SDK for **Silicon Omni** — the multi-harness agent orchestrator with predictable 4-key model routing.
 
@@ -82,6 +82,8 @@ const unsubscribe = omni.onOmniEvent(({ kind, event }) => {
     console.log(event.account_id, event.model, event.kind, event.message, event.retryable)
   } else if (event.type === "meta" && event.kind === "failover") {
     console.log("Switching from", event.detail.from, "to", event.detail.to)
+  } else if (event.type === "meta" && event.kind === "compacted") {
+    console.log("Too long, trying once more with a shorter history")
   } else if (event.type === "turn_end") {
     console.log("Finished", event.turn, event.stop_reason)
   }
@@ -89,7 +91,7 @@ const unsubscribe = omni.onOmniEvent(({ kind, event }) => {
 // Keep the listener until the last turn_end you want to observe, then call unsubscribe().
 ```
 
-An `error` event classifies the failure as `auth`, `limit`, `context_limit`, `unavailable`, `crash`, or `protocol`. When `retryable` is true, the next `meta` event with kind `failover` identifies the next attempt. The same turn can have several attempts. If all targets fail, the final error has `retryable: false`, the turn ends with `stop_reason: "error"`, and the prompt rejects. Event delivery and the prompt response are asynchronous.
+An `error` event classifies the failure as `auth`, `limit`, `context_limit`, `unavailable`, `crash`, or `protocol`. When `retryable` is true, the next `meta` event with kind `failover` identifies the next attempt. After `context_limit` that event has kind `compacted` instead: Omni tries the same target once more with a shorter history, and the prompt result has `_meta.omni.historyShortened`. The same turn can have several attempts. If all targets fail, the final error has `retryable: false`, the turn ends with `stop_reason: "error"`, and the prompt rejects. Event delivery and the prompt response are asynchronous.
 
 ## Local & Remote OAuth Integration
 

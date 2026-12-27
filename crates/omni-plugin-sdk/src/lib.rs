@@ -11,8 +11,8 @@ use std::time::Instant;
 use async_trait::async_trait;
 use omni_protocol::{
     AccountAuthReport, AccountDirParams, AuthLogoutParams, AuthMethodDescriptor,
-    AuthMethodsResult, AuthStartParams, AuthStep, AuthSubmitParams, LimitsGetResult,
-    ModelsListResult, PluginActionDescriptor, PluginActionsResult, PluginHealth, PluginPong,
+    AuthMethodsResult, AuthStartParams, AuthStep, AuthSubmitParams, DiscardSessionParams,
+    LimitsGetResult, ModelsListResult, PluginActionDescriptor, PluginActionsResult, PluginHealth, PluginPong,
     PrepareSpawnParams, RpcError, RpcMessage, RpcResponse, RunActionParams, RunActionResult,
     SeedSessionParams, SeedSessionResult, SpawnSpec, SteerParams, TransformBlocksParams,
     TransformBlocksResult, TransformedBlock, pcp_method,
@@ -125,6 +125,12 @@ pub trait PluginHandler: Send + Sync {
         })
     }
 
+    /// Delete a native session that never finished a turn. Omni has everything in it, so without
+    /// this every failed try leaves another copy of the history behind.
+    async fn discard_session(&self, _params: DiscardSessionParams) -> Result<Value, RpcError> {
+        Err(RpcError::method_not_found(pcp_method::DISCARD))
+    }
+
     /// Optional native mid-turn steer hook outside standard ACP.
     async fn steer(&self, _params: SteerParams) -> Result<Value, RpcError> {
         Err(RpcError::method_not_found(pcp_method::STEER))
@@ -182,6 +188,7 @@ async fn dispatch_request_with_start<H: PluginHandler>(
             to_value(handler.transform_blocks(parse_params(params)?).await?)
         }
         pcp_method::SEED => to_value(handler.seed_session(parse_params(params)?).await?),
+        pcp_method::DISCARD => handler.discard_session(parse_params(params)?).await,
         pcp_method::STEER => handler.steer(parse_params(params)?).await,
         _ => Err(RpcError::method_not_found(method)),
     }

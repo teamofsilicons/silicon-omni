@@ -1,6 +1,6 @@
 # omni-protocol
 
-Last updated: 2026-12-26
+Last updated: 2026-12-27
 
 The shared vocabulary of Omni: every message and saved record as a Rust type. Only data, no network, files or async code, so plugins and other programs can use it too. Every other crate here depends on it.
 

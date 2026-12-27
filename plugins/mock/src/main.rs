@@ -19,7 +19,8 @@ use omni_protocol::{
     ACP_PROTOCOL_VERSION, AccountAuthReport, AccountDirParams, AcpContentBlock, AcpSessionUpdate,
     AcpToolCallContent, ActionScope, AuthLogoutParams, AuthMethodDescriptor, AuthMethodKind,
     AuthSlotStatus, AuthStartParams, AuthStatus, AuthStep, AuthSubmitParams, BillingModel, Block,
-    FormField, FormFieldKind, ImplementationInfo, InitializeResult, LimitsGetResult,
+    DiscardSessionParams, FormField, FormFieldKind, ImplementationInfo, InitializeResult,
+    LimitsGetResult,
     ModelDescriptor, ModelsListResult, OAuthCallback, PermissionOption, PlanInfo,
     PluginActionDescriptor, PluginHealth, PrepareSpawnParams, QuotaKind, QuotaMeter,
     RequestPermissionParams, RpcError, RpcMessage, RpcNotification, RpcRequest, RpcResponse,
@@ -57,6 +58,9 @@ struct MockNativeSession {
     model: String,
     system_prompt: Option<String>,
     history: Vec<String>,
+    /// Bytes of the pictures in it. Omni cannot hand them on.
+    #[serde(default)]
+    pictures: usize,
     native_seeded_items: usize,
 }
 
@@ -477,6 +481,7 @@ impl PluginHandler for MockPlugin {
                 model: params.model.clone(),
                 system_prompt: None,
                 history: Vec::new(),
+                pictures: 0,
                 native_seeded_items: 0,
             }
         });
@@ -494,6 +499,29 @@ impl PluginHandler for MockPlugin {
             native_session_id: native_id,
         })
     }
+
+    async fn discard_session(&self, params: DiscardSessionParams) -> Result<Value, RpcError> {
+        let path = native_session_path(&params.account_dir, &params.native_session_id);
+        fs::remove_file(path).map_err(|e| RpcError::internal(e.to_string()))?;
+        Ok(json!({ "discarded": true }))
+    }
+}
+
+/// Answer like a provider whose model holds only as many bytes as the account's `mock_window`
+/// says. The size of every call is noted in `mock_calls`, one per line. What does fit gets the
+/// text in `mock_no_quota` as an error, if there is one.
+fn too_long(account_dir: &str, size: usize) -> Option<RpcError> {
+    let dir = Path::new(account_dir);
+    let window: usize = fs::read_to_string(dir.join("mock_window")).ok()?.trim().parse().ok()?;
+    let mut calls = fs::read_to_string(dir.join("mock_calls")).unwrap_or_default();
+    calls.push_str(&format!("{size}\n"));
+    let _ = fs::write(dir.join("mock_calls"), calls);
+    let answer = |file: &str| fs::read_to_string(dir.join(file)).ok();
+    if size > window {
+        let words = answer("mock_too_long").unwrap_or_else(|| "Prompt is too long".into());
+        return Some(RpcError::internal(words));
+    }
+    answer("mock_no_quota").map(RpcError::internal)
 }
 
 // ---- Embedded Mock ACP v1 Harness (`--acp-harness`) ----
@@ -631,6 +659,7 @@ async fn handle_acp_request(
                 model: st.model.clone(),
                 system_prompt: sp,
                 history: Vec::new(),
+                pictures: 0,
                 native_seeded_items: 0,
             };
             let _ = save_native_session(&st.account_dir, &sess);
@@ -747,7 +776,7 @@ async fn handle_acp_request(
             }
 
             let cancel_notify = Arc::new(Notify::new());
-            let (account_id, model, system_prompt, prior_history, seeded_count) = {
+            let (account_id, model, system_prompt, prior_history, prior_pictures, seeded_count) = {
                 let mut st = state.lock().await;
                 let account_id = st.account_id.clone();
                 let default_model = st.model.clone();
@@ -762,6 +791,7 @@ async fn handle_acp_request(
                         model: default_model,
                         system_prompt: default_sp,
                         history: Vec::new(),
+                        pictures: 0,
                         native_seeded_items: 0,
                     });
                 (
@@ -769,9 +799,25 @@ async fn handle_acp_request(
                     sess.model.clone(),
                     sess.system_prompt.clone(),
                     sess.history.clone(),
+                    sess.pictures,
                     sess.native_seeded_items,
                 )
             };
+
+            let pictures: usize = p.prompt.iter().map(|b| match b {
+                AcpContentBlock::Image { data, .. } => data.len(),
+                _ => 0,
+            }).sum();
+            let account_dir = state.lock().await.account_dir.clone();
+            let size = prior_history.iter().map(String::len).sum::<usize>()
+                + prompt_text.len() + prior_pictures + pictures;
+            if let Some(error) = too_long(&account_dir, size) {
+                state.lock().await.cancels.remove(&p.session_id);
+                return RpcResponse::err(req.id, error);
+            }
+            if let Some(sess) = state.lock().await.sessions.get_mut(&p.session_id) {
+                sess.pictures += pictures;
+            }
 
             let send_update = |upd: AcpSessionUpdate| {
                 let notif = RpcNotification::new(
@@ -929,7 +975,9 @@ async fn handle_acp_request(
                     content: AcpContentBlock::Text { text: "Saved progress.".into() },
                 });
                 state.lock().await.cancels.remove(&p.session_id);
-                return RpcResponse::err(req.id, RpcError::internal("503 service unavailable"));
+                let error = fs::read_to_string(Path::new(&account_dir).join("mock_too_long"))
+                    .unwrap_or_else(|_| "503 service unavailable".into());
+                return RpcResponse::err(req.id, RpcError::internal(error));
             }
 
             let reply = format!(
