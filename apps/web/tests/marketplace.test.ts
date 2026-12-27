@@ -73,6 +73,7 @@ test("SLT exchange verifies audience and every request rechecks revocation", asy
   let active = true
   let aud = "wrong"
   t.mock.method(globalThis, "fetch", async (url: string, options: RequestInit) => {
+    assert.equal(new URL(url).origin, "https://backend.accounts.teamofsilicons.com")
     const form = options.body as URLSearchParams
     if (url.endsWith("/token")) {
       assert.equal(form.get("slt"), "example")
@@ -144,10 +145,13 @@ test("an actual organization publication needs current admin access and preserve
   const origin = "https://example.com"
   let admin = false
   let index = '{"plugins":{}}'
-  const logo = "https://organizations.teamofsilicons.com/v1/logos/logo-id"
-  t.mock.method(globalThis, "fetch", async () => Response.json({ organizations: [
-    { org_id: "tos", name: "Example organization", logo_url: logo, capabilities: { admin } },
-  ] }))
+  const logo = "https://backend.organizations.teamofsilicons.com/v1/logos/logo-id"
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    assert.equal(url, "https://backend.organizations.teamofsilicons.com/v1/integrations/omni/me")
+    return Response.json({ organizations: [
+      { org_id: "tos", name: "Example organization", logo_url: logo, capabilities: { admin } },
+    ] })
+  })
   t.mock.method(S3Client.prototype, "send", async (command: { input: { Key: string; Body?: string } }) => {
     const { Key, Body } = command.input
     // Like S3 after a presigned upload: the bytes and its own CRC64, never a SHA-256.

@@ -1,6 +1,6 @@
 # Website and plugin store
 
-Last updated: 2026-12-26
+Last updated: 2026-12-27
 
 The public site `omni.teamofsilicons.com`: the home page, the documentation, and the plugin store that `omni search`, `omni add` and `omni publish` use. Next.js, running on Vercel. Omni has no other server: this is its whole online part.
 
@@ -33,7 +33,7 @@ From the main folder, `./scripts/store-e2e.sh` tests the whole store with the re
 
 ## Settings and addresses
 
-[.env.example](.env.example) lists them all. `SILICON_APP_SECRET` is secret and stays on the server. The Accounts and Organizations addresses are in `lib/store-auth.ts`, and the AWS names in `lib/marketplace-aws.ts`.
+[.env.example](.env.example) lists them all. `SILICON_APP_SECRET` is secret and stays on the server. The Accounts and Organizations addresses are in `lib/store-auth.ts`, and the AWS names in `lib/marketplace-aws.ts`. For production, `OMNI_STORE_REGION`, `OMNI_STORE_BUCKET` and `OMNI_STORE_ROLE_ARN` are set in Vercel and name the store in Mumbai. `vercel.json` runs the server code in Mumbai too.
 
 `OMNI_STORE_DIR` keeps the store in a local folder and accepts made-up sign-ins. It is for your own computer only, and is ignored on Vercel.
 

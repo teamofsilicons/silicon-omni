@@ -121,7 +121,7 @@ id="$(echo "$upload" | python3 -c 'import json,sys; print(json.load(sys.stdin)["
 printf y | curl -fs -X PUT --data-binary @- "$url" >/dev/null
 curl -s -X PUT "$OMNI_BASE_URL/api/plugins/hello/publish" -H "Authorization: Bearer dev:$ALICE:c:alice" \
   -d "${begin%\}},\"upload_id\":\"$id\"}" | grep checksum_mismatch >/dev/null
-no grep -q '9.9.9' <(curl -fs "$OMNI_BASE_URL/api/plugins/hello")
+no grep -qF '9.9.9' <(curl -fs "$OMNI_BASE_URL/api/plugins/hello")
 [ "$(curl -s -o /dev/null -w '%{http_code}' -X PUT --data-binary x "$OMNI_BASE_URL/api/dev-blob/..%2F..%2Fescape")" = 404 ]
 
 echo "4. a private plugin is invisible until its owner invites you"
