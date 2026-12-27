@@ -145,9 +145,9 @@ test("an actual organization publication needs current admin access and preserve
   const origin = "https://example.com"
   let admin = false
   let index = '{"plugins":{}}'
-  const logo = "https://backend.organizations.teamofsilicons.com/v1/logos/logo-id"
+  const logo = "https://backend.organizations.teamofsilicons.com/logos/logo-id"
   t.mock.method(globalThis, "fetch", async (url: string) => {
-    assert.equal(url, "https://backend.organizations.teamofsilicons.com/v1/integrations/omni/me")
+    assert.equal(url, "https://backend.organizations.teamofsilicons.com/integrations/omni/me")
     return Response.json({ organizations: [
       { org_id: "tos", name: "Example organization", logo_url: logo, capabilities: { admin } },
     ] })
