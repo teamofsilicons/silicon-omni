@@ -233,6 +233,13 @@ impl AcpClient {
             .unwrap_or(false)
     }
 
+    /// Whether the agent takes pictures in a prompt. In ACP, one that does not say so does not.
+    pub fn supports_pictures(&self) -> bool {
+        self.initialize_result.as_ref().is_some_and(|init| {
+            init.agent_capabilities.pointer("/promptCapabilities/image") == Some(&Value::Bool(true))
+        })
+    }
+
     pub async fn set_permission_mode(&self, mode: PermissionMode) {
         *self.permission_mode.write().await = mode;
     }

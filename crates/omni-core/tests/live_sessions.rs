@@ -563,6 +563,50 @@ async fn pictures_that_are_too_much_stay_with_omni_and_the_model_is_told() {
 }
 
 #[tokio::test]
+async fn a_picture_the_agent_cannot_take_is_not_dropped_in_silence() {
+    let lab = Lab::new(&["a", "b"]).await;
+    let picture = base64::engine::general_purpose::STANDARD.encode(vec![7u8; 60_000]);
+    let show = async |session: &SessionConductor| {
+        session.prompt(vec![
+            AcpContentBlock::Text { text: "what is this?".into() },
+            AcpContentBlock::Image { mime_type: "image/png".into(), data: picture.clone() },
+        ]).await.unwrap()
+    };
+    let warnings = |session: &SessionConductor| -> Vec<String> {
+        let events = lab.engine.read_session_events(&session.session_id(), None).unwrap();
+        events.into_iter().filter_map(|e| match e.payload {
+            EventPayload::Meta { kind: MetaKind::Warning, message, .. } => Some(message),
+            _ => None,
+        }).collect()
+    };
+    lab.set("a", "mock_no_pictures", "");
+
+    // The person reads it, the app gets a number, and the model knows that it does not see it.
+    let session = lab.session(&["a/mock-smart"], None).await;
+    let res = show(&session).await;
+    assert_eq!(res.meta.unwrap()["omni"]["picturesNotSent"], 1);
+    let told = warnings(&session);
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].contains("can't take pictures through Omni yet"), "{told:?}");
+    let reply = lab.last_reply(&session).1;
+    assert!(reply.contains("You don't see it"), "{reply}");
+    // Omni still has the picture.
+    let updates = serde_json::to_string(&session.replay_as_acp_updates().unwrap()).unwrap();
+    assert!(updates.contains(&picture));
+    // The next message has no picture, so there is nothing to say.
+    assert!(say(&session, "and now?").await.unwrap().meta.is_none());
+    assert_eq!(warnings(&session).len(), 1);
+
+    // The first agent is down and the next one takes pictures: it gets the picture.
+    let session = lab.session(&["a/mock-fail-429", "b/mock-smart"], None).await;
+    lab.set("b", "mock_window", "1000000");
+    let res = show(&session).await;
+    assert!(failed_over(&res));
+    assert!(res.meta.unwrap()["omni"].get("picturesNotSent").is_none());
+    assert!(lab.calls("b")[0] > picture.len(), "{:?}", lab.calls("b"));
+}
+
+#[tokio::test]
 async fn a_message_that_is_too_long_itself_is_not_sent_twice() {
     let lab = Lab::new(&["a", "b"]).await;
     let session = lab.session(&["a/mock-smart", "b/mock-smart"], None).await;

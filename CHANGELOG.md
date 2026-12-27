@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Pictures you send to Claude Code, Codex or Pi no longer disappear without a word. These three can't take pictures through Omni yet. Now the model is told that you sent one and that it doesn't see it, so it can tell you. The dashboard shows a notice too, and apps get the number in `_meta.omni.picturesNotSent`. OpenCode and Antigravity get pictures as before.
+
 ## v2.4.2 — 2026-12-27
 
 **Update if you have long conversations.** Before this version, a conversation that was too long for its model could use up the limits of all your accounts.

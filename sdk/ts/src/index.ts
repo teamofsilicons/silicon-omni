@@ -300,6 +300,8 @@ export interface PromptResult {
       failover?: { from: string; to: string; reason: string };
       /** The conversation was too long for the model, so it got a shorter history. */
       historyShortened?: boolean;
+      /** How many pictures of this message the agent could not take. The model was told, but did not see them. */
+      picturesNotSent?: number;
       injected?: boolean;
       mode?: string;
     };

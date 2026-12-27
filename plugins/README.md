@@ -42,5 +42,6 @@ Everything for an account is in `OMNI_HOME/accounts/<account>/`. The unpacked Co
 ## Things that surprise people
 
 - Agents start bare on purpose. As far as each program allows, your own MCP servers, skills, memory and project instructions are left out, and only what the app asked for is loaded.
+- An agent gets pictures only if its answer to `initialize` has `promptCapabilities.image: true`. Otherwise Omni puts a note for the model in their place and tells the person.
 - System prompts go through private files, because long ones do not fit on a command line.
 - A new version needs the same number in `Cargo.toml` and in every `plugin.toml`. A published version can never be replaced.
