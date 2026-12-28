@@ -155,7 +155,7 @@ function unseal(value: string): Json {
 
 /** Asks Accounts whether the access token is still valid right now (catches revocation). */
 async function verifyAccess(accessToken: string, uuid?: string): Promise<{ account: Account; exp: number }> {
-  const seen = await accounts("/oauth/introspect", { token: accessToken })
+  const seen = await accounts("/v1/oauth/introspect", { token: accessToken })
   if (seen.active !== true) {
     throw new StoreError(401, "session_expired", "Your session expired or was revoked. Run `omni login` again.")
   }
@@ -196,7 +196,7 @@ export async function exchangeSlt(slt: unknown): Promise<{ session_token: string
   if (devStoreDir()) {
     return { session_token: slt, account: devAccount(slt), expires_at: new Date(Date.now() + SESSION_SECONDS * 1000).toISOString() }
   }
-  const pair = await accounts("/oauth/token", { grant_type: "urn:silicon:params:oauth:grant-type:slt", slt })
+  const pair = await accounts("/v1/oauth/token", { grant_type: "urn:silicon:params:oauth:grant-type:slt", slt })
   const uuid = (pair.account as Json | undefined)?.uuid
   if (typeof pair.access_token !== "string" || typeof pair.expires_in !== "number" || typeof uuid !== "string") {
     throw new StoreError(503, "accounts_unavailable", "Silicon Accounts returned an invalid session.")
@@ -246,7 +246,7 @@ export async function myOrganizations(viewer: Viewer): Promise<Organizations> {
   }
   let response: Response
   try {
-    response = await fetch(`${organizationsOrigin()}/integrations/${APP_ID}/me`, {
+    response = await fetch(`${organizationsOrigin()}/v1/integrations/${APP_ID}/me`, {
       redirect: "error",
       cache: "no-store",
       signal: AbortSignal.timeout(15000),
@@ -284,7 +284,7 @@ export async function resolveAccount(who: unknown): Promise<{ uuid: string; id: 
     if (!isUuid) throw new StoreError(400, "invalid_request", "In development, name accounts by UUID.")
     return { uuid: value, id: value }
   }
-  const found = await accounts(`/accounts/${isUuid ? "" : "by-id/"}${encodeURIComponent(value)}`)
+  const found = await accounts(`/v1/accounts/${isUuid ? "" : "by-id/"}${encodeURIComponent(value)}`)
   if (typeof found.uuid !== "string" || typeof found.id !== "string") {
     throw new StoreError(503, "accounts_unavailable", "Silicon Accounts returned an invalid account.")
   }
