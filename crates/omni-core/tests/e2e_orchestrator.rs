@@ -1638,17 +1638,12 @@ async fn cancellation_reported_as_rpc_failure_does_not_start_backup() {
         .create_account("work".into(), "mock".into(), None)
         .unwrap();
     let session = engine
-        .create_session_full(
-            None,
-            None,
-            tmp.path().display().to_string(),
-            None,
-            Default::default(),
-            Default::default(),
-            Some(ModelTarget::parse_spec("work/mock-cancel-rpc").unwrap()),
-            vec![ModelTarget::parse_spec("work/mock-fast").unwrap()],
-            vec![],
-        )
+        .create_session(omni_core::store::NewSession {
+            cwd: tmp.path().display().to_string(),
+            active_target: Some(ModelTarget::parse_spec("work/mock-cancel-rpc").unwrap()),
+            fallback_targets: vec![ModelTarget::parse_spec("work/mock-fast").unwrap()],
+            ..Default::default()
+        })
         .await
         .unwrap();
     let mut rx = session.subscribe();

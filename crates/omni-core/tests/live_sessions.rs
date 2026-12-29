@@ -9,10 +9,11 @@ use std::time::Duration;
 use base64::Engine as _;
 use omni_core::acp_server::AcpConnection;
 use omni_core::conductor::SessionConductor;
+use omni_core::store::NewSession;
 use omni_core::{OmniEngine, OmniPaths};
 use omni_protocol::{
-    AcpContentBlock, AuthStep, Block, DeliveryMode, Event, EventPayload, MetaKind, ModelTarget,
-    PermissionMode, PlanTier, SessionPromptResult,
+    AcpContentBlock, AuthStep, Block, Event, EventPayload, MetaKind, ModelTarget,
+    PlanTier, SessionPromptResult,
 };
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -157,10 +158,9 @@ impl Lab {
     async fn long_session_on(&self, turns: u64, targets: &[&str]) -> Arc<SessionConductor> {
         let cwd = self.tmp.path().display().to_string();
         let mut targets = targets.iter().map(|t| ModelTarget::parse_spec(t).unwrap());
-        let meta = self.engine.store.create_session_full(
-            None, None, cwd, None, PermissionMode::default(), DeliveryMode::default(),
-            targets.next(), targets.collect(), Vec::new(),
-        ).unwrap();
+        let meta = self.engine.store.create_session(NewSession {
+            cwd, active_target: targets.next(), fallback_targets: targets.collect(), ..Default::default()
+        }).unwrap();
         let text = |text: String| vec![Block::Text { text }];
         let events: Vec<Event> = (0..turns)
             .flat_map(|turn| {

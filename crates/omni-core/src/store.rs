@@ -45,6 +45,22 @@ pub enum StoreError {
     Json(#[from] serde_json::Error),
 }
 
+/// What a new session starts with. Without `session_id` it gets a new one.
+#[derive(Debug, Clone, Default)]
+pub struct NewSession {
+    pub session_id: Option<String>,
+    pub title: Option<String>,
+    pub cwd: String,
+    pub system_prompt: Option<SystemPromptConfig>,
+    pub permission_mode: PermissionMode,
+    pub delivery_mode: DeliveryMode,
+    pub active_target: Option<ModelTarget>,
+    pub fallback_targets: Vec<ModelTarget>,
+    pub route_chain: Vec<String>,
+    pub route_options: Option<RouteOptions>,
+    pub mcp_servers: Vec<McpServerConfig>,
+}
+
 type MetaCache = Arc<Mutex<HashMap<PathBuf, (SystemTime, Option<SessionMeta>)>>>;
 
 /// Keeps content-addressed blobs pinned while a prompt is about to commit its event,
@@ -99,75 +115,9 @@ impl SessionStore {
     }
 
     /// Create and persist a new Omni session.
-    #[allow(clippy::too_many_arguments)]
-    pub fn create_session(
-        &self,
-        session_id: Option<String>,
-        cwd: String,
-        system_prompt: Option<SystemPromptConfig>,
-        permission_mode: PermissionMode,
-        delivery_mode: DeliveryMode,
-        active_target: Option<ModelTarget>,
-        mcp_servers: Vec<McpServerConfig>,
-    ) -> Result<SessionMeta, StoreError> {
-        self.create_session_full(
-            session_id,
-            None,
-            cwd,
-            system_prompt,
-            permission_mode,
-            delivery_mode,
-            active_target,
-            Vec::new(),
-            mcp_servers,
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub fn create_session_full(
-        &self,
-        session_id: Option<String>,
-        title: Option<String>,
-        cwd: String,
-        system_prompt: Option<SystemPromptConfig>,
-        permission_mode: PermissionMode,
-        delivery_mode: DeliveryMode,
-        active_target: Option<ModelTarget>,
-        fallback_targets: Vec<ModelTarget>,
-        mcp_servers: Vec<McpServerConfig>,
-    ) -> Result<SessionMeta, StoreError> {
-        self.create_session_with_route(
-            session_id,
-            title,
-            cwd,
-            system_prompt,
-            permission_mode,
-            delivery_mode,
-            active_target,
-            fallback_targets,
-            Vec::new(),
-            None,
-            mcp_servers,
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub fn create_session_with_route(
-        &self,
-        session_id: Option<String>,
-        title: Option<String>,
-        cwd: String,
-        system_prompt: Option<SystemPromptConfig>,
-        permission_mode: PermissionMode,
-        delivery_mode: DeliveryMode,
-        active_target: Option<ModelTarget>,
-        fallback_targets: Vec<ModelTarget>,
-        route_chain: Vec<String>,
-        route_options: Option<RouteOptions>,
-        mcp_servers: Vec<McpServerConfig>,
-    ) -> Result<SessionMeta, StoreError> {
+    pub fn create_session(&self, new: NewSession) -> Result<SessionMeta, StoreError> {
         self.paths.ensure_layout()?;
-        let id = match session_id {
+        let id = match new.session_id {
             Some(raw) => {
                 validate_session_id(&raw).map_err(StoreError::InvalidSessionId)?;
                 if self.paths.session_meta(&raw).exists() || self.paths.session_log(&raw).exists() {
@@ -180,19 +130,19 @@ impl SessionStore {
         let now = now_iso();
         let meta = SessionMeta {
             session_id: id.clone(),
-            title,
-            cwd,
+            title: new.title,
+            cwd: new.cwd,
             created_at: now.clone(),
             updated_at: now,
-            system_prompt,
-            permission_mode,
-            delivery_mode,
-            active_target,
-            fallback_targets,
-            route_chain,
-            route_options,
+            system_prompt: new.system_prompt,
+            permission_mode: new.permission_mode,
+            delivery_mode: new.delivery_mode,
+            active_target: new.active_target,
+            fallback_targets: new.fallback_targets,
+            route_chain: new.route_chain,
+            route_options: new.route_options,
             history_limit: None,
-            mcp_servers,
+            mcp_servers: new.mcp_servers,
             bindings: BTreeMap::new(),
             next_seq: 1,
             next_turn: 0,
@@ -859,24 +809,23 @@ mod tests {
     use super::*;
     use omni_protocol::{EventPayload, SystemPromptMode};
 
+    fn new(id: &str) -> NewSession {
+        NewSession { session_id: Some(id.into()), cwd: "/tmp".into(), ..Default::default() }
+    }
+
     #[test]
     fn persists_session_events_and_offloads_large_blobs() {
         let dir = tempfile::tempdir().unwrap();
         let store = SessionStore::new(OmniPaths::new(dir.path()));
 
         let meta = store
-            .create_session(
-                Some("sess_test".into()),
-                "/tmp".into(),
-                Some(SystemPromptConfig {
+            .create_session(NewSession {
+                system_prompt: Some(SystemPromptConfig {
                     mode: SystemPromptMode::Overwrite,
                     text: "You are concise.".into(),
                 }),
-                PermissionMode::AllowAll,
-                DeliveryMode::Inject,
-                None,
-                vec![],
-            )
+                ..new("sess_test")
+            })
             .unwrap();
         assert_eq!(meta.session_id, "sess_test");
 
@@ -941,8 +890,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = SessionStore::new(OmniPaths::new(dir.path()));
         store
-            .create_session(Some("s".into()), "/tmp".into(), None, PermissionMode::AllowAll,
-                DeliveryMode::Inject, None, vec![])
+            .create_session(new("s"))
             .unwrap();
         store.append_events_batch(&[text_event(1, "a"), text_event(25, "b")]).unwrap();
         let log = store.paths().session_log("s");
@@ -967,27 +915,11 @@ mod tests {
         let store = SessionStore::new(OmniPaths::new(dir.path()));
 
         let mut meta = store
-            .create_session(
-                Some("alice".into()),
-                "/tmp".into(),
-                None,
-                PermissionMode::AllowAll,
-                DeliveryMode::Inject,
-                None,
-                vec![],
-            )
+            .create_session(new("alice"))
             .unwrap();
         // Reject duplicate custom ID on creation.
         assert!(matches!(
-            store.create_session(
-                Some("alice".into()),
-                "/tmp".into(),
-                None,
-                PermissionMode::AllowAll,
-                DeliveryMode::Inject,
-                None,
-                vec![],
-            ),
+            store.create_session(new("alice")),
             Err(StoreError::AlreadyExists(_))
         ));
 
@@ -1035,15 +967,7 @@ mod tests {
 
         // Old ID "alice" is now free to create a brand-new session!
         let fresh = store
-            .create_session(
-                Some("alice".into()),
-                "/tmp".into(),
-                None,
-                PermissionMode::AllowAll,
-                DeliveryMode::Inject,
-                None,
-                vec![],
-            )
+            .create_session(new("alice"))
             .unwrap();
         assert_eq!(fresh.session_id, "alice");
         assert!(fresh.bindings.is_empty());
@@ -1055,15 +979,7 @@ mod tests {
         let store = SessionStore::new(OmniPaths::new(dir.path()));
 
         store
-            .create_session(
-                Some("s1".into()),
-                "/tmp".into(),
-                None,
-                PermissionMode::AllowAll,
-                DeliveryMode::Inject,
-                None,
-                vec![],
-            )
+            .create_session(new("s1"))
             .unwrap();
 
         let shared_b64 = base64::engine::general_purpose::STANDARD.encode(vec![7u8; 20_000]);
@@ -1136,15 +1052,7 @@ mod tests {
 
         // Once another session commits and is deleted without pins, shared_id is removed.
         store
-            .create_session(
-                Some("s3".into()),
-                "/tmp".into(),
-                None,
-                PermissionMode::AllowAll,
-                DeliveryMode::Inject,
-                None,
-                vec![],
-            )
+            .create_session(new("s3"))
             .unwrap();
         store
             .append_event(&Event::new(

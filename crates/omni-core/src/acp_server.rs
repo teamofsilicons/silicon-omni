@@ -28,7 +28,7 @@ use tokio::sync::{Mutex, broadcast, mpsc, oneshot};
 use crate::acp_client::PermissionCallback;
 use crate::conductor::{SessionBroadcast, SessionConductor};
 use crate::engine::OmniEngine;
-use crate::store::now_iso;
+use crate::store::{NewSession, now_iso};
 use crate::trace::{RequestTrace, kept_error, kept_params};
 
 /// Per-connection ACP server state (tracks subscriptions and bidirectional server->client RPCs).
@@ -426,23 +426,23 @@ impl AcpConnection {
 
                 let conductor = self
                     .engine
-                    .create_session_with_route(
-                        omni_opts.session_id,
-                        omni_opts.title,
-                        p.cwd,
+                    .create_session(NewSession {
+                        session_id: omni_opts.session_id,
+                        title: omni_opts.title,
+                        cwd: p.cwd,
                         system_prompt,
                         permission_mode,
                         delivery_mode,
-                        target,
+                        active_target: target,
                         fallback_targets,
                         route_chain,
-                        Some(RouteOptions {
+                        route_options: Some(RouteOptions {
                             effort: omni_opts.effort,
                             fast_mode: omni_opts.fast_mode,
                             ..Default::default()
                         }),
-                        p.mcp_servers,
-                    )
+                        mcp_servers: p.mcp_servers,
+                    })
                     .await
                     .map_err(|e| {
                         if e.contains("already exists") || e.contains("invalid session ID") {

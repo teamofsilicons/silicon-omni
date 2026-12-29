@@ -147,10 +147,11 @@ fn recover(store: &SessionStore, file: &File) -> Result<(), StoreError> {
 
 #[cfg(test)]
 mod tests {
-    use omni_protocol::{Block, DeliveryMode, PermissionMode};
+    use omni_protocol::Block;
 
     use super::*;
     use crate::OmniPaths;
+    use crate::store::NewSession;
 
     fn text(text: &str) -> EventPayload {
         EventPayload::Text { blocks: vec![Block::text(text)] }
@@ -160,7 +161,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let store = SessionStore::new(OmniPaths::new(tmp.path()));
         let meta = store
-            .create_session(None, ".".into(), None, PermissionMode::AllowAll, DeliveryMode::Inject, None, vec![])
+            .create_session(NewSession { cwd: ".".into(), ..Default::default() })
             .unwrap();
         let user = EventPayload::User { message_id: "m".into(), blocks: vec![], injected: false };
         store

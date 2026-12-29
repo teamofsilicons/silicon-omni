@@ -10,10 +10,10 @@ use futures::future::join_all;
 use omni_protocol::{
     AccountAuthReport, AccountLimitsReport, AccountRecord, AuthLogoutParams, AuthMethodDescriptor,
     AuthStartParams, AuthStep, AuthSubmitParams, CanonicalModelInfo, CategoriesSyncReport,
-    ConfigOptionChoice, CustomModelHint, DeliveryMode, Event, InstalledPluginView, McpServerConfig,
+    ConfigOptionChoice, CustomModelHint, DeliveryMode, Event, InstalledPluginView,
     MeterState, ModelDescriptor, ModelTarget, PermissionMode, PlanTier, PluginActionDescriptor,
-    QuotaKind, RouteOptions, RouteResolution, RoutingConfig, RunActionParams, RunActionResult,
-    SessionConfigOption, SessionMeta, SessionSummary, SessionUpdateParams, SystemPromptConfig,
+    QuotaKind, RouteResolution, RoutingConfig, RunActionParams, RunActionResult,
+    SessionConfigOption, SessionMeta, SessionSummary, SessionUpdateParams,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -26,7 +26,7 @@ use crate::registry::{LoadedPlugin, Registry};
 use crate::routing::{
     RoutingStore, classify_model_descriptor, detect_plan_tier, resolve_route_from,
 };
-use crate::store::SessionStore;
+use crate::store::{NewSession, SessionStore};
 use crate::trace::TraceStore;
 
 /// Default idle duration (no connected clients & no running turns) before entering Sleep mode.
@@ -1951,87 +1951,21 @@ impl OmniEngine {
 
     // ---- Sessions ----
 
-    #[allow(clippy::too_many_arguments)]
-    pub async fn create_session(
-        &self,
-        session_id: Option<String>,
-        cwd: String,
-        system_prompt: Option<SystemPromptConfig>,
-        permission_mode: PermissionMode,
-        delivery_mode: DeliveryMode,
-        active_target: Option<ModelTarget>,
-        mcp_servers: Vec<McpServerConfig>,
-    ) -> Result<Arc<SessionConductor>, String> {
-        self.create_session_full(
-            session_id,
-            None,
-            cwd,
-            system_prompt,
-            permission_mode,
-            delivery_mode,
-            active_target,
-            Vec::new(),
-            mcp_servers,
-        )
-        .await
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub async fn create_session_full(
-        &self,
-        session_id: Option<String>,
-        title: Option<String>,
-        cwd: String,
-        system_prompt: Option<SystemPromptConfig>,
-        permission_mode: PermissionMode,
-        delivery_mode: DeliveryMode,
-        active_target: Option<ModelTarget>,
-        fallback_targets: Vec<ModelTarget>,
-        mcp_servers: Vec<McpServerConfig>,
-    ) -> Result<Arc<SessionConductor>, String> {
-        self.create_session_with_route(
-            session_id,
-            title,
-            cwd,
-            system_prompt,
-            permission_mode,
-            delivery_mode,
-            active_target,
-            fallback_targets,
-            Vec::new(),
-            None,
-            mcp_servers,
-        )
-        .await
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub async fn create_session_with_route(
-        &self,
-        session_id: Option<String>,
-        title: Option<String>,
-        cwd: String,
-        system_prompt: Option<SystemPromptConfig>,
-        permission_mode: PermissionMode,
-        delivery_mode: DeliveryMode,
-        mut active_target: Option<ModelTarget>,
-        fallback_targets: Vec<ModelTarget>,
-        route_chain: Vec<String>,
-        route_options: Option<RouteOptions>,
-        mcp_servers: Vec<McpServerConfig>,
-    ) -> Result<Arc<SessionConductor>, String> {
-        let cwd = crate::conductor::resolve_cwd(&cwd, false).unwrap_or(cwd);
+    pub async fn create_session(&self, mut new: NewSession) -> Result<Arc<SessionConductor>, String> {
+        if let Ok(cwd) = crate::conductor::resolve_cwd(&new.cwd, false) {
+            new.cwd = cwd;
+        }
         // Validate any explicitly provided fallback target accounts exist.
-        for fb in &fallback_targets {
+        for fb in &new.fallback_targets {
             self.registry
                 .get_account(&fb.account_id)
                 .map_err(|e| e.to_string())?;
         }
         // If no model was explicitly passed, default to the first available model across accounts.
-        if active_target.is_none()
+        if new.active_target.is_none()
             && let Some(first) = self.first_model().await
         {
-            active_target = Some(ModelTarget {
+            new.active_target = Some(ModelTarget {
                 account_id: first.account_id.clone(),
                 model: first.model.id.clone(),
                 effort: None,
@@ -2041,19 +1975,7 @@ impl OmniEngine {
 
         let meta = self
             .store
-            .create_session_with_route(
-                session_id,
-                title,
-                cwd,
-                system_prompt,
-                permission_mode,
-                delivery_mode,
-                active_target,
-                fallback_targets,
-                route_chain,
-                route_options,
-                mcp_servers,
-            )
+            .create_session(new)
             .map_err(|e| e.to_string())?;
         let sid = meta.session_id.clone();
         let conductor = self.register_conductor(meta).await;
