@@ -250,20 +250,28 @@ impl SessionStore {
         if candidates.is_empty() {
             return;
         }
-        // Keep blobs still referenced by any remaining session log.
-        if let Ok(entries) = fs::read_dir(self.paths.sessions_dir()) {
-            for entry in entries.flatten() {
-                if candidates.is_empty() {
+        // Keep blobs that any remaining session log names, also in a line this version can't parse.
+        // If a log can't be read, nothing is removed.
+        let Ok(entries) = fs::read_dir(self.paths.sessions_dir()) else {
+            return;
+        };
+        for entry in entries {
+            let Ok(path) = entry.map(|entry| entry.path()) else {
+                return;
+            };
+            if path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
+                continue;
+            }
+            let Ok(file) = fs::File::open(&path) else {
+                return;
+            };
+            for line in BufReader::new(file).split(b'\n') {
+                let Ok(line) = line else {
                     return;
-                }
-                let path = entry.path();
-                if path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
-                    continue;
-                }
-                let mut used = HashSet::new();
-                collect_file_blob_ids(&path, &mut used);
-                for id in used {
-                    candidates.remove(&id);
+                };
+                let line = String::from_utf8_lossy(&line);
+                if line.contains("\"blob_id\"") {
+                    candidates.retain(|id| !line.contains(id.as_str()));
                 }
             }
         }
@@ -971,6 +979,33 @@ mod tests {
             .unwrap();
         assert_eq!(fresh.session_id, "alice");
         assert!(fresh.bindings.is_empty());
+    }
+
+    #[test]
+    fn a_picture_stays_while_a_log_that_cannot_be_parsed_names_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SessionStore::new(OmniPaths::new(dir.path()));
+        let mut blocks = vec![Block::Image {
+            mime_type: "image/png".into(),
+            blob_id: None,
+            data: Some(base64::engine::general_purpose::STANDARD.encode(vec![7u8; 20_000])),
+        }];
+        store.externalize_blocks(&mut blocks).unwrap();
+        let Block::Image { blob_id: Some(id), .. } = blocks[0].clone() else {
+            panic!("the picture was not stored on its own");
+        };
+        let user = EventPayload::User { message_id: "m".into(), blocks, injected: false };
+        for session in ["first", "second"] {
+            store.create_session(new(session)).unwrap();
+            store.append_event(&Event::new(1, 0, session, user.clone())).unwrap();
+        }
+        store.create_session(new("newer")).unwrap();
+        let newer = store.paths().session_log("newer");
+        fs::write(&newer, format!("{{\"new_kind\":{{\"blob_id\":\"{id}\"}}}}\n")).unwrap();
+
+        store.delete_session("first").unwrap();
+        store.delete_session("second").unwrap();
+        assert!(store.paths().blob_path(&id).exists());
     }
 
     #[test]
