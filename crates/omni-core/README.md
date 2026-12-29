@@ -1,6 +1,6 @@
 # omni-core
 
-Last updated: 2026-12-27
+Last updated: 2026-12-29
 
 The engine of Omni. It keeps sessions, picks the provider and model for each turn, runs plugins and agent programs, and answers clients. `omni-cli` runs it as a daemon, and `omni-dashboard` shows it.
 
@@ -10,9 +10,9 @@ One prompt, from start to end:
 
 1. A client connects over the socket, over standard input and output, or through the dashboard. `src/acp_server.rs` reads the request.
 2. `src/engine.rs` (`OmniEngine`) finds the session and its `SessionConductor` in `src/conductor.rs`. Each session runs one turn at a time. A new message during a turn stops that turn and is sent right away.
-3. Before the turn, `follow_route` asks `src/routing.rs` where the session's route leads now. It weighs live models, limits, plan ranking, replacement rules and categories.
+3. Before the turn, `follow_route` asks `src/routing.rs` where the session's route leads now. It weighs live models, limits, plan ranking, replacement rules and categories. Known usage and models are used at once, even when they are old, and refreshed in the background. Omni waits only for an account it has never asked, or when a new session would find no usable account.
 4. The message is saved first. Then `attach` brings that provider's conversation up to date with what it missed (`src/transform.rs`) and starts the agent program if needed (`src/acp_client.rs`, using the start command from the plugin through `src/plugin_client.rs`).
-5. The answer streams to every connected client and is saved as events (`src/store.rs`).
+5. The answer streams to every connected client and is saved as events when the turn ends (`src/store.rs`). Until then, `src/turn_file.rs` saves what there is every three seconds. The next start puts that into the session if Omni was cut off.
 6. If the provider fails, the turn goes on with the next target on the route. If none is left, the client gets one clear error. One message is tried at most 8 times.
 7. A conversation that is too long is nobody's fault, so nothing else is tried. The same target gets it once more, shortened to about 200 KB (`shorten` in `src/transform.rs`): long tool results are cut first, then the oldest part goes, but the first and the latest request stay. If that does not fit either, the turn ends with one plain sentence. A history of more than 5 MB fits no model and is shortened before the first try. The session remembers it (`historyLimit` in its metadata), so other providers get the short form too.
 
@@ -44,12 +44,16 @@ All in `OMNI_HOME`, readable only by its owner:
 
 - `sessions/<id>.jsonl` (the events, only ever added to) and `<id>.meta.json`, with large content in `blobs/`
 - `accounts.json`, and `accounts/<id>/` with each account's own sign-in
-- `plugins/<id>/`, `routing.json`, `traces.db`, `limits-cache.json`
+- `turns/<id>.jsonl`, only while a turn runs longer than three seconds
+- `plugins/<id>/`, `routing.json`, `traces.db`, `limits-cache.json`, `models-cache.json`
+
+`traces.db` is the history of the last 5,000 requests and turns: when, which method, session, account and model, how it ended, tokens, and for a turn the beginning of the message, with known kinds of keys left out. Of a request's parameters it keeps only a fixed list of harmless fields (`KEPT` in `src/trace.rs`). Keys, sign-in codes, pictures, system prompts and the settings of MCP servers are not in it. A new parameter is left out until somebody adds it to the list.
 
 ## Things that surprise people
 
 - Omni's saved session is the real one. Provider conversations are copies that can be rebuilt, so a session can move between providers. A copy that never finished a turn is deleted again (`session/discard`).
 - A running session follows its route. Changing a category moves open sessions on their next turn, unless they were set to one exact `account/model`.
+- Plugins and agents get every variable of the daemon and of your login shell, API keys included. Some agents use such a key before your subscription, for example Claude Code with `ANTHROPIC_API_KEY`.
 - Private reasoning is never passed from one provider to another.
 - After 10 minutes without clients or work the daemon stops all child processes. The next request wakes it.
 - The built-in categories in `src/routing.rs` and the website's in `apps/web/lib/omni-data.ts` are two copies. Change both, with the same revision.

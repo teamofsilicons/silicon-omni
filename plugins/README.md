@@ -1,6 +1,6 @@
 # Plugins
 
-Last updated: 2026-12-27
+Last updated: 2026-12-29
 
 One folder per agent program that Omni can drive. Each is a small Rust program that Omni starts, built with `crates/omni-plugin-sdk`. People get them from the plugin store with `omni add <id>`: Omni itself comes without any.
 
@@ -33,7 +33,7 @@ The tests need no account. Real sign-in and real answers have to be tried by han
 
 ## Settings
 
-`OMNI_CODEX_BIN` uses your own Codex (an absolute path). `OMNI_CODEX_AUTO_UPDATE=0` stops the hourly Codex update.
+`OMNI_CODEX_BIN` uses your own Codex (an absolute path). `OMNI_CODEX_AUTO_UPDATE=0` stops the daily Codex update.
 
 ## Where data is kept
 
