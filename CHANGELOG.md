@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v2.5.0 — 2026-12-30
 
 - Pictures you send to Claude Code, Codex or Pi no longer disappear without a word. These three can't take pictures through Omni yet. Now the model is told that you sent one and that it doesn't see it, so it can tell you. The dashboard shows a notice too, and apps get the number in `_meta.omni.picturesNotSent`. OpenCode and Antigravity get pictures as before.
 - **After an update, `omni service restart` is enough.** The background service then runs the version of the `omni` you call, with the options it had. Until now, it started its old copy again, and you needed `omni service install` with the same options first. If your service starts another program than Omni's own copy, `restart` leaves that file alone and tells you which one it is.
