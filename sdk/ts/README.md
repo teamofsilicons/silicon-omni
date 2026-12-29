@@ -93,6 +93,8 @@ const unsubscribe = omni.onOmniEvent(({ kind, event }) => {
 
 An `error` event classifies the failure as `auth`, `limit`, `context_limit`, `unavailable`, `crash`, or `protocol`. When `retryable` is true, the next `meta` event with kind `failover` identifies the next attempt. After `context_limit` that event has kind `compacted` instead: Omni tries the same target once more with a shorter history, and the prompt result has `_meta.omni.historyShortened`. The same turn can have several attempts. If all targets fail, the final error has `retryable: false`, the turn ends with `stop_reason: "error"`, and the prompt rejects. Event delivery and the prompt response are asynchronous.
 
+Claude Code, Codex and Pi can't take pictures through Omni yet. If a message has some, the model is told that it doesn't see them, a `meta` event with kind `warning` says so, and the prompt result has `_meta.omni.picturesNotSent` with their number.
+
 ## Local & Remote OAuth Integration
 
 Authenticate any plugin (`claude-code`, `codex`, `antigravity`, `opencode`, `pi`) whether Omni is local or running on a remote server (EC2/SSM, SSH devbox, container). `completeOAuthStep()` binds a temporary local loopback listener on `callback.redirect_uri`'s port when Omni is remote and forwards the captured `redirectUrl` via `_omni/auth/submit`, or falls back to direct polling when Omni is local (`EADDRINUSE`):

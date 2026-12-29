@@ -75,8 +75,21 @@ jobs:
           mkdir -p dist
           COPYFILE_DISABLE=1 tar -czf "dist/omni-$version-${{ matrix.target }}.tar.gz" -C "$stage" .
 
+          # GitHub's file servers are overloaded now and then. One such answer must not stop a release.
+          retry() {
+            for wait in 20 60 0; do
+              "$@" && return
+              echo "Failed: $1. Waiting ${wait}s." >&2
+              sleep "$wait"
+            done
+            return 1
+          }
+
           # Fetch authenticated metadata without passing the token to the plugin.
-          GH_TOKEN="${{ github.token }}" gh api repos/openai/codex/releases/latest > "$RUNNER_TEMP/codex-upstream.json"
+          codex_release() {
+            GH_TOKEN="${{ github.token }}" gh api repos/openai/codex/releases/latest > "$RUNNER_TEMP/codex-upstream.json"
+          }
+          retry codex_release
           for plugin in claude-code codex antigravity opencode pi; do
             pdir="$RUNNER_TEMP/plugin-$plugin-${{ matrix.store }}"
             rm -rf "$pdir"
@@ -85,7 +98,7 @@ jobs:
             cp "target/${{ matrix.target }}/release/omni-plugin-$plugin" "$pdir/omni-plugin-$plugin"
             chmod 0755 "$pdir/omni-plugin-$plugin"
             if [[ "$plugin" == codex ]]; then
-              "$pdir/omni-plugin-codex" --bundle-codex "$pdir" "$RUNNER_TEMP/codex-upstream.json"
+              retry "$pdir/omni-plugin-codex" --bundle-codex "$pdir" "$RUNNER_TEMP/codex-upstream.json"
               python3 scripts/test-codex-tools.py "$pdir/omni-plugin-codex"
             fi
             COPYFILE_DISABLE=1 tar -czf "dist/omni-plugin-$plugin-$version-${{ matrix.store }}.tar.gz" -C "$pdir" .

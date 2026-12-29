@@ -10,7 +10,7 @@ To install and use Omni, start with the [main README](https://github.com/teamofs
 
 `src/main.rs` reads the command and calls the engine:
 
-- `omni daemon` opens `OMNI_HOME/omni.sock`, starts the dashboard and serves clients until it is stopped. `omni service install` keeps it running, with a LaunchAgent on macOS or a systemd user service on Linux.
+- `omni daemon` opens `OMNI_HOME/omni.sock`, starts the dashboard and serves clients until it is stopped. `omni service install` keeps it running, with a LaunchAgent on macOS or a systemd user service on Linux. The service runs its own copy of the program. After an update, `omni service restart` replaces that copy with the `omni` you call and keeps the service's options.
 - `omni acp` is what an agent app starts. It passes standard input and output on to the daemon, or runs on its own with `--standalone`.
 - `plugin`, `account`, `auth`, `models`, `limits`, `route`, `session` and `doctor` manage and inspect Omni.
 - `search`, `add`, `publish`, `invite` and `uninvite` use the plugin store.

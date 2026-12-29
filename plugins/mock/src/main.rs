@@ -624,10 +624,13 @@ async fn handle_acp_request(
 ) -> RpcResponse {
     match req.method.as_str() {
         acp_method::INITIALIZE => {
+            // `mock_no_pictures`: an agent that takes only text.
+            let pictures = !Path::new(&state.lock().await.account_dir).join("mock_no_pictures").exists();
             let res = InitializeResult {
                 protocol_version: ACP_PROTOCOL_VERSION,
                 agent_capabilities: json!({
                     "loadSession": true,
+                    "promptCapabilities": { "image": pictures },
                     "systemPrompt": { "append": true, "mode": { "override": true } }
                 }),
                 agent_info: Some(ImplementationInfo {

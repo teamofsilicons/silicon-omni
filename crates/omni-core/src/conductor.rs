@@ -196,6 +196,8 @@ struct TurnRoute {
     history_limit: Option<usize>,
     /// Accounts whose lost conversation was already rebuilt during this turn.
     rebuilt: HashSet<String>,
+    /// Plugins the person was already told about, because they cannot take this message's pictures.
+    no_pictures: HashSet<String>,
 }
 
 struct ActiveTurn {
@@ -1035,6 +1037,7 @@ impl SessionConductor {
             user_seq,
             history_limit: None,
             rebuilt: HashSet::new(),
+            no_pictures: HashSet::new(),
         };
         while let Some(target) = route.candidates.pop_front() {
             if self.cancel_requested.load(Ordering::Acquire) {
@@ -1146,6 +1149,31 @@ impl SessionConductor {
                 });
             } else {
                 outbound_prompt.extend(raw_acp_blocks.clone());
+            }
+            let pictures_not_sent = if client.supports_pictures() {
+                0
+            } else {
+                leave_out_pictures(&mut outbound_prompt)
+            };
+            if pictures_not_sent > 0 && route.no_pictures.insert(plugin.manifest.id.clone()) {
+                let ev = self
+                    .commit_event_for_turn(
+                        turn_id,
+                        EventPayload::Meta {
+                            kind: MetaKind::Warning,
+                            message: format!(
+                                "{} can't take pictures through Omni yet. The model was told that you sent {}, but it doesn't see {}.",
+                                plugin.manifest.name,
+                                if pictures_not_sent == 1 { "one".into() } else { pictures_not_sent.to_string() },
+                                if pictures_not_sent == 1 { "it" } else { "them" },
+                            ),
+                            detail: json!({ "picturesNotSent": pictures_not_sent }),
+                        },
+                        Some((&account.id, &plugin.manifest.id, &target.model)),
+                        false,
+                    )
+                    .await?;
+                let _ = self.tx.send(Arc::new(SessionBroadcast::CanonicalEvent(ev)));
             }
 
             // 4. Subscribe to live ACP updates while executing the prompt.
@@ -1482,13 +1510,16 @@ impl SessionConductor {
                     if was_preempted {
                         res.stop_reason = "cancelled".into();
                         res.meta = Some(json!({ "omni": { "reason": "preempted_by_inject" } }));
-                    } else if route.last_failover.is_some() || route.history_limit.is_some() {
+                    } else if route.last_failover.is_some() || route.history_limit.is_some() || pictures_not_sent > 0 {
                         let mut omni = json!({});
                         if let Some(fo) = route.last_failover {
                             omni["failover"] = fo;
                         }
                         if route.history_limit.is_some() {
                             omni["historyShortened"] = json!(true);
+                        }
+                        if pictures_not_sent > 0 {
+                            omni["picturesNotSent"] = json!(pictures_not_sent);
                         }
                         res.meta = Some(json!({ "omni": omni }));
                     }
@@ -2489,6 +2520,23 @@ impl SessionConductor {
             h.client.shutdown().await;
         }
     }
+}
+
+/// Puts a note in the place of every picture, for an agent that would drop them without a word.
+/// Most apps show a person only the answer, so the model has to say it. Returns how many there were.
+fn leave_out_pictures(prompt: &mut [AcpContentBlock]) -> usize {
+    let mut count = 0;
+    for block in prompt {
+        if let AcpContentBlock::Image { mime_type, .. } = block {
+            count += 1;
+            *block = AcpContentBlock::Text {
+                text: format!(
+                    "[Note from Omni: the person sent a picture here ({mime_type}), but Omni can't pass pictures on to you yet. You don't see it. Tell them so, and don't guess what it shows.]"
+                ),
+            };
+        }
+    }
+    count
 }
 
 fn extract_text_summary(blocks: &[Block]) -> String {
