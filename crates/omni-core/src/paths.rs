@@ -80,6 +80,10 @@ impl OmniPaths {
         self.root.join("limits-cache.json")
     }
 
+    pub fn models_cache_file(&self) -> PathBuf {
+        self.root.join("models-cache.json")
+    }
+
     pub fn logs_dir(&self) -> PathBuf {
         self.root.join("logs")
     }

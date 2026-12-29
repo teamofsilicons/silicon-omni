@@ -105,6 +105,16 @@ fn save_native_session(account_dir: &str, sess: &MockNativeSession) -> Result<()
 
 struct MockPlugin;
 
+/// Waits as long as this file in the account's folder says, to stand in for a slow provider.
+async fn wait_for_ms(account_dir: &str, file: &str) {
+    let ms = fs::read_to_string(Path::new(account_dir).join(file))
+        .ok()
+        .and_then(|s| s.trim().parse().ok());
+    if let Some(ms) = ms {
+        tokio::time::sleep(Duration::from_millis(ms)).await;
+    }
+}
+
 #[async_trait]
 impl PluginHandler for MockPlugin {
     async fn health(&self) -> Result<PluginHealth, RpcError> {
@@ -320,10 +330,12 @@ impl PluginHandler for MockPlugin {
     }
 
     async fn limits_get(&self, params: AccountDirParams) -> Result<LimitsGetResult, RpcError> {
+        // The answer is the state from before the wait, like a provider's.
+        let auth = read_auth(&params.account_dir);
+        wait_for_ms(&params.account_dir, "mock_limits_delay_ms").await;
         if Path::new(&params.account_dir).join("mock_limits_down").exists() {
             return Err(RpcError::internal("usage check failed"));
         }
-        let auth = read_auth(&params.account_dir);
         let now = Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
         let used_5h = fs::read_to_string(Path::new(&params.account_dir).join("mock_quota_5h"))
             .ok()
@@ -372,6 +384,7 @@ impl PluginHandler for MockPlugin {
     }
 
     async fn models_list(&self, params: AccountDirParams) -> Result<ModelsListResult, RpcError> {
+        wait_for_ms(&params.account_dir, "mock_models_delay_ms").await;
         let mut smart_eff = vec!["low", "medium", "high"];
         // A level only this provider has.
         if Path::new(&params.account_dir).join("mock_own_effort").exists() {

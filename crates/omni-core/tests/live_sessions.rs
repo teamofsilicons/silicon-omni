@@ -693,3 +693,84 @@ async fn a_history_that_fits_no_model_is_short_from_the_first_try() {
     let calls = lab.calls("a");
     assert!(calls.len() == 3 && calls[2] < 110_000, "{calls:?}");
 }
+
+#[tokio::test]
+async fn a_slow_usage_check_holds_up_neither_a_new_session_nor_a_turn() {
+    let lab = Lab::new(&["a", "b"]).await;
+    for id in ["a", "b"] {
+        lab.set(id, "mock_cache_ttl", "1");
+    }
+    let session = lab.session(&["a/mock-smart", "b/mock-fast"], None).await;
+    assert_eq!(lab.ask(&session, "one").await.0, "a/mock-smart");
+
+    for id in ["a", "b"] {
+        lab.set(id, "mock_limits_delay_ms", "3000");
+    }
+    lab.set("a", "mock_quota_5h", "100");
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    let began = std::time::Instant::now();
+    lab.session(&["a/mock-smart", "b/mock-fast"], None).await;
+    lab.option(&session, "route", "a/mock-smart,b/mock-fast").await;
+    assert_eq!(lab.ask(&session, "two").await.0, "a/mock-smart");
+    assert!(began.elapsed() < Duration::from_millis(2000), "waited {:?}", began.elapsed());
+
+    // What the check behind it finds counts from the next turn on.
+    tokio::time::sleep(Duration::from_millis(3200)).await;
+    assert_eq!(lab.ask(&session, "three").await.0, "b/mock-fast");
+}
+
+#[tokio::test]
+async fn an_account_last_seen_used_up_is_checked_again_before_a_session_starts() {
+    let lab = Lab::new(&["a", "b"]).await;
+    for id in ["a", "b"] {
+        lab.set(id, "mock_cache_ttl", "1");
+        lab.set(id, "mock_quota_5h", "100");
+    }
+    lab.engine.limits_cached(None, true).await.unwrap();
+    lab.set("b", "mock_quota_5h", "5");
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    let session = lab.session(&["a/mock-smart", "b/mock-fast"], None).await;
+    assert_eq!(lab.ask(&session, "hello").await.0, "b/mock-fast");
+}
+
+#[tokio::test]
+async fn a_usage_check_from_before_a_sign_in_does_not_count_after_it() {
+    let lab = Lab::new(&[]).await;
+    lab.engine.create_account("a".into(), "mock".into(), None).unwrap();
+    lab.set("a", "mock_limits_delay_ms", "600");
+    let engine = Arc::clone(&lab.engine);
+    let check = tokio::spawn(async move { engine.limits_or_refresh(None).await.unwrap() });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    lab.sign_in("a").await;
+    assert!(check.await.unwrap()[0].authenticated);
+    assert!(lab.engine.limits(None).await.unwrap()[0].authenticated);
+}
+
+#[tokio::test]
+async fn one_sign_in_leaves_what_is_known_of_other_accounts() {
+    let lab = Lab::new(&["a"]).await;
+    lab.session(&["a/mock-smart"], None).await;
+    lab.set("a", "mock_limits_delay_ms", "3000");
+    lab.set("a", "mock_models_delay_ms", "3000");
+    lab.add_account("b").await;
+    let began = std::time::Instant::now();
+    lab.session(&["a/mock-smart"], None).await;
+    assert!(began.elapsed() < Duration::from_millis(2000), "waited {:?}", began.elapsed());
+}
+
+#[tokio::test]
+async fn known_models_are_used_after_a_restart_even_when_old() {
+    let lab = Lab::new(&["a"]).await;
+    lab.session(&["a/mock-smart"], None).await;
+    lab.set("a", "mock_models_delay_ms", "3000");
+    let file = lab.engine.paths.models_cache_file();
+    let mut saved: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    saved["a"]["expiresAt"] = json!("2026-01-01T00:00:00Z");
+    fs::write(&file, saved.to_string()).unwrap();
+
+    let again = OmniEngine::open(OmniPaths::new(lab.tmp.path().join("omni-home"))).unwrap();
+    let began = std::time::Instant::now();
+    let models = again.models_or_refresh(None).await.unwrap();
+    assert_eq!(models.len(), 2);
+    assert!(began.elapsed() < Duration::from_millis(1500), "waited {:?}", began.elapsed());
+}

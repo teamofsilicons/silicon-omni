@@ -744,7 +744,7 @@ impl AcpConnection {
                             let prev_fast = existing_target.as_ref().map(|t| t.fast_mode);
                             let res = self
                                 .engine
-                                .resolve_route(&specs, prev_effort.as_deref(), prev_fast, false)
+                                .resolve_route_fast(None, &specs, prev_effort.as_deref(), prev_fast, false)
                                 .await
                                 .map_err(RpcError::invalid_params)?;
                             if !res.matched {
@@ -1413,7 +1413,7 @@ impl AcpConnection {
                     .unwrap_or(false);
                 to_json(
                     self.engine
-                        .resolve_route(&selectors, effort, fast, advance_rr)
+                        .resolve_route_fast(None, &selectors, effort, fast, advance_rr)
                         .await
                         .map_err(RpcError::invalid_params)?,
                 )
