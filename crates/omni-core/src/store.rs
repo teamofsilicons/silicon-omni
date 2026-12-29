@@ -1,17 +1,17 @@
 //! Crash-safe canonical session store (`events.jsonl` + atomic `meta.json` + content-addressed blobs).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, OpenOptions};
 use std::io::{self, BufRead, BufReader, Seek, SeekFrom, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
 use base64::Engine;
 use chrono::Utc;
 use omni_protocol::{
-    Block, DeliveryMode, Event, McpServerConfig, ModelTarget, PermissionMode, RouteOptions,
-    SessionMeta, SessionSummary, SystemPromptConfig, validate_session_id,
+    Block, DeliveryMode, Event, EventPayload, McpServerConfig, ModelTarget, PermissionMode,
+    RouteOptions, SessionMeta, SessionSummary, SystemPromptConfig, validate_session_id,
 };
 use sha2::{Digest, Sha256};
 
@@ -45,7 +45,48 @@ pub enum StoreError {
     Json(#[from] serde_json::Error),
 }
 
+/// What a new session starts with. Without `session_id` it gets a new one.
+#[derive(Debug, Clone, Default)]
+pub struct NewSession {
+    pub session_id: Option<String>,
+    pub title: Option<String>,
+    pub cwd: String,
+    pub system_prompt: Option<SystemPromptConfig>,
+    pub permission_mode: PermissionMode,
+    pub delivery_mode: DeliveryMode,
+    pub active_target: Option<ModelTarget>,
+    pub fallback_targets: Vec<ModelTarget>,
+    pub route_chain: Vec<String>,
+    pub route_options: Option<RouteOptions>,
+    pub mcp_servers: Vec<McpServerConfig>,
+}
+
 type MetaCache = Arc<Mutex<HashMap<PathBuf, (SystemTime, Option<SessionMeta>)>>>;
+
+/// Keeps content-addressed blobs pinned while a prompt is about to commit its event,
+/// so deleting another session that shares the same picture cannot remove it mid-flight.
+pub struct BlobPinGuard {
+    pinned: Arc<Mutex<HashMap<String, usize>>>,
+    ids: Vec<String>,
+}
+
+impl Drop for BlobPinGuard {
+    fn drop(&mut self) {
+        if self.ids.is_empty() {
+            return;
+        }
+        let mut map = self.pinned.lock().unwrap_or_else(|e| e.into_inner());
+        for id in &self.ids {
+            if let Some(count) = map.get_mut(id) {
+                if *count <= 1 {
+                    map.remove(id);
+                } else {
+                    *count -= 1;
+                }
+            }
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct SessionStore {
@@ -53,6 +94,10 @@ pub struct SessionStore {
     /// Mtime-keyed cache of parsed `.meta.json` files (caches `None` for legacy/unparseable files
     /// so `list_sessions()` never re-reads hundreds of untouched legacy files on every call).
     meta_cache: MetaCache,
+    /// In-flight blob references pinned between `externalize_blocks_pinned` and event commit.
+    pinned_blobs: Arc<Mutex<HashMap<String, usize>>>,
+    /// Serializes fork writing and delete-session blob pruning so shared pictures are never dropped.
+    blob_lock: Arc<Mutex<()>>,
 }
 
 impl SessionStore {
@@ -60,6 +105,8 @@ impl SessionStore {
         Self {
             paths,
             meta_cache: Arc::new(Mutex::new(HashMap::new())),
+            pinned_blobs: Arc::new(Mutex::new(HashMap::new())),
+            blob_lock: Arc::new(Mutex::new(())),
         }
     }
 
@@ -68,75 +115,9 @@ impl SessionStore {
     }
 
     /// Create and persist a new Omni session.
-    #[allow(clippy::too_many_arguments)]
-    pub fn create_session(
-        &self,
-        session_id: Option<String>,
-        cwd: String,
-        system_prompt: Option<SystemPromptConfig>,
-        permission_mode: PermissionMode,
-        delivery_mode: DeliveryMode,
-        active_target: Option<ModelTarget>,
-        mcp_servers: Vec<McpServerConfig>,
-    ) -> Result<SessionMeta, StoreError> {
-        self.create_session_full(
-            session_id,
-            None,
-            cwd,
-            system_prompt,
-            permission_mode,
-            delivery_mode,
-            active_target,
-            Vec::new(),
-            mcp_servers,
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub fn create_session_full(
-        &self,
-        session_id: Option<String>,
-        title: Option<String>,
-        cwd: String,
-        system_prompt: Option<SystemPromptConfig>,
-        permission_mode: PermissionMode,
-        delivery_mode: DeliveryMode,
-        active_target: Option<ModelTarget>,
-        fallback_targets: Vec<ModelTarget>,
-        mcp_servers: Vec<McpServerConfig>,
-    ) -> Result<SessionMeta, StoreError> {
-        self.create_session_with_route(
-            session_id,
-            title,
-            cwd,
-            system_prompt,
-            permission_mode,
-            delivery_mode,
-            active_target,
-            fallback_targets,
-            Vec::new(),
-            None,
-            mcp_servers,
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub fn create_session_with_route(
-        &self,
-        session_id: Option<String>,
-        title: Option<String>,
-        cwd: String,
-        system_prompt: Option<SystemPromptConfig>,
-        permission_mode: PermissionMode,
-        delivery_mode: DeliveryMode,
-        active_target: Option<ModelTarget>,
-        fallback_targets: Vec<ModelTarget>,
-        route_chain: Vec<String>,
-        route_options: Option<RouteOptions>,
-        mcp_servers: Vec<McpServerConfig>,
-    ) -> Result<SessionMeta, StoreError> {
+    pub fn create_session(&self, new: NewSession) -> Result<SessionMeta, StoreError> {
         self.paths.ensure_layout()?;
-        let id = match session_id {
+        let id = match new.session_id {
             Some(raw) => {
                 validate_session_id(&raw).map_err(StoreError::InvalidSessionId)?;
                 if self.paths.session_meta(&raw).exists() || self.paths.session_log(&raw).exists() {
@@ -149,19 +130,19 @@ impl SessionStore {
         let now = now_iso();
         let meta = SessionMeta {
             session_id: id.clone(),
-            title,
-            cwd,
+            title: new.title,
+            cwd: new.cwd,
             created_at: now.clone(),
             updated_at: now,
-            system_prompt,
-            permission_mode,
-            delivery_mode,
-            active_target,
-            fallback_targets,
-            route_chain,
-            route_options,
+            system_prompt: new.system_prompt,
+            permission_mode: new.permission_mode,
+            delivery_mode: new.delivery_mode,
+            active_target: new.active_target,
+            fallback_targets: new.fallback_targets,
+            route_chain: new.route_chain,
+            route_options: new.route_options,
             history_limit: None,
-            mcp_servers,
+            mcp_servers: new.mcp_servers,
             bindings: BTreeMap::new(),
             next_seq: 1,
             next_turn: 0,
@@ -232,12 +213,17 @@ impl SessionStore {
         Ok(meta)
     }
 
-    /// Delete a session's `.meta.json` and `.jsonl` files from disk and index cache.
+    /// Delete a session's `.meta.json`, `.jsonl`, and any blobs no longer referenced by other sessions.
     pub fn delete_session(&self, session_id: &str) -> Result<(), StoreError> {
+        let _blob_guard = self.blob_lock.lock().unwrap_or_else(|e| e.into_inner());
         let meta_path = self.paths.session_meta(session_id);
         let log_path = self.paths.session_log(session_id);
         if !meta_path.exists() && !log_path.exists() {
             return Err(StoreError::NotFound(session_id.to_owned()));
+        }
+        let mut candidate_blobs = HashSet::new();
+        if log_path.exists() {
+            collect_file_blob_ids(&log_path, &mut candidate_blobs);
         }
         if meta_path.exists() {
             let _ = fs::remove_file(&meta_path);
@@ -245,10 +231,55 @@ impl SessionStore {
         if log_path.exists() {
             let _ = fs::remove_file(&log_path);
         }
+        let _ = fs::remove_file(self.paths.turns_dir().join(format!("{session_id}.jsonl")));
         if let Ok(mut cache) = self.meta_cache.lock() {
             cache.remove(&meta_path);
         }
+        if !candidate_blobs.is_empty() {
+            self.prune_unreferenced_blobs(candidate_blobs);
+        }
         Ok(())
+    }
+
+    fn prune_unreferenced_blobs(&self, mut candidates: HashSet<String>) {
+        // Keep blobs pinned by in-flight prompts.
+        {
+            let pinned = self.pinned_blobs.lock().unwrap_or_else(|e| e.into_inner());
+            candidates.retain(|id| !pinned.contains_key(id));
+        }
+        if candidates.is_empty() {
+            return;
+        }
+        // Keep blobs that any remaining session log names, also in a line this version can't parse.
+        // If a log can't be read, nothing is removed.
+        let Ok(entries) = fs::read_dir(self.paths.sessions_dir()) else {
+            return;
+        };
+        for entry in entries {
+            let Ok(path) = entry.map(|entry| entry.path()) else {
+                return;
+            };
+            if path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
+                continue;
+            }
+            let Ok(file) = fs::File::open(&path) else {
+                return;
+            };
+            for line in BufReader::new(file).split(b'\n') {
+                let Ok(line) = line else {
+                    return;
+                };
+                let line = String::from_utf8_lossy(&line);
+                if line.contains("\"blob_id\"") {
+                    candidates.retain(|id| !line.contains(id.as_str()));
+                }
+            }
+        }
+        for blob_id in candidates {
+            if is_valid_blob_id(&blob_id) {
+                let _ = fs::remove_file(self.paths.blob_path(&blob_id));
+            }
+        }
     }
 
     /// Atomically rename a session's Omni ID on disk while preserving all canonical events,
@@ -333,6 +364,7 @@ impl SessionStore {
         new_target: Option<ModelTarget>,
         new_title: Option<String>,
     ) -> Result<SessionMeta, StoreError> {
+        let _blob_guard = self.blob_lock.lock().unwrap_or_else(|e| e.into_inner());
         let source = self.load_meta(source_id)?;
         let all_events = self.read_events(source_id, None)?;
         let new_id = match new_session_id {
@@ -597,21 +629,51 @@ impl SessionStore {
 
     /// Offload large base64 image payloads into content-addressed blobs before JSONL commit.
     pub fn externalize_blocks(&self, blocks: &mut [Block]) -> Result<(), StoreError> {
+        let _ = self.externalize_blocks_pinned(blocks)?;
+        Ok(())
+    }
+
+    /// Offload large base64 image payloads and keep their blob IDs pinned until the returned
+    /// guard drops (after the event referencing them is committed to disk).
+    pub fn externalize_blocks_pinned(&self, blocks: &mut [Block]) -> Result<BlobPinGuard, StoreError> {
+        let mut ids = Vec::new();
+        self.externalize_blocks_inner(blocks, &mut ids)?;
+        Ok(BlobPinGuard {
+            pinned: Arc::clone(&self.pinned_blobs),
+            ids,
+        })
+    }
+
+    fn pin_blob_id(&self, id: &str, ids: &mut Vec<String>) {
+        let mut map = self.pinned_blobs.lock().unwrap_or_else(|e| e.into_inner());
+        *map.entry(id.to_owned()).or_insert(0) += 1;
+        ids.push(id.to_owned());
+    }
+
+    fn externalize_blocks_inner(
+        &self,
+        blocks: &mut [Block],
+        pinned_ids: &mut Vec<String>,
+    ) -> Result<(), StoreError> {
         for block in blocks {
             match block {
                 Block::Image { blob_id, data, .. } => {
-                    if blob_id.is_none()
-                        && let Some(raw_b64) = data.as_ref()
+                    if let Some(existing) = blob_id.as_deref() {
+                        self.pin_blob_id(existing, pinned_ids);
+                    } else if let Some(raw_b64) = data.as_ref()
                         && raw_b64.len() > INLINE_BLOB_LIMIT_BYTES
                         && let Ok(decoded) = base64::engine::general_purpose::STANDARD.decode(raw_b64)
                     {
+                        let digest = hex::encode(Sha256::digest(&decoded));
+                        // Pin before writing so a concurrent session deletion cannot prune it.
+                        self.pin_blob_id(&digest, pinned_ids);
                         let id = self.put_blob(&decoded)?;
                         *blob_id = Some(id);
                         *data = None;
                     }
                 }
                 Block::ToolResult { content, .. } => {
-                    self.externalize_blocks(content)?;
+                    self.externalize_blocks_inner(content, pinned_ids)?;
                 }
                 _ => {}
             }
@@ -638,6 +700,58 @@ impl SessionStore {
             }
         }
         Ok(())
+    }
+}
+
+fn is_valid_blob_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 128 && id.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn collect_blocks_blob_ids(blocks: &[Block], out: &mut HashSet<String>) {
+    for block in blocks {
+        match block {
+            Block::Image {
+                blob_id: Some(id), ..
+            } => {
+                out.insert(id.clone());
+            }
+            Block::ToolResult { content, .. } => collect_blocks_blob_ids(content, out),
+            _ => {}
+        }
+    }
+}
+
+fn collect_event_blob_ids(ev: &Event, out: &mut HashSet<String>) {
+    match &ev.payload {
+        EventPayload::User { blocks, .. } | EventPayload::Text { blocks } => {
+            collect_blocks_blob_ids(blocks, out);
+        }
+        EventPayload::ToolResult { output, .. } => {
+            collect_blocks_blob_ids(output, out);
+        }
+        _ => {}
+    }
+}
+
+fn collect_file_blob_ids(path: &Path, out: &mut HashSet<String>) {
+    let Ok(file) = fs::File::open(path) else {
+        return;
+    };
+    let mut reader = BufReader::new(file);
+    let mut line = String::new();
+    loop {
+        line.clear();
+        match reader.read_line(&mut line) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {
+                if !line.contains("\"blob_id\"") {
+                    continue;
+                }
+                if let Ok(ev) = serde_json::from_str::<Event>(line.trim()) {
+                    collect_event_blob_ids(&ev, out);
+                }
+            }
+        }
     }
 }
 
@@ -703,24 +817,23 @@ mod tests {
     use super::*;
     use omni_protocol::{EventPayload, SystemPromptMode};
 
+    fn new(id: &str) -> NewSession {
+        NewSession { session_id: Some(id.into()), cwd: "/tmp".into(), ..Default::default() }
+    }
+
     #[test]
     fn persists_session_events_and_offloads_large_blobs() {
         let dir = tempfile::tempdir().unwrap();
         let store = SessionStore::new(OmniPaths::new(dir.path()));
 
         let meta = store
-            .create_session(
-                Some("sess_test".into()),
-                "/tmp".into(),
-                Some(SystemPromptConfig {
+            .create_session(NewSession {
+                system_prompt: Some(SystemPromptConfig {
                     mode: SystemPromptMode::Overwrite,
                     text: "You are concise.".into(),
                 }),
-                PermissionMode::AllowAll,
-                DeliveryMode::Inject,
-                None,
-                vec![],
-            )
+                ..new("sess_test")
+            })
             .unwrap();
         assert_eq!(meta.session_id, "sess_test");
 
@@ -785,8 +898,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = SessionStore::new(OmniPaths::new(dir.path()));
         store
-            .create_session(Some("s".into()), "/tmp".into(), None, PermissionMode::AllowAll,
-                DeliveryMode::Inject, None, vec![])
+            .create_session(new("s"))
             .unwrap();
         store.append_events_batch(&[text_event(1, "a"), text_event(25, "b")]).unwrap();
         let log = store.paths().session_log("s");
@@ -811,27 +923,11 @@ mod tests {
         let store = SessionStore::new(OmniPaths::new(dir.path()));
 
         let mut meta = store
-            .create_session(
-                Some("alice".into()),
-                "/tmp".into(),
-                None,
-                PermissionMode::AllowAll,
-                DeliveryMode::Inject,
-                None,
-                vec![],
-            )
+            .create_session(new("alice"))
             .unwrap();
         // Reject duplicate custom ID on creation.
         assert!(matches!(
-            store.create_session(
-                Some("alice".into()),
-                "/tmp".into(),
-                None,
-                PermissionMode::AllowAll,
-                DeliveryMode::Inject,
-                None,
-                vec![],
-            ),
+            store.create_session(new("alice")),
             Err(StoreError::AlreadyExists(_))
         ));
 
@@ -879,17 +975,133 @@ mod tests {
 
         // Old ID "alice" is now free to create a brand-new session!
         let fresh = store
-            .create_session(
-                Some("alice".into()),
-                "/tmp".into(),
-                None,
-                PermissionMode::AllowAll,
-                DeliveryMode::Inject,
-                None,
-                vec![],
-            )
+            .create_session(new("alice"))
             .unwrap();
         assert_eq!(fresh.session_id, "alice");
         assert!(fresh.bindings.is_empty());
+    }
+
+    #[test]
+    fn a_picture_stays_while_a_log_that_cannot_be_parsed_names_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SessionStore::new(OmniPaths::new(dir.path()));
+        let mut blocks = vec![Block::Image {
+            mime_type: "image/png".into(),
+            blob_id: None,
+            data: Some(base64::engine::general_purpose::STANDARD.encode(vec![7u8; 20_000])),
+        }];
+        store.externalize_blocks(&mut blocks).unwrap();
+        let Block::Image { blob_id: Some(id), .. } = blocks[0].clone() else {
+            panic!("the picture was not stored on its own");
+        };
+        let user = EventPayload::User { message_id: "m".into(), blocks, injected: false };
+        for session in ["first", "second"] {
+            store.create_session(new(session)).unwrap();
+            store.append_event(&Event::new(1, 0, session, user.clone())).unwrap();
+        }
+        store.create_session(new("newer")).unwrap();
+        let newer = store.paths().session_log("newer");
+        fs::write(&newer, format!("{{\"new_kind\":{{\"blob_id\":\"{id}\"}}}}\n")).unwrap();
+
+        store.delete_session("first").unwrap();
+        store.delete_session("second").unwrap();
+        assert!(store.paths().blob_path(&id).exists());
+    }
+
+    #[test]
+    fn deletes_unreferenced_blobs_and_keeps_shared_or_pinned_blobs() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SessionStore::new(OmniPaths::new(dir.path()));
+
+        store
+            .create_session(new("s1"))
+            .unwrap();
+
+        let shared_b64 = base64::engine::general_purpose::STANDARD.encode(vec![7u8; 20_000]);
+        let unique_b64 = base64::engine::general_purpose::STANDARD.encode(vec![9u8; 20_000]);
+        let mut blocks = vec![
+            Block::Image {
+                mime_type: "image/png".into(),
+                blob_id: None,
+                data: Some(shared_b64.clone()),
+            },
+            Block::Image {
+                mime_type: "image/png".into(),
+                blob_id: None,
+                data: Some(unique_b64),
+            },
+        ];
+        store.externalize_blocks(&mut blocks).unwrap();
+        let shared_id = match &blocks[0] {
+            Block::Image { blob_id: Some(id), .. } => id.clone(),
+            _ => panic!("expected shared blob id"),
+        };
+        let unique_id = match &blocks[1] {
+            Block::Image { blob_id: Some(id), .. } => id.clone(),
+            _ => panic!("expected unique blob id"),
+        };
+        store
+            .append_event(&Event::new(
+                1,
+                0,
+                "s1",
+                EventPayload::User {
+                    message_id: "m1".into(),
+                    blocks: vec![blocks[0].clone()],
+                    injected: false,
+                },
+            ))
+            .unwrap();
+        // Fork s1 -> s2 (shares shared_id only), then add unique_id only to s1.
+        store
+            .fork_session("s1", Some("s2".into()), None, None, None, None)
+            .unwrap();
+        store
+            .append_event(&Event::new(
+                2,
+                1,
+                "s1",
+                EventPayload::User {
+                    message_id: "m2".into(),
+                    blocks: vec![blocks[1].clone()],
+                    injected: false,
+                },
+            ))
+            .unwrap();
+
+        // Deleting s1 removes unique_id but keeps shared_id (used by s2).
+        store.delete_session("s1").unwrap();
+        assert!(!store.paths().blob_path(&unique_id).exists());
+        assert!(store.paths().blob_path(&shared_id).exists());
+
+        // While an in-flight prompt pins shared_id, deleting s2 must not delete shared_id.
+        let mut inflight = vec![Block::Image {
+            mime_type: "image/png".into(),
+            blob_id: None,
+            data: Some(shared_b64),
+        }];
+        let pin = store.externalize_blocks_pinned(&mut inflight).unwrap();
+        store.delete_session("s2").unwrap();
+        assert!(store.paths().blob_path(&shared_id).exists());
+        drop(pin);
+
+        // Once another session commits and is deleted without pins, shared_id is removed.
+        store
+            .create_session(new("s3"))
+            .unwrap();
+        store
+            .append_event(&Event::new(
+                1,
+                0,
+                "s3",
+                EventPayload::User {
+                    message_id: "m3".into(),
+                    blocks: inflight,
+                    injected: false,
+                },
+            ))
+            .unwrap();
+        store.delete_session("s3").unwrap();
+        assert!(!store.paths().blob_path(&shared_id).exists());
     }
 }

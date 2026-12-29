@@ -28,8 +28,8 @@ use tokio::sync::{Mutex, broadcast, mpsc, oneshot};
 use crate::acp_client::PermissionCallback;
 use crate::conductor::{SessionBroadcast, SessionConductor};
 use crate::engine::OmniEngine;
-use crate::store::now_iso;
-use crate::trace::RequestTrace;
+use crate::store::{NewSession, now_iso};
+use crate::trace::{RequestTrace, kept_error, kept_params};
 
 /// Per-connection ACP server state (tracks subscriptions and bidirectional server->client RPCs).
 pub struct AcpConnection {
@@ -286,7 +286,7 @@ impl AcpConnection {
                 output_tokens: None,
                 summary: method.clone(),
                 error: None,
-                payload: req.params.clone().unwrap_or(Value::Null),
+                payload: kept_params(req.params.as_ref()),
             });
         }
 
@@ -299,7 +299,7 @@ impl AcpConnection {
                 Err(e) => self
                     .engine
                     .traces
-                    .finish(&trace_id, dur, "error", None, None, None, Some(&e.message)),
+                    .finish(&trace_id, dur, "error", None, None, None, Some(&kept_error(&method, &e.message))),
             }
         }
         result
@@ -426,23 +426,23 @@ impl AcpConnection {
 
                 let conductor = self
                     .engine
-                    .create_session_with_route(
-                        omni_opts.session_id,
-                        omni_opts.title,
-                        p.cwd,
+                    .create_session(NewSession {
+                        session_id: omni_opts.session_id,
+                        title: omni_opts.title,
+                        cwd: p.cwd,
                         system_prompt,
                         permission_mode,
                         delivery_mode,
-                        target,
+                        active_target: target,
                         fallback_targets,
                         route_chain,
-                        Some(RouteOptions {
+                        route_options: Some(RouteOptions {
                             effort: omni_opts.effort,
                             fast_mode: omni_opts.fast_mode,
                             ..Default::default()
                         }),
-                        p.mcp_servers,
-                    )
+                        mcp_servers: p.mcp_servers,
+                    })
                     .await
                     .map_err(|e| {
                         if e.contains("already exists") || e.contains("invalid session ID") {
@@ -744,7 +744,7 @@ impl AcpConnection {
                             let prev_fast = existing_target.as_ref().map(|t| t.fast_mode);
                             let res = self
                                 .engine
-                                .resolve_route(&specs, prev_effort.as_deref(), prev_fast, false)
+                                .resolve_route_fast(None, &specs, prev_effort.as_deref(), prev_fast, false)
                                 .await
                                 .map_err(RpcError::invalid_params)?;
                             if !res.matched {
@@ -1413,7 +1413,7 @@ impl AcpConnection {
                     .unwrap_or(false);
                 to_json(
                     self.engine
-                        .resolve_route(&selectors, effort, fast, advance_rr)
+                        .resolve_route_fast(None, &selectors, effort, fast, advance_rr)
                         .await
                         .map_err(RpcError::invalid_params)?,
                 )

@@ -28,6 +28,11 @@ impl OmniPaths {
         self.root.join("sessions")
     }
 
+    /// What running turns have so far, see `turn_file`.
+    pub fn turns_dir(&self) -> PathBuf {
+        self.root.join("turns")
+    }
+
     pub fn blobs_dir(&self) -> PathBuf {
         self.root.join("blobs")
     }
@@ -78,6 +83,10 @@ impl OmniPaths {
 
     pub fn limits_cache_file(&self) -> PathBuf {
         self.root.join("limits-cache.json")
+    }
+
+    pub fn models_cache_file(&self) -> PathBuf {
+        self.root.join("models-cache.json")
     }
 
     pub fn logs_dir(&self) -> PathBuf {

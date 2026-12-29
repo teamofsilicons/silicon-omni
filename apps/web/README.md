@@ -1,13 +1,13 @@
 # Website and plugin store
 
-Last updated: 2026-12-27
+Last updated: 2026-12-29
 
 The public site `omni.teamofsilicons.com`: the home page, the documentation, and the plugin store that `omni search`, `omni add` and `omni publish` use. Next.js, running on Vercel. Omni has no other server: this is its whole online part.
 
 ## How it works
 
 - **Pages** are in `app/`: home (`page.tsx` and `landing/`), `docs/`, `models/`, `power-users/`, `routing/` and `plugins/`. `preview/` holds design studies that search engines are told to skip.
-- **Feeds** are fixed data from `lib/omni-data.ts`: `/categories.json` (also `/api/categories`) and `/registry.json`. `/health` says that the site is up.
+- **Feeds** are fixed data from `lib/omni-data.ts`: `/categories.json` (also `/api/categories`) and `/registry.json`. `/health` answers `ok` while the site is up, and nothing else.
 - **`/choose.json`** names the model for a word such as `fast` or `code`. Omni 0.10, which is built into Silicon, asks it at `backend.omni.teamofsilicons.com`. Its list is `models.json`, and `lib/choose.ts` picks from it.
 - **The store** is `app/api/`, with the work done in `lib/`:
 
@@ -18,6 +18,8 @@ The public site `omni.teamofsilicons.com`: the home page, the documentation, and
 | `POST /api/auth/slt` | Trades a one-time Silicon Accounts token for a store session (`store-auth.ts`) |
 | `POST`, then `PUT /api/plugins/{id}/publish` | Gives an upload link, then checks the uploaded file and adds it to the store |
 | `POST /api/plugins/{id}/access` | Makes a plugin public or private and changes who is invited |
+
+Every error has a `code`, a `message` and a `hint` that says what to do next. The hints are in `lib/store-auth.ts`.
 
 Every signed-in request asks Silicon Accounts whether the sign-in is still valid. Publishing for a team also asks Silicon Organizations. The full description is in [docs/plugin-store.md](../../docs/plugin-store.md).
 

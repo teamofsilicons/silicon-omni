@@ -97,6 +97,8 @@ Every plugin supports local and remote authentication uniformly through the exac
 
 ### Option A: Using `@teamofsilicons/omni-acp` (Node.js / Electron / Tauri / CLI)
 
+The package is not on npm: build it from `sdk/ts` and install that folder ([how](../sdk/ts/README.md#quickstart)).
+
 `@teamofsilicons/omni-acp` includes built-in typed auth RPCs and `completeOAuthStep()`, which **automatically detects whether Omni is local or remote** by attempting to bind the callback's loopback port:
 
 - If Omni is **remote**, `completeOAuthStep()` binds `127.0.0.1:<port>` locally, captures the browser redirect, serves a confirmation page, closes the listener, and forwards `redirectUrl` to the remote Omni daemon.

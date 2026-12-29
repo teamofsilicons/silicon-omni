@@ -10,10 +10,10 @@ use futures::future::join_all;
 use omni_protocol::{
     AccountAuthReport, AccountLimitsReport, AccountRecord, AuthLogoutParams, AuthMethodDescriptor,
     AuthStartParams, AuthStep, AuthSubmitParams, CanonicalModelInfo, CategoriesSyncReport,
-    ConfigOptionChoice, CustomModelHint, DeliveryMode, Event, InstalledPluginView, McpServerConfig,
+    ConfigOptionChoice, CustomModelHint, DeliveryMode, Event, InstalledPluginView,
     MeterState, ModelDescriptor, ModelTarget, PermissionMode, PlanTier, PluginActionDescriptor,
-    QuotaKind, RouteOptions, RouteResolution, RoutingConfig, RunActionParams, RunActionResult,
-    SessionConfigOption, SessionMeta, SessionSummary, SessionUpdateParams, SystemPromptConfig,
+    QuotaKind, RouteResolution, RoutingConfig, RunActionParams, RunActionResult,
+    SessionConfigOption, SessionMeta, SessionSummary, SessionUpdateParams,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -26,8 +26,8 @@ use crate::registry::{LoadedPlugin, Registry};
 use crate::routing::{
     RoutingStore, classify_model_descriptor, detect_plan_tier, resolve_route_from,
 };
-use crate::store::SessionStore;
-use crate::trace::{RequestTrace, TraceStore};
+use crate::store::{NewSession, SessionStore};
+use crate::trace::TraceStore;
 
 /// Default idle duration (no connected clients & no running turns) before entering Sleep mode.
 pub const DEFAULT_SLEEP_AFTER_SECS: u64 = 600;
@@ -57,12 +57,78 @@ struct CachedLimitsEntry {
     report: AccountLimitsReport,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct CachedModelsEntry {
-    expires_at: Instant,
+    fetched_at: DateTime<Utc>,
+    expires_at: DateTime<Utc>,
+    ttl_secs: u64,
     entries: Vec<AccountModelEntry>,
     allows_custom_models: bool,
+    #[serde(default)]
     custom_model_hints: Vec<CustomModelHint>,
+}
+
+/// Coalesces per-account background refreshes so stale checks never pile up or block other accounts.
+struct InFlightRefresh {
+    active: std::sync::Mutex<HashSet<String>>,
+    done: tokio::sync::Notify,
+}
+
+impl InFlightRefresh {
+    fn new() -> Self {
+        Self {
+            active: std::sync::Mutex::new(HashSet::new()),
+            done: tokio::sync::Notify::new(),
+        }
+    }
+
+    fn claim(&self, ids: impl IntoIterator<Item = String>) -> Vec<String> {
+        let mut active = self.active.lock().unwrap_or_else(|e| e.into_inner());
+        ids.into_iter()
+            .filter(|id| active.insert(id.clone()))
+            .collect()
+    }
+
+    fn has_any(&self, ids: &[String]) -> bool {
+        let active = self.active.lock().unwrap_or_else(|e| e.into_inner());
+        ids.iter().any(|id| active.contains(id))
+    }
+
+    fn release(&self, ids: &[String]) {
+        if ids.is_empty() {
+            return;
+        }
+        let mut active = self.active.lock().unwrap_or_else(|e| e.into_inner());
+        for id in ids {
+            active.remove(id);
+        }
+        drop(active);
+        self.done.notify_waiters();
+    }
+
+    async fn wait_for(&self, ids: &[String]) {
+        loop {
+            let notified = self.done.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if !self.has_any(ids) {
+                return;
+            }
+            notified.await;
+        }
+    }
+}
+
+struct InFlightGuard {
+    tracker: Arc<InFlightRefresh>,
+    ids: Vec<String>,
+}
+
+impl Drop for InFlightGuard {
+    fn drop(&mut self) {
+        self.tracker.release(&self.ids);
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -130,7 +196,6 @@ pub struct ModelsCatalogReport {
 pub enum DashboardEvent {
     SessionEvent { event: Event },
     AcpStreamUpdate { update: SessionUpdateParams },
-    TraceRecorded { trace: RequestTrace },
     StateChanged { scope: String },
 }
 
@@ -150,13 +215,17 @@ pub struct OmniEngine {
     sleeping_since: std::sync::Mutex<Option<String>>,
     last_plugin_ping: std::sync::Mutex<Option<String>>,
     conductors: Mutex<HashMap<String, Arc<SessionConductor>>>,
-    plugins_cache: Mutex<HashMap<String, CachedPluginEntry>>,
-    models_cache: Mutex<HashMap<String, CachedModelsEntry>>,
+    plugins_cache: std::sync::Mutex<HashMap<String, CachedPluginEntry>>,
+    models_cache: std::sync::Mutex<HashMap<String, CachedModelsEntry>>,
     models_fetch_lock: Mutex<()>,
-    limits_cache: Mutex<HashMap<String, CachedLimitsEntry>>,
+    models_in_flight: Arc<InFlightRefresh>,
+    limits_cache: std::sync::Mutex<HashMap<String, CachedLimitsEntry>>,
     /// Last usage report that said something, per signed-in account. Stands in while checks fail.
-    last_good_limits: Mutex<HashMap<String, AccountLimitsReport>>,
+    last_good_limits: std::sync::Mutex<HashMap<String, AccountLimitsReport>>,
     limits_fetch_lock: Mutex<()>,
+    limits_in_flight: Arc<InFlightRefresh>,
+    /// Grows when an account's sign-in changes. An answer asked for before that is thrown away.
+    account_changes: std::sync::Mutex<HashMap<String, u64>>,
     dashboard_tx: broadcast::Sender<DashboardEvent>,
     /// OAuth / device-code sign-ins waiting for a person, keyed by account and step. The plugin
     /// holding each one (a login process, a loopback listener) must not be shut down by idle sleep.
@@ -193,9 +262,11 @@ impl OmniEngine {
         paths.ensure_layout()?;
         let registry = Registry::new(paths.clone());
         let store = SessionStore::new(paths.clone());
+        crate::turn_file::recover_turns(&store);
         let traces = TraceStore::open(&paths)?;
         let routing = Arc::new(RoutingStore::open(paths.clone()));
         let persisted_limits = load_persisted_limits_cache(&paths);
+        let persisted_models = load_persisted_models_cache(&paths);
         let mut last_good_limits = HashMap::new();
         for entry in persisted_limits.values() {
             remember_good_limits(&mut last_good_limits, &entry.report);
@@ -218,13 +289,16 @@ impl OmniEngine {
             sleeping_since: std::sync::Mutex::new(None),
             last_plugin_ping: std::sync::Mutex::new(None),
             conductors: Mutex::new(HashMap::new()),
-            plugins_cache: Mutex::new(HashMap::new()),
-            models_cache: Mutex::new(HashMap::new()),
+            plugins_cache: std::sync::Mutex::new(HashMap::new()),
+            models_cache: std::sync::Mutex::new(persisted_models),
             models_fetch_lock: Mutex::new(()),
+            models_in_flight: Arc::new(InFlightRefresh::new()),
             pending_auth: std::sync::Mutex::new(HashMap::new()),
-            limits_cache: Mutex::new(persisted_limits),
-            last_good_limits: Mutex::new(last_good_limits),
+            limits_cache: std::sync::Mutex::new(persisted_limits),
+            last_good_limits: std::sync::Mutex::new(last_good_limits),
             limits_fetch_lock: Mutex::new(()),
+            limits_in_flight: Arc::new(InFlightRefresh::new()),
+            account_changes: std::sync::Mutex::new(HashMap::new()),
             dashboard_tx,
         });
 
@@ -473,7 +547,88 @@ impl OmniEngine {
     }
 
     pub async fn invalidate_models_cache(&self) {
-        self.models_cache.lock().await.clear();
+        self.models_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+        let _ = std::fs::remove_file(self.paths.models_cache_file());
+    }
+
+    /// Clear cached limits and models for one account without disturbing other accounts.
+    fn invalidate_account_caches(&self, account_id: &str) {
+        *self
+            .account_changes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(account_id.to_owned())
+            .or_default() += 1;
+        {
+            let mut models = self.models_cache.lock().unwrap_or_else(|e| e.into_inner());
+            if models.remove(account_id).is_some() {
+                persist_models_cache(&self.paths, &models);
+            }
+        }
+        {
+            let mut limits = self.limits_cache.lock().unwrap_or_else(|e| e.into_inner());
+            if limits.remove(account_id).is_some() {
+                persist_limits_cache(&self.paths, &limits);
+            }
+        }
+        self.last_good_limits
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(account_id);
+    }
+
+    fn account_change(&self, account_id: &str) -> u64 {
+        self.account_changes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(account_id)
+            .copied()
+            .unwrap_or_default()
+    }
+
+    /// The accounts, each with its number of sign-in changes so far.
+    fn with_changes(&self, accounts: &[AccountRecord]) -> Vec<(String, u64)> {
+        accounts
+            .iter()
+            .map(|a| (a.id.clone(), self.account_change(&a.id)))
+            .collect()
+    }
+
+    /// The accounts whose sign-in changed while they were asked.
+    fn changed_since(&self, asked: Vec<(String, u64)>) -> HashSet<String> {
+        asked
+            .into_iter()
+            .filter(|(id, change)| self.account_change(id) != *change)
+            .map(|(id, _)| id)
+            .collect()
+    }
+
+    fn existing(&self, ids: HashSet<String>) -> Vec<AccountRecord> {
+        ids.iter()
+            .filter_map(|id| self.registry.get_account(id).ok())
+            .collect()
+    }
+
+    /// Clear cached health for one plugin and cached limits/models for its accounts only.
+    fn invalidate_plugin_caches(&self, plugin_id: &str) {
+        self.plugins_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(plugin_id);
+        let account_ids: Vec<String> = self
+            .registry
+            .list_accounts()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|a| a.plugin_id == plugin_id)
+            .map(|a| a.id)
+            .collect();
+        for id in account_ids {
+            self.invalidate_account_caches(&id);
+        }
     }
 
     pub fn with_extra_plugin_dir(mut self, dir: impl Into<std::path::PathBuf>) -> Self {
@@ -486,22 +641,6 @@ impl OmniEngine {
     }
 
     pub fn notify_state(&self, scope: &str) {
-        if matches!(scope, "plugins" | "accounts" | "auth")
-            && let Ok(mut guard) = self.models_cache.try_lock()
-        {
-            guard.clear();
-        }
-        if scope == "plugins"
-            && let Ok(mut guard) = self.plugins_cache.try_lock()
-        {
-            guard.clear();
-        }
-        if matches!(scope, "accounts" | "auth")
-            && let Ok(mut guard) = self.limits_cache.try_lock()
-        {
-            guard.clear();
-            let _ = std::fs::remove_file(self.paths.limits_cache_file());
-        }
         let _ = self.dashboard_tx.send(DashboardEvent::StateChanged {
             scope: scope.to_owned(),
         });
@@ -525,7 +664,7 @@ impl OmniEngine {
 
         let mut stale_plugins = Vec::new();
         {
-            let cache = self.plugins_cache.lock().await;
+            let cache = self.plugins_cache.lock().unwrap_or_else(|e| e.into_inner());
             for p in &loaded {
                 let fresh = !force
                     && cache
@@ -568,7 +707,7 @@ impl OmniEngine {
             });
             let refreshed = join_all(futs).await;
             let fetched_at = Instant::now();
-            let mut cache = self.plugins_cache.lock().await;
+            let mut cache = self.plugins_cache.lock().unwrap_or_else(|e| e.into_inner());
             for (id, ttl_secs, view) in refreshed {
                 cache.insert(
                     id,
@@ -580,7 +719,7 @@ impl OmniEngine {
             }
         }
 
-        let cache = self.plugins_cache.lock().await;
+        let cache = self.plugins_cache.lock().unwrap_or_else(|e| e.into_inner());
         Ok(loaded
             .into_iter()
             .filter_map(|p| cache.get(&p.manifest.id).map(|e| e.view.clone()))
@@ -637,10 +776,13 @@ impl OmniEngine {
             )
             .await
             .map_err(|e| e.to_string())?;
-        self.notify_state("plugins");
-        if account_id.is_some() {
+        if let Some(aid) = account_id {
+            self.invalidate_account_caches(aid);
             self.notify_state("accounts");
+        } else {
+            self.invalidate_plugin_caches(plugin_id);
         }
+        self.notify_state("plugins");
         Ok(res)
     }
 
@@ -674,6 +816,7 @@ impl OmniEngine {
         });
         let auth_methods = self.plugins.auth_methods(&loaded).await.unwrap_or_default();
         let actions = self.plugins.actions(&loaded).await.unwrap_or_default();
+        self.invalidate_plugin_caches(&loaded.manifest.id);
         self.notify_state("plugins");
         Ok(InstalledPluginView {
             manifest: loaded.manifest,
@@ -689,6 +832,7 @@ impl OmniEngine {
         self.registry
             .remove_plugin(plugin_id)
             .map_err(|e| e.to_string())?;
+        self.invalidate_plugin_caches(plugin_id);
         self.notify_state("plugins");
         Ok(())
     }
@@ -709,6 +853,7 @@ impl OmniEngine {
             .registry
             .create_account(id, plugin_id, label)
             .map_err(|e| e.to_string())?;
+        self.invalidate_account_caches(&rec.id);
         self.notify_state("accounts");
         Ok(rec)
     }
@@ -717,6 +862,7 @@ impl OmniEngine {
         self.registry
             .delete_account(account_id)
             .map_err(|e| e.to_string())?;
+        self.invalidate_account_caches(account_id);
         self.notify_state("accounts");
         Ok(())
     }
@@ -831,6 +977,9 @@ impl OmniEngine {
             self.track_auth_step(account_id, Some(&submitted), Some(&step));
         }
         if !is_poll || matches!(step, AuthStep::Done { .. }) {
+            if matches!(step, AuthStep::Done { .. }) {
+                self.invalidate_account_caches(account_id);
+            }
             self.notify_state("auth");
         }
         if matches!(step, AuthStep::Done { .. }) {
@@ -854,6 +1003,7 @@ impl OmniEngine {
             )
             .await
             .map_err(|e| e.to_string())?;
+        self.invalidate_account_caches(account_id);
         self.notify_state("auth");
         Ok(res)
     }
@@ -864,118 +1014,49 @@ impl OmniEngine {
         self.limits_cached(account_filter, false).await
     }
 
-    /// Fetch account usage limits using each provider's declared `cache_ttl_secs` lazily on demand
-    /// (zero background polling!). Returns cached readings immediately while valid (`fromCache: true`);
-    /// pass `force = true` to bypass the cache and query providers freshly.
-    pub async fn limits_cached(
+    /// Fetch limits for the given accounts directly from their plugins and update caches.
+    async fn fetch_limits_accounts(
         &self,
-        account_filter: Option<&str>,
+        accounts: Vec<AccountRecord>,
         force: bool,
-    ) -> Result<Vec<AccountLimitsReport>, String> {
+    ) -> HashSet<String> {
         const DEFAULT_LIMITS_TTL_SECS: u64 = 60;
         const ERROR_LIMITS_TTL_SECS: u64 = 15;
 
-        let accounts = match account_filter {
-            Some(id) => vec![self.registry.get_account(id).map_err(|e| e.to_string())?],
-            None => self.registry.list_accounts().map_err(|e| e.to_string())?,
-        };
-
-        if !force {
-            let now = Utc::now();
-            let cache = self.limits_cache.lock().await;
-            let all_fresh = accounts.iter().all(|a| {
-                cache
-                    .get(&a.id)
-                    .is_some_and(|entry| now < entry.expires_at)
-            });
-            if all_fresh {
-                return Ok(accounts
-                    .into_iter()
-                    .filter_map(|a| {
-                        cache.get(&a.id).map(|entry| {
-                            let mut rep = entry.report.clone();
-                            rep.from_cache = true;
-                            rep
-                        })
-                    })
-                    .collect());
-            }
+        if accounts.is_empty() {
+            return HashSet::new();
         }
-
-        // Coalesce concurrent requests so multiple callers share a single provider query.
-        let _fetch_guard = self.limits_fetch_lock.lock().await;
-        let now_check = Utc::now();
-        let stale_accounts: Vec<AccountRecord> = {
-            let cache = self.limits_cache.lock().await;
-            accounts
-                .iter()
-                .filter(|a| {
-                    force
-                        || !cache
-                            .get(&a.id)
-                            .is_some_and(|entry| now_check < entry.expires_at)
-                })
-                .cloned()
-                .collect()
-        };
-
-        let mut freshly_fetched_ids = std::collections::HashSet::new();
-        if !stale_accounts.is_empty() {
-            let futs = stale_accounts.into_iter().map(|acct| async move {
-                let dir = self.registry.account_dir(&acct.id).display().to_string();
-                let fetched_at = Utc::now();
-                let fetched_iso =
-                    fetched_at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-                let (ttl_secs, report) = match self.registry.get_plugin(&acct.plugin_id) {
-                    Ok(plugin) => match self.plugins.limits_get(&plugin, &dir, force).await {
-                        Ok(res) => {
-                            let ttl = res
-                                .cache_ttl_secs
-                                .unwrap_or(DEFAULT_LIMITS_TTL_SECS)
-                                .max(1);
-                            let expires_at =
-                                fetched_at + chrono::Duration::seconds(ttl as i64);
-                            let expires_iso =
-                                expires_at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-                            (
-                                ttl,
-                                AccountLimitsReport {
-                                    account_id: acct.id.clone(),
-                                    plugin_id: acct.plugin_id,
-                                    authenticated: res.authenticated,
-                                    plan: res.plan,
-                                    meters: res.meters,
-                                    error: None,
-                                    fetched_at: Some(fetched_iso),
-                                    expires_at: Some(expires_iso),
-                                    cache_ttl_secs: Some(ttl),
-                                    from_cache: false,
-                                },
-                            )
-                        }
-                        Err(err) => {
-                            let ttl = ERROR_LIMITS_TTL_SECS;
-                            let expires_at =
-                                fetched_at + chrono::Duration::seconds(ttl as i64);
-                            let expires_iso =
-                                expires_at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-                            (
-                                ttl,
-                                AccountLimitsReport {
-                                    account_id: acct.id.clone(),
-                                    plugin_id: acct.plugin_id,
-                                    authenticated: false,
-                                    plan: None,
-                                    meters: vec![],
-                                    error: Some(err.to_string()),
-                                    fetched_at: Some(fetched_iso),
-                                    expires_at: Some(expires_iso),
-                                    cache_ttl_secs: Some(ttl),
-                                    from_cache: false,
-                                },
-                            )
-                        }
-                    },
+        let asked = self.with_changes(&accounts);
+        let futs = accounts.into_iter().map(|acct| async move {
+            let dir = self.registry.account_dir(&acct.id).display().to_string();
+            let fetched_at = Utc::now();
+            let fetched_iso = fetched_at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+            let (ttl_secs, report) = match self.registry.get_plugin(&acct.plugin_id) {
+                Ok(plugin) => match self.plugins.limits_get(&plugin, &dir, force).await {
+                    Ok(res) => {
+                        let ttl = res
+                            .cache_ttl_secs
+                            .unwrap_or(DEFAULT_LIMITS_TTL_SECS)
+                            .max(1);
+                        let expires_at = fetched_at + chrono::Duration::seconds(ttl as i64);
+                        let expires_iso =
+                            expires_at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+                        (
+                            ttl,
+                            AccountLimitsReport {
+                                account_id: acct.id.clone(),
+                                plugin_id: acct.plugin_id,
+                                authenticated: res.authenticated,
+                                plan: res.plan,
+                                meters: res.meters,
+                                error: None,
+                                fetched_at: Some(fetched_iso),
+                                expires_at: Some(expires_iso),
+                                cache_ttl_secs: Some(ttl),
+                                from_cache: false,
+                            },
+                        )
+                    }
                     Err(err) => {
                         let ttl = ERROR_LIMITS_TTL_SECS;
                         let expires_at = fetched_at + chrono::Duration::seconds(ttl as i64);
@@ -997,36 +1078,245 @@ impl OmniEngine {
                             },
                         )
                     }
-                };
-                let expires_at = fetched_at + chrono::Duration::seconds(ttl_secs as i64);
-                (
-                    acct.id,
-                    CachedLimitsEntry {
-                        fetched_at,
-                        expires_at,
-                        ttl_secs,
-                        report,
-                    },
-                )
-            });
-            let fresh = join_all(futs).await;
-            let mut last_good = self.last_good_limits.lock().await;
-            let mut cache = self.limits_cache.lock().await;
+                },
+                Err(err) => {
+                    let ttl = ERROR_LIMITS_TTL_SECS;
+                    let expires_at = fetched_at + chrono::Duration::seconds(ttl as i64);
+                    let expires_iso =
+                        expires_at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+                    (
+                        ttl,
+                        AccountLimitsReport {
+                            account_id: acct.id.clone(),
+                            plugin_id: acct.plugin_id,
+                            authenticated: false,
+                            plan: None,
+                            meters: vec![],
+                            error: Some(err.to_string()),
+                            fetched_at: Some(fetched_iso),
+                            expires_at: Some(expires_iso),
+                            cache_ttl_secs: Some(ttl),
+                            from_cache: false,
+                        },
+                    )
+                }
+            };
+            let expires_at = fetched_at + chrono::Duration::seconds(ttl_secs as i64);
+            (
+                acct.id,
+                CachedLimitsEntry {
+                    fetched_at,
+                    expires_at,
+                    ttl_secs,
+                    report,
+                },
+            )
+        });
+        let fresh = join_all(futs).await;
+        let mut fetched_ids = HashSet::new();
+        let changed = {
+            let mut last_good = self.last_good_limits.lock().unwrap_or_else(|e| e.into_inner());
+            let mut cache = self.limits_cache.lock().unwrap_or_else(|e| e.into_inner());
+            let changed = self.changed_since(asked);
             for (id, entry) in fresh {
+                if changed.contains(&id) {
+                    continue;
+                }
                 remember_good_limits(&mut last_good, &entry.report);
-                freshly_fetched_ids.insert(id.clone());
+                fetched_ids.insert(id.clone());
                 cache.insert(id, entry);
             }
             persist_limits_cache(&self.paths, &cache);
+            self.existing(changed)
+        };
+        if !changed.is_empty() {
+            fetched_ids.extend(Box::pin(self.fetch_limits_accounts(changed, force)).await);
         }
+        fetched_ids
+    }
 
-        let cache = self.limits_cache.lock().await;
+    /// Refresh stale account limits in the background (coalesced per account).
+    fn spawn_limits_refresh(&self, accounts: Vec<AccountRecord>) {
+        if accounts.is_empty() || tokio::runtime::Handle::try_current().is_err() {
+            return;
+        }
+        let Some(eng) = self.self_weak.get().and_then(Weak::upgrade) else {
+            return;
+        };
+        let claimed = self
+            .limits_in_flight
+            .claim(accounts.iter().map(|a| a.id.clone()));
+        if claimed.is_empty() {
+            return;
+        }
+        let claimed_set: HashSet<&str> = claimed.iter().map(String::as_str).collect();
+        let to_fetch: Vec<AccountRecord> = accounts
+            .into_iter()
+            .filter(|a| claimed_set.contains(a.id.as_str()))
+            .collect();
+        let guard = InFlightGuard {
+            tracker: Arc::clone(&self.limits_in_flight),
+            ids: claimed,
+        };
+        tokio::spawn(async move {
+            let _guard = guard;
+            eng.fetch_limits_accounts(to_fetch, false).await;
+        });
+    }
+
+    /// Fetch missing (never-seen) account limits, coalescing with any already in flight.
+    async fn fetch_missing_limits(&self, missing: Vec<AccountRecord>) -> HashSet<String> {
+        if missing.is_empty() {
+            return HashSet::new();
+        }
+        let all_ids: Vec<String> = missing.iter().map(|a| a.id.clone()).collect();
+        let claimed = self.limits_in_flight.claim(all_ids.clone());
+        let fetched = if !claimed.is_empty() {
+            let claimed_set: HashSet<&str> = claimed.iter().map(String::as_str).collect();
+            let to_fetch: Vec<AccountRecord> = missing
+                .into_iter()
+                .filter(|a| claimed_set.contains(a.id.as_str()))
+                .collect();
+            let _guard = InFlightGuard {
+                tracker: Arc::clone(&self.limits_in_flight),
+                ids: claimed,
+            };
+            self.fetch_limits_accounts(to_fetch, false).await
+        } else {
+            HashSet::new()
+        };
+        self.limits_in_flight.wait_for(&all_ids).await;
+        fetched
+    }
+
+    /// Return known limits immediately (even if stale) while refreshing stale accounts in the
+    /// background. Waits only for accounts that have never been seen before.
+    pub async fn limits_or_refresh(
+        &self,
+        account_filter: Option<&str>,
+    ) -> Result<Vec<AccountLimitsReport>, String> {
+        let accounts = match account_filter {
+            Some(id) => vec![self.registry.get_account(id).map_err(|e| e.to_string())?],
+            None => self.registry.list_accounts().map_err(|e| e.to_string())?,
+        };
+        let now = Utc::now();
+        let (missing, stale) = {
+            let cache = self.limits_cache.lock().unwrap_or_else(|e| e.into_inner());
+            missing_and_stale(&accounts, |id| cache.get(id).map(|e| now >= e.expires_at))
+        };
+        if !stale.is_empty() {
+            self.spawn_limits_refresh(stale);
+        }
+        let freshly_fetched_ids = self.fetch_missing_limits(missing).await;
+        let cache = self.limits_cache.lock().unwrap_or_else(|e| e.into_inner());
         Ok(accounts
             .into_iter()
             .filter_map(|a| {
                 cache.get(&a.id).map(|entry| {
                     let mut rep = entry.report.clone();
                     rep.from_cache = !freshly_fetched_ids.contains(&a.id);
+                    rep
+                })
+            })
+            .collect())
+    }
+
+    /// Fetch account usage limits using each provider's declared `cache_ttl_secs` lazily on demand
+    /// (zero background polling!). Returns cached readings immediately while valid (`fromCache: true`);
+    /// pass `force = true` to bypass the cache and query providers freshly.
+    pub async fn limits_cached(
+        &self,
+        account_filter: Option<&str>,
+        force: bool,
+    ) -> Result<Vec<AccountLimitsReport>, String> {
+        let accounts = match account_filter {
+            Some(id) => vec![self.registry.get_account(id).map_err(|e| e.to_string())?],
+            None => self.registry.list_accounts().map_err(|e| e.to_string())?,
+        };
+
+        if !force {
+            let now = Utc::now();
+            let cache = self.limits_cache.lock().unwrap_or_else(|e| e.into_inner());
+            let all_fresh = accounts.iter().all(|a| {
+                cache
+                    .get(&a.id)
+                    .is_some_and(|entry| now < entry.expires_at)
+            });
+            if all_fresh {
+                return Ok(accounts
+                    .into_iter()
+                    .filter_map(|a| {
+                        cache.get(&a.id).map(|entry| {
+                            let mut rep = entry.report.clone();
+                            rep.from_cache = true;
+                            rep
+                        })
+                    })
+                    .collect());
+            }
+        }
+
+        // Coalesce concurrent requests so multiple callers share a single provider query.
+        let call_started = Utc::now();
+        let _fetch_guard = self.limits_fetch_lock.lock().await;
+        if !force {
+            let waiting_ids: Vec<String> = {
+                let now_check = Utc::now();
+                let cache = self.limits_cache.lock().unwrap_or_else(|e| e.into_inner());
+                accounts
+                    .iter()
+                    .filter(|a| {
+                        !cache
+                            .get(&a.id)
+                            .is_some_and(|entry| now_check < entry.expires_at)
+                    })
+                    .map(|a| a.id.clone())
+                    .collect()
+            };
+            self.limits_in_flight.wait_for(&waiting_ids).await;
+        }
+        let now_check = Utc::now();
+        let stale_accounts: Vec<AccountRecord> = {
+            let cache = self.limits_cache.lock().unwrap_or_else(|e| e.into_inner());
+            accounts
+                .iter()
+                .filter(|a| {
+                    force
+                        || !cache
+                            .get(&a.id)
+                            .is_some_and(|entry| now_check < entry.expires_at)
+                })
+                .cloned()
+                .collect()
+        };
+
+        let freshly_fetched_ids = if stale_accounts.is_empty() {
+            HashSet::new()
+        } else if force {
+            self.fetch_limits_accounts(stale_accounts, true).await
+        } else {
+            let ids: Vec<String> = stale_accounts.iter().map(|a| a.id.clone()).collect();
+            let claimed = self.limits_in_flight.claim(ids);
+            let claimed_set: HashSet<&str> = claimed.iter().map(String::as_str).collect();
+            let to_fetch: Vec<AccountRecord> = stale_accounts
+                .into_iter()
+                .filter(|a| claimed_set.contains(a.id.as_str()))
+                .collect();
+            let _guard = InFlightGuard {
+                tracker: Arc::clone(&self.limits_in_flight),
+                ids: claimed,
+            };
+            self.fetch_limits_accounts(to_fetch, false).await
+        };
+
+        let cache = self.limits_cache.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(accounts
+            .into_iter()
+            .filter_map(|a| {
+                cache.get(&a.id).map(|entry| {
+                    let mut rep = entry.report.clone();
+                    rep.from_cache = !freshly_fetched_ids.contains(&a.id)
+                        && entry.fetched_at < call_started;
                     rep
                 })
             })
@@ -1105,30 +1395,27 @@ impl OmniEngine {
 
         let now_utc = Utc::now();
         let now_inst = Instant::now();
-        let limits_cache_entries = self.limits_cache.lock().await.len();
-        let limits_valid_entries = self
-            .limits_cache
-            .lock()
-            .await
-            .values()
-            .filter(|e| now_utc < e.expires_at)
-            .count();
-        let models_cache_accounts = self.models_cache.lock().await.len();
-        let models_valid_accounts = self
-            .models_cache
-            .lock()
-            .await
-            .values()
-            .filter(|e| now_inst < e.expires_at)
-            .count();
-        let plugins_cache_entries = self.plugins_cache.lock().await.len();
-        let plugins_valid_entries = self
-            .plugins_cache
-            .lock()
-            .await
-            .values()
-            .filter(|e| now_inst < e.expires_at)
-            .count();
+        let (limits_cache_entries, limits_valid_entries) = {
+            let guard = self.limits_cache.lock().unwrap_or_else(|e| e.into_inner());
+            (
+                guard.len(),
+                guard.values().filter(|e| now_utc < e.expires_at).count(),
+            )
+        };
+        let (models_cache_accounts, models_valid_accounts) = {
+            let guard = self.models_cache.lock().unwrap_or_else(|e| e.into_inner());
+            (
+                guard.len(),
+                guard.values().filter(|e| now_utc < e.expires_at).count(),
+            )
+        };
+        let (plugins_cache_entries, plugins_valid_entries) = {
+            let guard = self.plugins_cache.lock().unwrap_or_else(|e| e.into_inner());
+            (
+                guard.len(),
+                guard.values().filter(|e| now_inst < e.expires_at).count(),
+            )
+        };
         let last_ping = self
             .last_plugin_ping
             .lock()
@@ -1180,6 +1467,164 @@ impl OmniEngine {
         Ok(self.list_models_catalog(account_filter, force).await?.models)
     }
 
+    /// Fetch models for the given accounts directly from their plugins and persist the cache.
+    async fn fetch_models_accounts(&self, accounts: Vec<AccountRecord>, force: bool) {
+        const DEFAULT_MODELS_TTL_SECS: u64 = 300;
+        if accounts.is_empty() {
+            return;
+        }
+        let asked = self.with_changes(&accounts);
+        let futs = accounts.into_iter().map(|acct| async move {
+            let Ok(plugin) = self.registry.get_plugin(&acct.plugin_id) else {
+                return (acct.id, Some((30u64, Vec::new(), false, Vec::new())));
+            };
+            let dir = self.registry.account_dir(&acct.id).display().to_string();
+            match self.plugins.models_list(&plugin, &dir, force).await {
+                Ok(res) => {
+                    let ttl = res
+                        .cache_ttl_secs
+                        .unwrap_or(DEFAULT_MODELS_TTL_SECS)
+                        .max(10);
+                    let allows_custom = res.allows_custom_models;
+                    let custom_hints = res.custom_model_hints;
+                    let entries: Vec<AccountModelEntry> = res
+                        .models
+                        .into_iter()
+                        .map(|model| {
+                            let canonical = classify_model_descriptor(&acct.plugin_id, &model);
+                            AccountModelEntry {
+                                spec: format!("{}/{}", acct.id, model.id),
+                                account_id: acct.id.clone(),
+                                account_label: acct.label.clone(),
+                                plugin_id: acct.plugin_id.clone(),
+                                model,
+                                canonical: Some(canonical),
+                                plan_tier: None,
+                            }
+                        })
+                        .collect();
+                    (acct.id, Some((ttl, entries, allows_custom, custom_hints)))
+                }
+                Err(_) => (acct.id, None),
+            }
+        });
+        let refreshed = join_all(futs).await;
+        let now_done = Utc::now();
+        let changed = {
+            let mut cache = self.models_cache.lock().unwrap_or_else(|e| e.into_inner());
+            let changed = self.changed_since(asked);
+            for (acct_id, found) in refreshed {
+                if changed.contains(&acct_id) {
+                    continue;
+                }
+                // A failed lookup says nothing about the models: keep the known ones for now.
+                if found.is_none()
+                    && let Some(known) = cache.get_mut(&acct_id)
+                {
+                    known.expires_at = now_done + chrono::Duration::seconds(30);
+                    continue;
+                }
+                let (ttl_secs, entries, allows_custom_models, custom_model_hints) =
+                    found.unwrap_or((30, Vec::new(), false, Vec::new()));
+                cache.insert(
+                    acct_id,
+                    CachedModelsEntry {
+                        fetched_at: now_done,
+                        expires_at: now_done + chrono::Duration::seconds(ttl_secs as i64),
+                        ttl_secs,
+                        entries,
+                        allows_custom_models,
+                        custom_model_hints,
+                    },
+                );
+            }
+            persist_models_cache(&self.paths, &cache);
+            self.existing(changed)
+        };
+        if !changed.is_empty() {
+            Box::pin(self.fetch_models_accounts(changed, force)).await;
+        }
+    }
+
+    /// Refresh stale account models in the background (coalesced per account).
+    fn spawn_models_refresh(&self, accounts: Vec<AccountRecord>) {
+        if accounts.is_empty() || tokio::runtime::Handle::try_current().is_err() {
+            return;
+        }
+        let Some(eng) = self.self_weak.get().and_then(Weak::upgrade) else {
+            return;
+        };
+        let claimed = self
+            .models_in_flight
+            .claim(accounts.iter().map(|a| a.id.clone()));
+        if claimed.is_empty() {
+            return;
+        }
+        let claimed_set: HashSet<&str> = claimed.iter().map(String::as_str).collect();
+        let to_fetch: Vec<AccountRecord> = accounts
+            .into_iter()
+            .filter(|a| claimed_set.contains(a.id.as_str()))
+            .collect();
+        let guard = InFlightGuard {
+            tracker: Arc::clone(&self.models_in_flight),
+            ids: claimed,
+        };
+        tokio::spawn(async move {
+            let _guard = guard;
+            eng.fetch_models_accounts(to_fetch, false).await;
+        });
+    }
+
+    async fn fetch_missing_models(&self, missing: Vec<AccountRecord>) {
+        if missing.is_empty() {
+            return;
+        }
+        let all_ids: Vec<String> = missing.iter().map(|a| a.id.clone()).collect();
+        let claimed = self.models_in_flight.claim(all_ids.clone());
+        if !claimed.is_empty() {
+            let claimed_set: HashSet<&str> = claimed.iter().map(String::as_str).collect();
+            let to_fetch: Vec<AccountRecord> = missing
+                .into_iter()
+                .filter(|a| claimed_set.contains(a.id.as_str()))
+                .collect();
+            let _guard = InFlightGuard {
+                tracker: Arc::clone(&self.models_in_flight),
+                ids: claimed,
+            };
+            self.fetch_models_accounts(to_fetch, false).await;
+        }
+        self.models_in_flight.wait_for(&all_ids).await;
+    }
+
+    /// Return known models immediately (even if stale) while refreshing stale accounts in the
+    /// background. Waits only for accounts that have never been seen before.
+    pub async fn models_or_refresh(
+        &self,
+        account_filter: Option<&str>,
+    ) -> Result<Vec<AccountModelEntry>, String> {
+        let accounts: Vec<AccountRecord> = match account_filter {
+            Some(id) => vec![self.registry.get_account(id).map_err(|e| e.to_string())?],
+            None => self.registry.list_accounts().map_err(|e| e.to_string())?,
+        }
+        .into_iter()
+        .filter(|a| a.enabled)
+        .collect();
+
+        let now = Utc::now();
+        let (missing, stale) = {
+            let cache = self.models_cache.lock().unwrap_or_else(|e| e.into_inner());
+            missing_and_stale(&accounts, |id| cache.get(id).map(|e| now >= e.expires_at))
+        };
+        if !stale.is_empty() {
+            self.spawn_models_refresh(stale);
+        }
+        self.fetch_missing_models(missing).await;
+        let lim_map = self.cached_limits_snapshot();
+        let routing_cfg = self.routing.get_config();
+        let cache = self.models_cache.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(build_models_catalog(&accounts, &cache, &lim_map, &routing_cfg).models)
+    }
+
     /// Return the full model catalog (discovered models + per-account custom-model capabilities)
     /// using per-account provider-declared TTLs. Pass `force = true` to query freshly.
     pub async fn list_models_catalog(
@@ -1187,7 +1632,6 @@ impl OmniEngine {
         account_filter: Option<&str>,
         force: bool,
     ) -> Result<ModelsCatalogReport, String> {
-        const DEFAULT_MODELS_TTL_SECS: u64 = 300;
         let accounts: Vec<AccountRecord> = match account_filter {
             Some(id) => vec![self.registry.get_account(id).map_err(|e| e.to_string())?],
             None => self.registry.list_accounts().map_err(|e| e.to_string())?,
@@ -1197,13 +1641,13 @@ impl OmniEngine {
         .collect();
 
         if !force {
-            let now = Instant::now();
-            let cache = self.models_cache.lock().await;
+            let now = Utc::now();
+            let cache = self.models_cache.lock().unwrap_or_else(|e| e.into_inner());
             let all_fresh = accounts
                 .iter()
                 .all(|a| cache.get(&a.id).is_some_and(|e| now < e.expires_at));
             if all_fresh {
-                let lim_map = self.cached_limits_snapshot().await;
+                let lim_map = self.cached_limits_snapshot();
                 let routing_cfg = self.routing.get_config();
                 return Ok(build_models_catalog(&accounts, &cache, &lim_map, &routing_cfg));
             }
@@ -1211,9 +1655,21 @@ impl OmniEngine {
 
         // Singleflight lock so concurrent requests never stampede plugins.
         let _fetch_guard = self.models_fetch_lock.lock().await;
-        let now_check = Instant::now();
+        if !force {
+            let waiting_ids: Vec<String> = {
+                let now_check = Utc::now();
+                let cache = self.models_cache.lock().unwrap_or_else(|e| e.into_inner());
+                accounts
+                    .iter()
+                    .filter(|a| !cache.get(&a.id).is_some_and(|e| now_check < e.expires_at))
+                    .map(|a| a.id.clone())
+                    .collect()
+            };
+            self.models_in_flight.wait_for(&waiting_ids).await;
+        }
+        let now_check = Utc::now();
         let stale_accounts: Vec<AccountRecord> = {
-            let cache = self.models_cache.lock().await;
+            let cache = self.models_cache.lock().unwrap_or_else(|e| e.into_inner());
             accounts
                 .iter()
                 .filter(|a| force || !cache.get(&a.id).is_some_and(|e| now_check < e.expires_at))
@@ -1222,75 +1678,34 @@ impl OmniEngine {
         };
 
         if !stale_accounts.is_empty() {
-            let futs = stale_accounts.into_iter().map(|acct| async move {
-                let Ok(plugin) = self.registry.get_plugin(&acct.plugin_id) else {
-                    return (acct.id, Some((30u64, Vec::new(), false, Vec::new())));
+            if force {
+                self.fetch_models_accounts(stale_accounts, true).await;
+            } else {
+                let ids: Vec<String> = stale_accounts.iter().map(|a| a.id.clone()).collect();
+                let claimed = self.models_in_flight.claim(ids);
+                let claimed_set: HashSet<&str> = claimed.iter().map(String::as_str).collect();
+                let to_fetch: Vec<AccountRecord> = stale_accounts
+                    .into_iter()
+                    .filter(|a| claimed_set.contains(a.id.as_str()))
+                    .collect();
+                let _guard = InFlightGuard {
+                    tracker: Arc::clone(&self.models_in_flight),
+                    ids: claimed,
                 };
-                let dir = self.registry.account_dir(&acct.id).display().to_string();
-                match self.plugins.models_list(&plugin, &dir, force).await {
-                    Ok(res) => {
-                        let ttl = res
-                            .cache_ttl_secs
-                            .unwrap_or(DEFAULT_MODELS_TTL_SECS)
-                            .max(10);
-                        let allows_custom = res.allows_custom_models;
-                        let custom_hints = res.custom_model_hints;
-                        let entries: Vec<AccountModelEntry> = res
-                            .models
-                            .into_iter()
-                            .map(|model| {
-                                let canonical = classify_model_descriptor(&acct.plugin_id, &model);
-                                AccountModelEntry {
-                                    spec: format!("{}/{}", acct.id, model.id),
-                                    account_id: acct.id.clone(),
-                                    account_label: acct.label.clone(),
-                                    plugin_id: acct.plugin_id.clone(),
-                                    model,
-                                    canonical: Some(canonical),
-                                    plan_tier: None,
-                                }
-                            })
-                            .collect();
-                        (acct.id, Some((ttl, entries, allows_custom, custom_hints)))
-                    }
-                    Err(_) => (acct.id, None),
-                }
-            });
-            let refreshed = join_all(futs).await;
-            let now_done = Instant::now();
-            let mut cache = self.models_cache.lock().await;
-            for (acct_id, found) in refreshed {
-                // A failed lookup says nothing about the models: keep the known ones for now.
-                if found.is_none()
-                    && let Some(known) = cache.get_mut(&acct_id)
-                {
-                    known.expires_at = now_done + Duration::from_secs(30);
-                    continue;
-                }
-                let (ttl_secs, entries, allows_custom_models, custom_model_hints) =
-                    found.unwrap_or((30, Vec::new(), false, Vec::new()));
-                cache.insert(
-                    acct_id,
-                    CachedModelsEntry {
-                        expires_at: now_done + Duration::from_secs(ttl_secs),
-                        entries,
-                        allows_custom_models,
-                        custom_model_hints,
-                    },
-                );
+                self.fetch_models_accounts(to_fetch, false).await;
             }
         }
 
-        let cache = self.models_cache.lock().await;
-        let lim_map = self.cached_limits_snapshot().await;
+        let lim_map = self.cached_limits_snapshot();
         let routing_cfg = self.routing.get_config();
+        let cache = self.models_cache.lock().unwrap_or_else(|e| e.into_inner());
         Ok(build_models_catalog(&accounts, &cache, &lim_map, &routing_cfg))
     }
 
-    async fn cached_limits_snapshot(&self) -> HashMap<String, AccountLimitsReport> {
+    fn cached_limits_snapshot(&self) -> HashMap<String, AccountLimitsReport> {
         self.limits_cache
             .lock()
-            .await
+            .unwrap_or_else(|e| e.into_inner())
             .iter()
             .map(|(k, v)| (k.clone(), v.report.clone()))
             .collect()
@@ -1345,23 +1760,34 @@ impl OmniEngine {
         fast: Option<bool>,
         advance_rr: bool,
     ) -> Result<RouteResolution, String> {
-        let accounts = self.list_accounts()?;
-        let known_ids: HashSet<String> = accounts
-            .iter()
-            .filter(|a| a.enabled)
-            .map(|a| a.id.clone())
-            .collect();
+        // Per-provider TTL caches make repeated resolves instant.
+        let limits = self.limits_cached(None, false).await.unwrap_or_default();
+        let models = self.list_models_cached(None, false).await.unwrap_or_default();
+        self.route_with(current, selectors, effort, fast, advance_rr, limits, models)
+    }
 
-        // Populate limits lazily (uses per-provider TTL cache so repeated resolves are instant).
-        let limits_list = self.limits_cached(None, false).await.unwrap_or_default();
-        let limits_map: HashMap<String, AccountLimitsReport> = limits_list
+    #[allow(clippy::too_many_arguments)]
+    fn route_with(
+        &self,
+        current: Option<&ModelTarget>,
+        selectors: &[String],
+        effort: Option<&str>,
+        fast: Option<bool>,
+        advance_rr: bool,
+        limits: Vec<AccountLimitsReport>,
+        models: Vec<AccountModelEntry>,
+    ) -> Result<RouteResolution, String> {
+        let known_ids: HashSet<String> = self
+            .list_accounts()?
+            .into_iter()
+            .filter(|a| a.enabled)
+            .map(|a| a.id)
+            .collect();
+        let limits: HashMap<String, AccountLimitsReport> = limits
             .into_iter()
             .map(|r| (r.account_id.clone(), r))
             .collect();
-
-        let models = self.list_models_cached(None, false).await.unwrap_or_default();
         let cfg = self.routing.get_config();
-
         Ok(resolve_route_from(
             current,
             selectors,
@@ -1369,15 +1795,57 @@ impl OmniEngine {
             fast,
             &models,
             &known_ids,
-            &limits_map,
+            &limits,
             &cfg,
             &self.routing,
             advance_rr,
         ))
     }
 
-    /// Resolve a running session's route right before a turn. The session stays on `current`
-    /// unless something better is known, so a slow or failing provider check never moves it.
+    /// Like [`Self::resolve_route`], but with what is known now, while old answers are refreshed in
+    /// the background. Waits for accounts never seen before, and when what is known leaves no usable
+    /// model: that may have changed.
+    pub async fn resolve_route_fast(
+        &self,
+        current: Option<&ModelTarget>,
+        selectors: &[String],
+        effort: Option<&str>,
+        fast: Option<bool>,
+        advance_rr: bool,
+    ) -> Result<RouteResolution, String> {
+        let (limits, models) =
+            tokio::join!(self.limits_or_refresh(None), self.models_or_refresh(None));
+        let known = self.route_with(
+            current,
+            selectors,
+            effort,
+            fast,
+            advance_rr,
+            limits.unwrap_or_default(),
+            models.unwrap_or_default(),
+        )?;
+        if known.matched && known.candidates.first().is_some_and(|best| best.healthy) {
+            return Ok(known);
+        }
+        self.resolve_route_from(current, selectors, effort, fast, advance_rr)
+            .await
+    }
+
+    /// While a usage check fails, the last one that said something stands in.
+    fn fill_in_last_good(&self, limits: &mut HashMap<String, AccountLimitsReport>) {
+        let last_good = self.last_good_limits.lock().unwrap_or_else(|e| e.into_inner());
+        for (id, report) in limits.iter_mut() {
+            if !says_something(report)
+                && let Some(good) = last_good.get(id)
+            {
+                *report = good.clone();
+            }
+        }
+    }
+
+    /// Resolve a running session's route right before a turn. Uses known limits and models at once
+    /// and refreshes stale accounts in the background; waits (up to `TURN_ROUTE_WAIT`) only for
+    /// accounts never seen before.
     async fn resolve_route_for_turn(
         self: &Arc<Self>,
         current: &ModelTarget,
@@ -1385,33 +1853,46 @@ impl OmniEngine {
         effort: Option<&str>,
         fast: Option<bool>,
     ) -> Result<RouteResolution, String> {
-        // The refresh carries on after the wait, ready for the next turn.
-        let eng = Arc::clone(self);
-        let refresh = tokio::spawn(async move {
-            let _ = tokio::join!(eng.limits_cached(None, false), eng.list_models_cached(None, false));
-        });
-        let _ = tokio::time::timeout(TURN_ROUTE_WAIT, refresh).await;
+        let accounts: Vec<AccountRecord> =
+            self.list_accounts()?.into_iter().filter(|a| a.enabled).collect();
+        let now = Utc::now();
 
-        let mut limits = self.cached_limits_snapshot().await;
-        {
-            let last_good = self.last_good_limits.lock().await;
-            for (id, report) in limits.iter_mut() {
-                if !says_something(report)
-                    && let Some(good) = last_good.get(id)
-                {
-                    *report = good.clone();
-                }
-            }
+        let (missing_limits, stale_limits) = {
+            let cache = self.limits_cache.lock().unwrap_or_else(|e| e.into_inner());
+            missing_and_stale(&accounts, |id| cache.get(id).map(|e| now >= e.expires_at))
+        };
+        let (missing_models, stale_models) = {
+            let cache = self.models_cache.lock().unwrap_or_else(|e| e.into_inner());
+            missing_and_stale(&accounts, |id| cache.get(id).map(|e| now >= e.expires_at))
+        };
+
+        if !stale_limits.is_empty() {
+            self.spawn_limits_refresh(stale_limits);
         }
+        if !stale_models.is_empty() {
+            self.spawn_models_refresh(stale_models);
+        }
+
+        if !missing_limits.is_empty() || !missing_models.is_empty() {
+            let eng = Arc::clone(self);
+            let refresh = tokio::spawn(async move {
+                let _ = tokio::join!(
+                    eng.fetch_missing_limits(missing_limits),
+                    eng.fetch_missing_models(missing_models),
+                );
+            });
+            let _ = tokio::time::timeout(TURN_ROUTE_WAIT, refresh).await;
+        }
+
+        let mut limits = self.cached_limits_snapshot();
+        self.fill_in_last_good(&mut limits);
         if limits.get(&current.account_id).is_some_and(|r| r.error.is_some()) {
             limits.remove(&current.account_id);
         }
 
-        let accounts: Vec<AccountRecord> =
-            self.list_accounts()?.into_iter().filter(|a| a.enabled).collect();
         let cfg = self.routing.get_config();
         let models = {
-            let cache = self.models_cache.lock().await;
+            let cache = self.models_cache.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(unknown) = accounts.iter().find(|a| !cache.contains_key(&a.id)) {
                 return Err(format!("the models of `{}` are not known yet", unknown.id));
             }
@@ -1454,111 +1935,37 @@ impl OmniEngine {
         advance_rr: bool,
     ) -> Result<(ModelTarget, Vec<ModelTarget>, RouteResolution), String> {
         let res = self
-            .resolve_route_from(current, selectors, effort, fast, advance_rr)
+            .resolve_route_fast(current, selectors, effort, fast, advance_rr)
             .await?;
-        if !res.matched || res.candidates.is_empty() {
-            return Err(res.error.unwrap_or_else(|| {
-                format!(
-                    "no available model matched [{}]",
-                    selectors.join(", ")
-                )
-            }));
+        targets_from_resolution(selectors, res)
+    }
+
+    /// The first model of any account, for a session that names none.
+    async fn first_model(&self) -> Option<AccountModelEntry> {
+        let known = self.models_or_refresh(None).await.unwrap_or_default();
+        if let Some(first) = known.into_iter().next() {
+            return Some(first);
         }
-        let mut iter = res.candidates.iter().map(|c| ModelTarget {
-            account_id: c.account_id.clone(),
-            model: c.model.clone(),
-            effort: c.effort.clone(),
-            fast_mode: c.fast_mode,
-        });
-        let primary = iter.next().unwrap();
-        let fallbacks: Vec<ModelTarget> = iter.collect();
-        Ok((primary, fallbacks, res))
+        self.list_models(None).await.ok()?.into_iter().next()
     }
 
     // ---- Sessions ----
 
-    #[allow(clippy::too_many_arguments)]
-    pub async fn create_session(
-        &self,
-        session_id: Option<String>,
-        cwd: String,
-        system_prompt: Option<SystemPromptConfig>,
-        permission_mode: PermissionMode,
-        delivery_mode: DeliveryMode,
-        active_target: Option<ModelTarget>,
-        mcp_servers: Vec<McpServerConfig>,
-    ) -> Result<Arc<SessionConductor>, String> {
-        self.create_session_full(
-            session_id,
-            None,
-            cwd,
-            system_prompt,
-            permission_mode,
-            delivery_mode,
-            active_target,
-            Vec::new(),
-            mcp_servers,
-        )
-        .await
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub async fn create_session_full(
-        &self,
-        session_id: Option<String>,
-        title: Option<String>,
-        cwd: String,
-        system_prompt: Option<SystemPromptConfig>,
-        permission_mode: PermissionMode,
-        delivery_mode: DeliveryMode,
-        active_target: Option<ModelTarget>,
-        fallback_targets: Vec<ModelTarget>,
-        mcp_servers: Vec<McpServerConfig>,
-    ) -> Result<Arc<SessionConductor>, String> {
-        self.create_session_with_route(
-            session_id,
-            title,
-            cwd,
-            system_prompt,
-            permission_mode,
-            delivery_mode,
-            active_target,
-            fallback_targets,
-            Vec::new(),
-            None,
-            mcp_servers,
-        )
-        .await
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub async fn create_session_with_route(
-        &self,
-        session_id: Option<String>,
-        title: Option<String>,
-        cwd: String,
-        system_prompt: Option<SystemPromptConfig>,
-        permission_mode: PermissionMode,
-        delivery_mode: DeliveryMode,
-        mut active_target: Option<ModelTarget>,
-        fallback_targets: Vec<ModelTarget>,
-        route_chain: Vec<String>,
-        route_options: Option<RouteOptions>,
-        mcp_servers: Vec<McpServerConfig>,
-    ) -> Result<Arc<SessionConductor>, String> {
-        let cwd = crate::conductor::resolve_cwd(&cwd, false).unwrap_or(cwd);
+    pub async fn create_session(&self, mut new: NewSession) -> Result<Arc<SessionConductor>, String> {
+        if let Ok(cwd) = crate::conductor::resolve_cwd(&new.cwd, false) {
+            new.cwd = cwd;
+        }
         // Validate any explicitly provided fallback target accounts exist.
-        for fb in &fallback_targets {
+        for fb in &new.fallback_targets {
             self.registry
                 .get_account(&fb.account_id)
                 .map_err(|e| e.to_string())?;
         }
         // If no model was explicitly passed, default to the first available model across accounts.
-        if active_target.is_none()
-            && let Ok(models) = self.list_models(None).await
-            && let Some(first) = models.first()
+        if new.active_target.is_none()
+            && let Some(first) = self.first_model().await
         {
-            active_target = Some(ModelTarget {
+            new.active_target = Some(ModelTarget {
                 account_id: first.account_id.clone(),
                 model: first.model.id.clone(),
                 effort: None,
@@ -1568,19 +1975,7 @@ impl OmniEngine {
 
         let meta = self
             .store
-            .create_session_with_route(
-                session_id,
-                title,
-                cwd,
-                system_prompt,
-                permission_mode,
-                delivery_mode,
-                active_target,
-                fallback_targets,
-                route_chain,
-                route_options,
-                mcp_servers,
-            )
+            .create_session(new)
             .map_err(|e| e.to_string())?;
         let sid = meta.session_id.clone();
         let conductor = self.register_conductor(meta).await;
@@ -1599,6 +1994,7 @@ impl OmniEngine {
         self.store
             .delete_session(session_id)
             .map_err(|e| e.to_string())?;
+        self.traces.forget_session(session_id);
         self.notify_state("sessions");
         tracing::info!(session_id, "deleted omni session");
         Ok(())
@@ -1722,7 +2118,8 @@ impl OmniEngine {
                                 .await?
                         }
                         None => {
-                            eng.resolve_route(&selectors, effort.as_deref(), fast_mode, false).await?
+                            eng.resolve_route_fast(None, &selectors, effort.as_deref(), fast_mode, false)
+                                .await?
                         }
                     };
                     if !res.matched || res.candidates.is_empty() {
@@ -1792,14 +2189,14 @@ impl OmniEngine {
     /// The thinking levels a target takes: Omni's own, then those only its model has.
     pub async fn effort_levels(&self, target: Option<&ModelTarget>) -> Vec<String> {
         let models = match target {
-            Some(t) => self.list_models(Some(&t.account_id)).await.unwrap_or_default(),
+            Some(t) => self.models_or_refresh(Some(&t.account_id)).await.unwrap_or_default(),
             None => Vec::new(),
         };
         effort_levels(target, &models)
     }
 
     pub async fn session_config_options(&self, meta: &SessionMeta) -> Vec<SessionConfigOption> {
-        let models = self.list_models(None).await.unwrap_or_default();
+        let models = self.models_or_refresh(None).await.unwrap_or_default();
         let efforts = effort_levels(meta.active_target.as_ref(), &models);
         let mut model_choices: Vec<ConfigOptionChoice> = Vec::new();
         let routing_cfg = self.routing.get_config();
@@ -1970,6 +2367,41 @@ impl OmniEngine {
     }
 }
 
+/// The accounts nothing is known about yet, and those whose answer is old.
+fn missing_and_stale(
+    accounts: &[AccountRecord],
+    is_old: impl Fn(&str) -> Option<bool>,
+) -> (Vec<AccountRecord>, Vec<AccountRecord>) {
+    let with = |wanted: Option<bool>| {
+        accounts
+            .iter()
+            .filter(|a| is_old(&a.id) == wanted)
+            .cloned()
+            .collect()
+    };
+    (with(None), with(Some(true)))
+}
+
+fn targets_from_resolution(
+    selectors: &[String],
+    res: RouteResolution,
+) -> Result<(ModelTarget, Vec<ModelTarget>, RouteResolution), String> {
+    if !res.matched || res.candidates.is_empty() {
+        return Err(res.error.unwrap_or_else(|| {
+            format!("no available model matched [{}]", selectors.join(", "))
+        }));
+    }
+    let mut iter = res.candidates.iter().map(|c| ModelTarget {
+        account_id: c.account_id.clone(),
+        model: c.model.clone(),
+        effort: c.effort.clone(),
+        fast_mode: c.fast_mode,
+    });
+    let primary = iter.next().unwrap();
+    let fallbacks: Vec<ModelTarget> = iter.collect();
+    Ok((primary, fallbacks, res))
+}
+
 fn build_models_catalog(
     accounts: &[AccountRecord],
     cache: &HashMap<String, CachedModelsEntry>,
@@ -1983,6 +2415,7 @@ fn build_models_catalog(
         if let Some(entry) = cache.get(&acct.id) {
             for item in &entry.entries {
                 let mut cloned = item.clone();
+                cloned.account_label = acct.label.clone();
                 let is_local = cloned.canonical.as_ref().is_some_and(|c| c.is_local);
                 cloned.plan_tier = Some(detect_plan_tier(
                     &acct.id,
@@ -2070,6 +2503,20 @@ fn load_persisted_limits_cache(paths: &OmniPaths) -> HashMap<String, CachedLimit
 fn persist_limits_cache(paths: &OmniPaths, cache: &HashMap<String, CachedLimitsEntry>) {
     if let Ok(bytes) = serde_json::to_vec_pretty(cache) {
         let _ = atomic_write_private(&paths.limits_cache_file(), &bytes);
+    }
+}
+
+fn load_persisted_models_cache(paths: &OmniPaths) -> HashMap<String, CachedModelsEntry> {
+    let path = paths.models_cache_file();
+    let Ok(raw) = std::fs::read_to_string(&path) else {
+        return HashMap::new();
+    };
+    serde_json::from_str::<HashMap<String, CachedModelsEntry>>(&raw).unwrap_or_default()
+}
+
+fn persist_models_cache(paths: &OmniPaths, cache: &HashMap<String, CachedModelsEntry>) {
+    if let Ok(bytes) = serde_json::to_vec_pretty(cache) {
+        let _ = atomic_write_private(&paths.models_cache_file(), &bytes);
     }
 }
 

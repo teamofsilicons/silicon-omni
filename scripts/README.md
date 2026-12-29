@@ -1,6 +1,6 @@
 # Scripts
 
-Last updated: 2026-12-26
+Last updated: 2026-12-29
 
 Installing, testing and releasing Omni. Run them from the main folder.
 
@@ -23,7 +23,7 @@ Installing, testing and releasing Omni. Run them from the main folder.
 3. A person signs in and runs `publish-plugins.sh`, which skips versions that are already published.
 4. `package-apps.py` makes the Silicon Apps package.
 
-The exact commands are in [docs/plugin-store.md](../docs/plugin-store.md#release-and-deployment).
+All steps with their order, the Rust crates included, are in [docs/release.md](../docs/release.md).
 
 ## Settings and data
 
