@@ -1,18 +1,4 @@
-import { NextResponse } from "next/server"
-import { CATEGORIES_REVISION } from "@/lib/omni-data"
-
-export function GET() {
-  return NextResponse.json(
-    {
-      ok: true,
-      service: "omni.teamofsilicons.com",
-      version: "2.4.2",
-      categoriesRevision: CATEGORIES_REVISION,
-    },
-    {
-      headers: {
-        "Access-Control-Allow-Origin": "*",
-      },
-    }
-  )
+/** Says only that the site is up. */
+export function GET(): Response {
+  return new Response("ok", { headers: { "Access-Control-Allow-Origin": "*" } })
 }

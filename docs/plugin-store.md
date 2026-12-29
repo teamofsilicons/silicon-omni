@@ -96,7 +96,7 @@ The optional AWS Lambda uses Silicon Starter's Gemini Developer API `gemini-embe
 
 ## HTTP API
 
-The default origin is `https://omni.teamofsilicons.com`. Use `OMNI_BASE_URL` for another HTTPS store or loopback development server. Signed requests use a bearer session. Errors have an `error` object with `code` and `message`.
+The default origin is `https://omni.teamofsilicons.com`. Use `OMNI_BASE_URL` for another HTTPS store or loopback development server. Signed requests use a bearer session. Errors have an `error` object with a `code` for programs, a `message` for people and a `hint` that says what to do next.
 
 | Request | Sign-in | Result |
 | --- | --- | --- |
