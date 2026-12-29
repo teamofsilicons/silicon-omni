@@ -28,6 +28,11 @@ impl OmniPaths {
         self.root.join("sessions")
     }
 
+    /// What running turns have so far, see `turn_file`.
+    pub fn turns_dir(&self) -> PathBuf {
+        self.root.join("turns")
+    }
+
     pub fn blobs_dir(&self) -> PathBuf {
         self.root.join("blobs")
     }

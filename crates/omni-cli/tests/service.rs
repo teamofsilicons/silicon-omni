@@ -1,9 +1,12 @@
 //! `omni service` with made-up system tools, so no test ever reaches the real service of this computer.
 
 use std::fs;
+use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::time::{Duration, Instant};
 
 const OMNI: &str = env!("CARGO_BIN_EXE_omni");
 
@@ -59,6 +62,25 @@ impl Computer {
             .env("PATH", self.path("tools"))
             .output()
             .unwrap()
+    }
+
+    /// Stands in for the daemon: `busy` gets the number of earlier questions and says how many
+    /// turns are running.
+    fn answer(&self, busy: fn(usize) -> u8) {
+        let socket = UnixListener::bind(self.path("omni home/omni.sock")).unwrap();
+        std::thread::spawn(move || {
+            for (asked, stream) in socket.incoming().enumerate() {
+                let mut stream = stream.unwrap();
+                for line in BufReader::new(stream.try_clone().unwrap()).lines() {
+                    let id = if line.unwrap().contains("initialize") { 1 } else { 2 };
+                    let answer = format!(
+                        r#"{{"jsonrpc":"2.0","id":{id},"result":{{"busySessions":{}}}}}"#,
+                        busy(asked)
+                    );
+                    writeln!(stream, "{answer}").unwrap();
+                }
+            }
+        });
     }
 
     /// The calls to the system's tools since the last look.
@@ -132,6 +154,42 @@ fn restart_never_overwrites_a_program_that_is_not_its_own_copy() {
     assert!(text(&restarted).contains(&theirs.display().to_string()), "{}", text(&restarted));
     assert_eq!(fs::read_to_string(&theirs).unwrap(), "a package manager's file");
     assert_eq!(computer.calls().lines().count(), 1);
+}
+
+#[test]
+fn restart_waits_for_running_turns_unless_told_not_to() {
+    let computer = Computer::new();
+    let installed = computer.service(Path::new(OMNI), "omni home", &["install"]);
+    assert!(installed.status.success(), "{}", text(&installed));
+    computer.calls();
+
+    // The turn is over when the third question comes.
+    computer.answer(|asked| u8::from(asked < 2));
+    let now = computer.service(Path::new(OMNI), "another home", &["restart", "--now"]);
+    assert!(now.status.success() && !text(&now).contains("Waiting"), "{}", text(&now));
+
+    let began = Instant::now();
+    let restarted = computer.service(Path::new(OMNI), "another home", &["restart"]);
+    assert!(restarted.status.success(), "{}", text(&restarted));
+    assert!(text(&restarted).contains("Waiting until no turn is running (1 now)"), "{}", text(&restarted));
+    assert!(began.elapsed() >= Duration::from_millis(1000));
+    assert_eq!(computer.calls().lines().count(), 2);
+}
+
+#[test]
+fn an_agent_that_restarts_omni_does_not_wait_for_its_own_turn() {
+    let computer = Computer::new();
+    let installed = computer.service(Path::new(OMNI), "omni home", &["install"]);
+    assert!(installed.status.success(), "{}", text(&installed));
+    let ps = ["/bin/ps", "/usr/bin/ps"].into_iter().find(|ps| Path::new(ps).exists()).unwrap();
+    std::os::unix::fs::symlink(ps, computer.path("tools/ps")).unwrap();
+    // This test is the daemon that the command runs under.
+    fs::write(computer.path("omni home/daemon.pid"), std::process::id().to_string()).unwrap();
+    computer.answer(|_| 1);
+
+    let restarted = computer.service(Path::new(OMNI), "omni home", &["restart"]);
+    assert!(restarted.status.success(), "{}", text(&restarted));
+    assert!(!text(&restarted).contains("Waiting"), "{}", text(&restarted));
 }
 
 #[test]

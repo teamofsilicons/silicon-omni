@@ -884,6 +884,18 @@ async fn handle_acp_request(
                 return RpcResponse::ok(req.id, json!({ "stopReason": "end_turn" }));
             }
 
+            // `work:<n>` says a word every tenth of a second, n times.
+            if let Some(count) = prompt_text.trim().strip_prefix("work:").and_then(|n| n.parse::<u32>().ok()) {
+                for n in 0..count {
+                    send_update(AcpSessionUpdate::AgentMessageChunk {
+                        content: AcpContentBlock::Text { text: format!("word{n} ") },
+                    });
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+                state.lock().await.cancels.remove(&p.session_id);
+                return RpcResponse::ok(req.id, json!({ "stopReason": "end_turn" }));
+            }
+
             // Leave commands running after the turn, like a dev server an agent started.
             if prompt_text.trim() == "background" {
                 for _ in 0..2 {

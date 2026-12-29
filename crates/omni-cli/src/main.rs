@@ -308,8 +308,13 @@ enum ServiceCmd {
         #[arg(long)]
         json: bool,
     },
-    /// Restart the background service with this version of Omni. Its options stay the same
-    Restart,
+    /// Restart the background service with this version of Omni, once no turn is running. Its
+    /// options stay the same
+    Restart {
+        /// Don't wait: running turns end here. What they have so far is kept
+        #[arg(long)]
+        now: bool,
+    },
     /// Put an idle running Omni daemon into Sleep mode immediately (shuts down warm harnesses & plugins)
     Sleep {
         #[arg(long)]
@@ -1973,6 +1978,50 @@ fn install_service_binary(installed_bin: &std::path::Path) -> Result<()> {
         .with_context(|| format!("failed to install omni binary to {}", installed_bin.display()))
 }
 
+/// Waits until the daemon of this home runs no turn. A daemon that doesn't answer runs none.
+async fn wait_for_turns(paths: &OmniPaths) {
+    // An agent that restarts Omni does so in a turn, and would wait for itself.
+    let own_turn = u64::from(runs_under_daemon(paths));
+    let mut told = false;
+    loop {
+        let health = socket_rpc(&paths.socket_path(), "_omni/health", Value::Null).await;
+        let running = health.map_or(0, |h| h["busySessions"].as_u64().unwrap_or(0));
+        if running <= own_turn {
+            return;
+        }
+        if !told {
+            told = true;
+            println!(
+                "Waiting until no turn is running ({} now). `omni service restart --now` does not wait.",
+                running - own_turn
+            );
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+}
+
+/// True when the daemon of this home started this command, through one of its agents.
+fn runs_under_daemon(paths: &OmniPaths) -> bool {
+    let Ok(daemon) = std::fs::read_to_string(paths.pid_file()) else {
+        return false;
+    };
+    let mut pid = std::process::id().to_string();
+    while pid != "0" && pid != "1" {
+        if pid == daemon.trim() {
+            return true;
+        }
+        let parent = std::process::Command::new("ps")
+            .args(["-o", "ppid=", "-p", &pid])
+            .output()
+            .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned());
+        match parent {
+            Ok(parent) if !parent.is_empty() => pid = parent,
+            _ => return false,
+        }
+    }
+    false
+}
+
 fn resolve_uid() -> String {
     std::process::Command::new("id")
         .arg("-u")
@@ -2191,7 +2240,7 @@ async fn run_service_cmd(paths: OmniPaths, action: ServiceCmd) -> Result<()> {
             Ok(())
         }
 
-        ServiceCmd::Restart => {
+        ServiceCmd::Restart { now } => {
             let unit = std::fs::read_to_string(&unit_path).with_context(|| {
                 format!(
                     "the background service is not installed ({}); run `omni service install`",
@@ -2200,6 +2249,9 @@ async fn run_service_cmd(paths: OmniPaths, action: ServiceCmd) -> Result<()> {
             })?;
             // Only Omni's own copy is replaced. Another program belongs to whoever installed it.
             let program = service_program(&unit);
+            if !now && let Some((_, home)) = &program {
+                wait_for_turns(&OmniPaths::new(home)).await;
+            }
             let own_copy = program
                 .as_ref()
                 .filter(|(program, home)| *program == OmniPaths::new(home).bin_dir().join("omni"));

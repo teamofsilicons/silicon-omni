@@ -7,6 +7,8 @@
 - `omni service restart` without an installed service says what to do, and changes nothing.
 - Traces no longer store secrets, and old ones are cleaned.
 - **New sessions and turns no longer wait for a usage check.** Omni starts with the usage and the models it knows and asks the providers again in the background. It waits only for an account it has never asked, or when what it knows leaves no account to use. A turn can so start on an account that has just run out; then the next one takes over, as before. The known models also survive a restart, and signing in to one account no longer makes Omni forget the others.
+- **`omni service restart` waits until no turn is running**, so that an update cuts nobody off. `--now` doesn't wait. An agent that restarts Omni in its own turn doesn't wait for itself.
+- **A crash or a power cut no longer takes the whole answer.** Omni saves what a running turn has every three seconds. At the next start this is in the session, with a note that the turn was cut off.
 - The release build tries a failed download up to three times.
 
 ## v2.4.2 — 2026-12-27

@@ -281,6 +281,7 @@ impl SessionStore {
         if log_path.exists() {
             let _ = fs::remove_file(&log_path);
         }
+        let _ = fs::remove_file(self.paths.turns_dir().join(format!("{session_id}.jsonl")));
         if let Ok(mut cache) = self.meta_cache.lock() {
             cache.remove(&meta_path);
         }

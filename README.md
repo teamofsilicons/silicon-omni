@@ -72,6 +72,8 @@ omni add opencode
 omni daemon
 # Or install as a persistent background LaunchAgent / systemd user service
 omni service install
+# After an update of Omni: run the new version, as soon as no turn is running (`--now` doesn't wait)
+omni service restart
 
 # 2. Manage plugins, accounts, auth (local or remote SSH/SSM), canonical catalog, and routing via CLI
 omni plugin list

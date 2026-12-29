@@ -262,6 +262,7 @@ impl OmniEngine {
         paths.ensure_layout()?;
         let registry = Registry::new(paths.clone());
         let store = SessionStore::new(paths.clone());
+        crate::turn_file::recover_turns(&store);
         let traces = TraceStore::open(&paths)?;
         let routing = Arc::new(RoutingStore::open(paths.clone()));
         let persisted_limits = load_persisted_limits_cache(&paths);

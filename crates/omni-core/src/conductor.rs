@@ -29,6 +29,7 @@ use crate::registry::{LoadedPlugin, Registry};
 use crate::store::{SessionStore, StoreError, now_iso};
 use crate::trace::{RequestTrace, TraceStore};
 use crate::transform;
+use crate::turn_file::{Progress, SAVE_EVERY, TurnFile, TurnInfo};
 
 /// How often one message is tried, over all accounts and models. Each try may send the whole
 /// conversation again, so no fault may go on without end.
@@ -1219,6 +1220,15 @@ impl SessionConductor {
             let model_stream = target.model.clone();
             let tx_stream = self.tx.clone();
             let in_flight_stream = Arc::clone(&self.in_flight);
+            let turns_dir = self.store.paths().turns_dir();
+            let turn_info = TurnInfo {
+                session_id: self.session_id(),
+                turn: turn_id,
+                from_seq: self.meta.lock().await.next_seq,
+                account_id: account.id.clone(),
+                plugin_id: plugin.manifest.id.clone(),
+                model: target.model.clone(),
+            };
             let collector_handle = tokio::spawn(async move {
                 let mut collected: Vec<EventPayload> = Vec::new();
                 let mut text_buf = String::new();
@@ -1254,7 +1264,55 @@ impl SessionConductor {
                     }
                 };
 
-                while let Some(mut notif) = upd_rx.recv().await {
+                let mut save_at = tokio::time::interval_at(tokio::time::Instant::now() + SAVE_EVERY, SAVE_EVERY);
+                save_at.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                let mut saving: Option<tokio::task::JoinHandle<Option<TurnFile>>> = None;
+                let mut saved = 0;
+                let mut unsaved = false;
+
+                loop {
+                    let mut notif = tokio::select! {
+                        update = upd_rx.recv() => match update {
+                            Some(update) => update,
+                            None => break,
+                        },
+                        _ = save_at.tick(), if unsaved => {
+                            // The stream doesn't wait for a slow disk.
+                            if saving.as_ref().is_some_and(|save| !save.is_finished()) {
+                                continue;
+                            }
+                            let mut progress = Progress { events: collected[saved..].to_vec(), unfinished: None };
+                            let mut last = Vec::new();
+                            flush_thought(&mut thought_seen.clone(), &mut thought_buf.clone(), &mut last);
+                            flush_text(&mut text_buf.clone(), &mut last);
+                            progress.unfinished = last.pop();
+                            saved = collected.len();
+                            unsaved = false;
+                            let before = saving.take();
+                            let (dir, info) = (turns_dir.clone(), turn_info.clone());
+                            saving = Some(tokio::spawn(async move {
+                                let file = match before {
+                                    // An earlier save failed. What follows it would have a gap.
+                                    Some(before) => Some(before.await.ok()??),
+                                    None => None,
+                                };
+                                tokio::task::spawn_blocking(move || {
+                                    let write = || {
+                                        let mut file = file.map_or_else(|| TurnFile::create(&dir, &info), Ok)?;
+                                        file.add(&progress)?;
+                                        Ok::<_, std::io::Error>(file)
+                                    };
+                                    write()
+                                        .inspect_err(|err| tracing::warn!("could not save a running turn: {err}"))
+                                        .ok()
+                                })
+                                .await
+                                .ok()?
+                            }));
+                            continue;
+                        }
+                    };
+                    unsaved = true;
                     // Rewrite session_id to Omni's canonical session_id for northbound consumers.
                     notif.session_id = session_id_stream.clone();
                     notif.meta = Some(json!({
@@ -1429,7 +1487,11 @@ impl SessionConductor {
 
                 flush_thought(&mut thought_seen, &mut thought_buf, &mut collected);
                 flush_text(&mut text_buf, &mut collected);
-                (collected, latest_usage)
+                let turn_file = match saving {
+                    Some(save) => save.await.ok().flatten(),
+                    None => None,
+                };
+                (collected, latest_usage, turn_file)
             });
 
             let prompt_res = if self.cancel_requested.load(Ordering::Acquire) {
@@ -1447,9 +1509,9 @@ impl SessionConductor {
 
             // Close update sink and drain collector.
             client.set_update_sink(None).await;
-            let (mut collected_payloads, streamed_usage) = collector_handle
+            let (mut collected_payloads, streamed_usage, turn_file) = collector_handle
                 .await
-                .unwrap_or_else(|_| (Vec::new(), None));
+                .unwrap_or_else(|_| (Vec::new(), None, None));
 
             let was_preempted = {
                 let mut active = self.active.lock().await;
@@ -1501,6 +1563,9 @@ impl SessionConductor {
                             Some(&account.id),
                         )
                         .await?;
+                    if let Some(file) = turn_file {
+                        file.remove();
+                    }
                     for ev in committed {
                         let _ = self.tx.send(Arc::new(SessionBroadcast::CanonicalEvent(ev)));
                     }
@@ -1576,6 +1641,9 @@ impl SessionConductor {
                     let outcome = self.failed_attempt(
                         turn_id, &target, &mut route, msg.clone(), collected_payloads, streamed_usage,
                     ).await;
+                    if let Some(file) = turn_file {
+                        file.remove();
+                    }
                     self.traces.finish(
                         &trace_id,
                         duration_ms,
