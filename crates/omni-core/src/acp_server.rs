@@ -29,7 +29,7 @@ use crate::acp_client::PermissionCallback;
 use crate::conductor::{SessionBroadcast, SessionConductor};
 use crate::engine::OmniEngine;
 use crate::store::now_iso;
-use crate::trace::RequestTrace;
+use crate::trace::{RequestTrace, kept_error, kept_params};
 
 /// Per-connection ACP server state (tracks subscriptions and bidirectional server->client RPCs).
 pub struct AcpConnection {
@@ -286,7 +286,7 @@ impl AcpConnection {
                 output_tokens: None,
                 summary: method.clone(),
                 error: None,
-                payload: req.params.clone().unwrap_or(Value::Null),
+                payload: kept_params(req.params.as_ref()),
             });
         }
 
@@ -299,7 +299,7 @@ impl AcpConnection {
                 Err(e) => self
                     .engine
                     .traces
-                    .finish(&trace_id, dur, "error", None, None, None, Some(&e.message)),
+                    .finish(&trace_id, dur, "error", None, None, None, Some(&kept_error(&method, &e.message))),
             }
         }
         result

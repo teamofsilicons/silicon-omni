@@ -878,9 +878,7 @@ impl SessionConductor {
     ) -> Result<SessionPromptResult, String> {
         let mut canonical_blocks: Vec<Block> =
             acp_blocks.iter().map(acp_block_to_canonical).collect();
-        self.store
-            .externalize_blocks(&mut canonical_blocks)
-            .map_err(|e| e.to_string())?;
+        let mut blob_pin = None;
 
         let delivery_mode = self.meta.lock().await.delivery_mode.clone();
 
@@ -916,6 +914,11 @@ impl SessionConductor {
                 steering_or_cancel
             {
                 if can_steer {
+                    blob_pin = Some(
+                        self.store
+                            .externalize_blocks_pinned(&mut canonical_blocks)
+                            .map_err(|e| e.to_string())?,
+                    );
                     let plugin = self
                         .registry
                         .get_plugin(&plugin_id)
@@ -948,6 +951,7 @@ impl SessionConductor {
                                 true,
                             )
                             .await?;
+                        drop(blob_pin);
                         let _ = self.tx.send(Arc::new(SessionBroadcast::CanonicalEvent(ev)));
                         return Ok(SessionPromptResult {
                             stop_reason: "end_turn".into(),
@@ -975,13 +979,14 @@ impl SessionConductor {
         // Acquire the serialized turn lock to run the turn cleanly.
         let _guard = self.turn_lock.lock().await;
         self.cancel_requested.store(false, Ordering::Release);
-        self.execute_turn(canonical_blocks, acp_blocks).await
+        self.execute_turn(canonical_blocks, acp_blocks, blob_pin).await
     }
 
     async fn execute_turn(
         &self,
-        canonical_blocks: Vec<Block>,
+        mut canonical_blocks: Vec<Block>,
         raw_acp_blocks: Vec<AcpContentBlock>,
+        prior_blob_pin: Option<crate::store::BlobPinGuard>,
     ) -> Result<SessionPromptResult, String> {
         self.follow_route().await;
         let (primary_target, fallback_targets, route_chain) = {
@@ -1014,6 +1019,13 @@ impl SessionConductor {
             meta.next_turn += 1;
             turn
         };
+        let _blob_pin = match prior_blob_pin {
+            Some(pin) => pin,
+            None => self
+                .store
+                .externalize_blocks_pinned(&mut canonical_blocks)
+                .map_err(|e| e.to_string())?,
+        };
         let primary_account = self.registry.get_account(&primary_target.account_id).ok();
         let user = self.commit_user_event(
             turn_id,
@@ -1024,6 +1036,7 @@ impl SessionConductor {
             },
             primary_account.as_ref().map(|a| (a.id.as_str(), a.plugin_id.as_str(), primary_target.model.as_str())),
         ).await?;
+        drop(_blob_pin);
         let user_seq = user.seq;
         let _ = self.tx.send(Arc::new(SessionBroadcast::CanonicalEvent(user)));
 

@@ -27,7 +27,7 @@ use crate::routing::{
     RoutingStore, classify_model_descriptor, detect_plan_tier, resolve_route_from,
 };
 use crate::store::SessionStore;
-use crate::trace::{RequestTrace, TraceStore};
+use crate::trace::TraceStore;
 
 /// Default idle duration (no connected clients & no running turns) before entering Sleep mode.
 pub const DEFAULT_SLEEP_AFTER_SECS: u64 = 600;
@@ -130,7 +130,6 @@ pub struct ModelsCatalogReport {
 pub enum DashboardEvent {
     SessionEvent { event: Event },
     AcpStreamUpdate { update: SessionUpdateParams },
-    TraceRecorded { trace: RequestTrace },
     StateChanged { scope: String },
 }
 
@@ -1599,6 +1598,7 @@ impl OmniEngine {
         self.store
             .delete_session(session_id)
             .map_err(|e| e.to_string())?;
+        self.traces.forget_session(session_id);
         self.notify_state("sessions");
         tracing::info!(session_id, "deleted omni session");
         Ok(())

@@ -1671,3 +1671,143 @@ async fn cancellation_reported_as_rpc_failure_does_not_start_backup() {
         "mock-cancel-rpc"
     );
 }
+
+#[tokio::test]
+async fn traces_omit_secrets_and_pictures_and_session_delete_cleans_blobs() {
+    use base64::Engine;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("omni-home");
+    let engine = OmniEngine::open(OmniPaths::new(&home)).unwrap();
+    let pkg = stage_mock_plugin_dir(tmp.path());
+    engine.install_plugin(pkg.to_str().unwrap()).await.unwrap();
+    engine
+        .create_account("acct".into(), "mock".into(), None)
+        .unwrap();
+
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let conn = AcpConnection::new(Arc::clone(&engine), tx);
+
+    let fake_key = "made-up-api-key-0123456789";
+    let fake_code = "4/0AX4XfWh_made_up_code_987654";
+    let pic_bytes = vec![0x5Au8; 32 * 1024];
+    let pic_b64 = base64::engine::general_purpose::STANDARD.encode(&pic_bytes);
+    let pic_marker = &pic_b64[..48];
+
+    // Send API key via auth/submit.
+    let (step, _) = rpc_call(
+        &conn,
+        &mut rx,
+        1,
+        "_omni/auth/start",
+        json!({ "accountId": "acct", "slot": "mock", "methodId": "api_key" }),
+    )
+    .await;
+    rpc_call(
+        &conn,
+        &mut rx,
+        2,
+        "_omni/auth/submit",
+        json!({
+            "accountId": "acct",
+            "stepId": step["step_id"],
+            "payload": { "api_key": fake_key }
+        }),
+    )
+    .await;
+
+    // Send OAuth redirect code via auth/submit.
+    let (oauth_step, _) = rpc_call(
+        &conn,
+        &mut rx,
+        3,
+        "_omni/auth/start",
+        json!({ "accountId": "acct", "slot": "mock", "methodId": "oauth" }),
+    )
+    .await;
+    rpc_call(
+        &conn,
+        &mut rx,
+        4,
+        "_omni/auth/submit",
+        json!({
+            "accountId": "acct",
+            "stepId": oauth_step["step_id"],
+            "payload": { "url": format!("http://localhost:1455/cb?code={fake_code}&state=s") }
+        }),
+    )
+    .await;
+
+    // Create a session with an MCP server containing secret env & headers, and send a picture.
+    let mcp_secret = "made-up-mcp-token-abcdef123456";
+    let mcp_header = "made-up-mcp-header-xyz987654";
+    let (created, _) = rpc_call(
+        &conn,
+        &mut rx,
+        5,
+        "session/new",
+        json!({
+            "cwd": tmp.path(),
+            "systemPrompt": "hidden system prompt value",
+            "mcpServers": [{
+                "name": "local-mcp",
+                "command": "echo",
+                "env": [{ "name": "SECRET_TOKEN", "value": mcp_secret }],
+                "headers": [{ "name": "Authorization", "value": format!("Bearer {mcp_header}") }]
+            }],
+            "_meta": { "omni": { "model": "acct/mock-smart" } }
+        }),
+    )
+    .await;
+    let sid = created["sessionId"].as_str().unwrap().to_owned();
+    rpc_call(
+        &conn,
+        &mut rx,
+        6,
+        "session/prompt",
+        json!({
+            "sessionId": sid,
+            "prompt": [
+                { "type": "text", "text": "describe this picture" },
+                { "type": "image", "mimeType": "image/png", "data": pic_b64 }
+            ]
+        }),
+    )
+    .await;
+
+    // Verify traces API and raw SQLite files contain none of the secrets or picture bytes.
+    let (traces_val, _) = rpc_call(&conn, &mut rx, 7, "_omni/traces/list", json!({ "limit": 100 })).await;
+    let traces_json = traces_val.to_string();
+    for forbidden in [fake_key, fake_code, mcp_secret, mcp_header, pic_marker, "hidden system prompt value"] {
+        assert!(!traces_json.contains(forbidden), "trace list contained {forbidden}");
+    }
+    let db_files_have = |needle: &[u8]| {
+        std::fs::read_dir(&home)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_str().is_some_and(|n| n.starts_with("traces.db")))
+            .any(|e| {
+                std::fs::read(e.path())
+                    .map(|b| b.windows(needle.len()).any(|w| w == needle))
+                    .unwrap_or(false)
+            })
+    };
+    for forbidden in [fake_key, fake_code, mcp_secret, mcp_header, pic_marker] {
+        assert!(!db_files_have(forbidden.as_bytes()), "traces.db* bytes contained {forbidden}");
+    }
+
+    // Picture blob exists while the session exists and is removed when the session is deleted.
+    let blobs_before: Vec<_> = std::fs::read_dir(home.join("blobs"))
+        .unwrap()
+        .flatten()
+        .collect();
+    assert_eq!(blobs_before.len(), 1);
+    rpc_call(&conn, &mut rx, 8, "_omni/sessions/delete", json!({ "sessionId": sid })).await;
+    let blobs_after: Vec<_> = std::fs::read_dir(home.join("blobs"))
+        .unwrap()
+        .flatten()
+        .collect();
+    assert!(blobs_after.is_empty(), "deleting the only session referencing a blob should remove it");
+
+    engine.shutdown().await;
+}
