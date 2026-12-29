@@ -105,6 +105,16 @@ fn save_native_session(account_dir: &str, sess: &MockNativeSession) -> Result<()
 
 struct MockPlugin;
 
+/// Waits as long as this file in the account's folder says, to stand in for a slow provider.
+async fn wait_for_ms(account_dir: &str, file: &str) {
+    let ms = fs::read_to_string(Path::new(account_dir).join(file))
+        .ok()
+        .and_then(|s| s.trim().parse().ok());
+    if let Some(ms) = ms {
+        tokio::time::sleep(Duration::from_millis(ms)).await;
+    }
+}
+
 #[async_trait]
 impl PluginHandler for MockPlugin {
     async fn health(&self) -> Result<PluginHealth, RpcError> {
@@ -320,10 +330,12 @@ impl PluginHandler for MockPlugin {
     }
 
     async fn limits_get(&self, params: AccountDirParams) -> Result<LimitsGetResult, RpcError> {
+        // The answer is the state from before the wait, like a provider's.
+        let auth = read_auth(&params.account_dir);
+        wait_for_ms(&params.account_dir, "mock_limits_delay_ms").await;
         if Path::new(&params.account_dir).join("mock_limits_down").exists() {
             return Err(RpcError::internal("usage check failed"));
         }
-        let auth = read_auth(&params.account_dir);
         let now = Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
         let used_5h = fs::read_to_string(Path::new(&params.account_dir).join("mock_quota_5h"))
             .ok()
@@ -372,6 +384,7 @@ impl PluginHandler for MockPlugin {
     }
 
     async fn models_list(&self, params: AccountDirParams) -> Result<ModelsListResult, RpcError> {
+        wait_for_ms(&params.account_dir, "mock_models_delay_ms").await;
         let mut smart_eff = vec!["low", "medium", "high"];
         // A level only this provider has.
         if Path::new(&params.account_dir).join("mock_own_effort").exists() {
@@ -624,10 +637,13 @@ async fn handle_acp_request(
 ) -> RpcResponse {
     match req.method.as_str() {
         acp_method::INITIALIZE => {
+            // `mock_no_pictures`: an agent that takes only text.
+            let pictures = !Path::new(&state.lock().await.account_dir).join("mock_no_pictures").exists();
             let res = InitializeResult {
                 protocol_version: ACP_PROTOCOL_VERSION,
                 agent_capabilities: json!({
                     "loadSession": true,
+                    "promptCapabilities": { "image": pictures },
                     "systemPrompt": { "append": true, "mode": { "override": true } }
                 }),
                 agent_info: Some(ImplementationInfo {
@@ -863,6 +879,18 @@ async fn handle_acp_request(
                     send_update(AcpSessionUpdate::AgentMessageChunk {
                         content: AcpContentBlock::Text { text: "a few words ".into() },
                     });
+                }
+                state.lock().await.cancels.remove(&p.session_id);
+                return RpcResponse::ok(req.id, json!({ "stopReason": "end_turn" }));
+            }
+
+            // `work:<n>` says a word every tenth of a second, n times.
+            if let Some(count) = prompt_text.trim().strip_prefix("work:").and_then(|n| n.parse::<u32>().ok()) {
+                for n in 0..count {
+                    send_update(AcpSessionUpdate::AgentMessageChunk {
+                        content: AcpContentBlock::Text { text: format!("word{n} ") },
+                    });
+                    tokio::time::sleep(Duration::from_millis(100)).await;
                 }
                 state.lock().await.cancels.remove(&p.session_id);
                 return RpcResponse::ok(req.id, json!({ "stopReason": "end_turn" }));

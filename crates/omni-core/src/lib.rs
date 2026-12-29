@@ -15,6 +15,7 @@ pub mod routing;
 pub mod store;
 pub mod trace;
 pub mod transform;
+mod turn_file;
 
 pub use engine::{
     AccountModelEntry, DashboardEvent, ModelsCatalogReport, OmniEngine, ProviderModelCapabilities,

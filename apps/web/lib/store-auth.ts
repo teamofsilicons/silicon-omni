@@ -48,12 +48,32 @@ export function listing(value: unknown, viewer?: Viewer): Response {
   return response
 }
 
+/** What to do next, by error code. */
+const HINTS: Record<string, string> = {
+  account_not_found: "Check the spelling of the account id, or use its UUID.",
+  checksum_mismatch: "Build the archive again and repeat `omni publish`.",
+  id_unavailable: "Choose another id in `plugin.toml`.",
+  invalid_grant: "Run `omni login` again.",
+  invalid_request: "Correct the request as described and send it again.",
+  invalid_session: "Run `omni login` again.",
+  no_build: "Ask the plugin's publisher for a build for your computer, or choose another version.",
+  not_found: "Run `omni search` to see the plugins you can use, or `omni login` if it is private.",
+  not_owner: "Publish under an id of your own, or ask the owner.",
+  organization_forbidden: "Ask an owner or admin of the organization to do it.",
+  owner_mismatch: "Leave out `--org` or use the plugin's organization, or choose another id.",
+  reserved_id: "Choose another id in `plugin.toml`.",
+  session_expired: "Run `omni login` again.",
+  sign_in_required: "Run `omni login`, then try again.",
+  upload_missing: "Repeat `omni publish`.",
+  version_exists: "Raise the version in `plugin.toml` and publish again.",
+}
+
 export function errorResponse(error: unknown): Response {
-  if (error instanceof StoreError) {
-    return json({ error: { code: error.code, message: error.message } }, error.status)
-  }
+  const answer = (status: number, code: string, message: string) =>
+    json({ error: { code, message, hint: HINTS[code] ?? "Try again in a minute." } }, status)
+  if (error instanceof StoreError) return answer(error.status, error.code, error.message)
   console.error("Plugin store failure", error instanceof Error ? error.name : "unknown")
-  return json({ error: { code: "internal_error", message: "The plugin store could not complete this request." } }, 500)
+  return answer(500, "internal_error", "The plugin store could not complete this request.")
 }
 
 export async function readJson(request: Request): Promise<Json> {

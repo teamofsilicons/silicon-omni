@@ -1,6 +1,6 @@
 # `@teamofsilicons/omni-acp`
 
-Last updated: 2026-12-27
+Last updated: 2026-12-29
 
 Zero-dependency TypeScript / Node.js ACP v1 client SDK for **Silicon Omni** — the multi-harness agent orchestrator with predictable 4-key model routing.
 
@@ -12,12 +12,19 @@ Designed for coding agent frontends, desktop/web IDEs, CI runners, and AI applic
 - **Subscription Tier Ranking & Per-Session Round-Robin:** Ranks `20x > 10x > team > 1x > local > api` across every plugin offering that family, round-robins equal-tier accounts per new session, and never auto-installs local models.
 - **Ordered Fallback Chains with Restart-from-Start:** Pass `models: [...]`; on provider failure, Omni re-evaluates from index 0 (excluding targets already attempted in the current turn) and returns an explicit error if nothing matches.
 - **Running Sessions Follow Their Route:** A session created with `model` or `models` selectors resolves them again before every turn, so changed categories, models and providers apply without a new session. Subscribers receive a `meta` event with kind `config_changed` or `account_switched` when it moves. Setting an explicit `<account>/<model>` keeps the session there.
-- **Work-Based Categories & 3-Way Upstream Merge:** Target `design`, `code`, `research`, `fast`, `economy`, or `open-weight`, customize in the local dashboard, and sync safely from `https://omni.teamofsilicons.com/categories.json`.
+- **Work-Based Categories & 3-Way Upstream Merge:** Target `code`, `design`, `research`, `writing`, `general`, `fast`, `economy`, or `open-weight`, customize in the local dashboard, and sync safely from `https://omni.teamofsilicons.com/categories.json`.
 - **Replacement Rules Power Tool:** Redirect patterns globally with capture variables (e.g. `claude/opus/>4.5/x/y -> gemini/neon/4/x/y`).
 - **Sub-millisecond Unix Socket IPC** (`~/.omni/omni.sock`), plus stdio (`omni acp`) and WebSocket (`ws://127.0.0.1:4242/acp`).
 - **Seamless mid-conversation switching, supervised permissions, session forking, and pre-warming.**
 
 ## Quickstart
+
+The package is not on npm. Build it from this repository, then install the folder in your project:
+
+```bash
+cd sdk/ts && npm ci && npm run build
+cd /path/to/your/project && npm install /path/to/silicon-omni/sdk/ts
+```
 
 ```ts
 import { OmniClient } from "@teamofsilicons/omni-acp";
@@ -92,6 +99,8 @@ const unsubscribe = omni.onOmniEvent(({ kind, event }) => {
 ```
 
 An `error` event classifies the failure as `auth`, `limit`, `context_limit`, `unavailable`, `crash`, or `protocol`. When `retryable` is true, the next `meta` event with kind `failover` identifies the next attempt. After `context_limit` that event has kind `compacted` instead: Omni tries the same target once more with a shorter history, and the prompt result has `_meta.omni.historyShortened`. The same turn can have several attempts. If all targets fail, the final error has `retryable: false`, the turn ends with `stop_reason: "error"`, and the prompt rejects. Event delivery and the prompt response are asynchronous.
+
+Claude Code, Codex and Pi can't take pictures through Omni yet. If a message has some, the model is told that it doesn't see them, a `meta` event with kind `warning` says so, and the prompt result has `_meta.omni.picturesNotSent` with their number.
 
 ## Local & Remote OAuth Integration
 

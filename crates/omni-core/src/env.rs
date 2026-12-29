@@ -4,7 +4,8 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 const BEGIN: &str = "__OMNI_ENV_BEGIN__";
@@ -16,11 +17,28 @@ struct CachedEnv {
     fetched_at: Instant,
 }
 
-static CACHE: OnceLock<Mutex<Option<CachedEnv>>> = OnceLock::new();
-
-fn cache() -> &'static Mutex<Option<CachedEnv>> {
-    CACHE.get_or_init(|| Mutex::new(None))
+struct EnvCache {
+    entry: Mutex<Option<CachedEnv>>,
+    refreshing: AtomicBool,
 }
+
+impl EnvCache {
+    const fn new() -> Self {
+        Self {
+            entry: Mutex::new(None),
+            refreshing: AtomicBool::new(false),
+        }
+    }
+
+    fn store(&self, vars: BTreeMap<String, String>) {
+        *self.entry.lock().unwrap_or_else(|e| e.into_inner()) = Some(CachedEnv {
+            vars,
+            fetched_at: Instant::now(),
+        });
+    }
+}
+
+static CACHE: EnvCache = EnvCache::new();
 
 fn login_shell() -> String {
     std::env::var("SHELL")
@@ -63,22 +81,40 @@ fn parse_env_markers(text: &str) -> Option<BTreeMap<String, String>> {
     Some(vars)
 }
 
-fn learned(force_refresh: bool) -> BTreeMap<String, String> {
-    let mut guard = cache().lock().unwrap_or_else(|e| e.into_inner());
-    let fresh = guard
+/// The shell's variables. Old ones are used at once and read again in the background, so that no
+/// turn waits for the shell.
+fn learned_from<F>(
+    cache: &'static EnvCache,
+    ttl: Duration,
+    force_refresh: bool,
+    probe: F,
+) -> BTreeMap<String, String>
+where
+    F: FnOnce() -> BTreeMap<String, String> + Send + 'static,
+{
+    let known = cache
+        .entry
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
         .as_ref()
-        .is_some_and(|c| !force_refresh && c.fetched_at.elapsed() < CACHE_TTL);
-    if !fresh {
-        let vars = probe_shell();
-        *guard = Some(CachedEnv {
-            vars,
-            fetched_at: Instant::now(),
+        .filter(|_| !force_refresh)
+        .map(|c| (c.vars.clone(), c.fetched_at.elapsed() >= ttl));
+    let Some((vars, stale)) = known else {
+        let vars = probe();
+        cache.store(vars.clone());
+        return vars;
+    };
+    if stale && !cache.refreshing.swap(true, Ordering::AcqRel) {
+        std::thread::spawn(move || {
+            cache.store(probe());
+            cache.refreshing.store(false, Ordering::Release);
         });
     }
-    guard
-        .as_ref()
-        .map(|c| c.vars.clone())
-        .unwrap_or_default()
+    vars
+}
+
+fn learned(force_refresh: bool) -> BTreeMap<String, String> {
+    learned_from(&CACHE, CACHE_TTL, force_refresh, probe_shell)
 }
 
 fn merge_paths(first: &str, second: &str) -> String {
@@ -102,13 +138,19 @@ pub fn merged_path() -> String {
 
 /// Environment variables for spawned plugins and ACP harnesses.
 pub fn child_env() -> BTreeMap<String, String> {
+    let shell_vars = learned(false);
+    let own_path = std::env::var("PATH").unwrap_or_default();
+    let path = match shell_vars.get("PATH") {
+        Some(shell_path) => merge_paths(shell_path, &own_path),
+        None => own_path,
+    };
     let mut all: BTreeMap<String, String> = std::env::vars().collect();
-    for (k, v) in learned(false) {
+    for (k, v) in shell_vars {
         if k != "PATH" {
             all.entry(k).or_insert(v);
         }
     }
-    all.insert("PATH".into(), merged_path());
+    all.insert("PATH".into(), path);
     all
 }
 
@@ -153,5 +195,43 @@ mod tests {
     #[test]
     fn merges_path_without_duplicates() {
         assert_eq!(merge_paths("/a:/b", "/b:/c"), "/a:/b:/c");
+    }
+
+    #[test]
+    fn stale_env_returns_cached_immediately_and_refreshes_in_background() {
+        static TEST_CACHE: EnvCache = EnvCache::new();
+        let ttl = Duration::from_millis(20);
+
+        let initial = learned_from(&TEST_CACHE, ttl, false, || {
+            BTreeMap::from([("FOO".into(), "v1".into())])
+        });
+        assert_eq!(initial.get("FOO").map(String::as_str), Some("v1"));
+
+        std::thread::sleep(Duration::from_millis(30));
+
+        // Stale read must return cached v1 right away while a slow probe refreshes to v2.
+        let started = Instant::now();
+        let stale = learned_from(&TEST_CACHE, ttl, false, || {
+            std::thread::sleep(Duration::from_millis(150));
+            BTreeMap::from([("FOO".into(), "v2".into())])
+        });
+        assert_eq!(stale.get("FOO").map(String::as_str), Some("v1"));
+        assert!(
+            started.elapsed() < Duration::from_millis(80),
+            "stale env lookup waited {:?} instead of refreshing in background",
+            started.elapsed()
+        );
+
+        // Once the background probe finishes, subsequent reads see v2.
+        for _ in 0..40 {
+            let now = learned_from(&TEST_CACHE, Duration::from_secs(60), false, || {
+                panic!("should not probe while fresh")
+            });
+            if now.get("FOO").map(String::as_str) == Some("v2") {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        panic!("background env refresh did not update cached value");
     }
 }

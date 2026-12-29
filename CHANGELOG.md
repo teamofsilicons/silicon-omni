@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- Pictures you send to Claude Code, Codex or Pi no longer disappear without a word. These three can't take pictures through Omni yet. Now the model is told that you sent one and that it doesn't see it, so it can tell you. The dashboard shows a notice too, and apps get the number in `_meta.omni.picturesNotSent`. OpenCode and Antigravity get pictures as before.
+- **After an update, `omni service restart` is enough.** The background service then runs the version of the `omni` you call, with the options it had. Until now, it started its old copy again, and you needed `omni service install` with the same options first. If your service starts another program than Omni's own copy, `restart` leaves that file alone and tells you which one it is.
+- `omni service restart` without an installed service says what to do, and changes nothing.
+- Traces no longer store secrets, and old ones are cleaned.
+- **New sessions and turns no longer wait for a usage check.** Omni starts with the usage and the models it knows and asks the providers again in the background. It waits only for an account it has never asked, or when what it knows leaves no account to use. A turn can so start on an account that has just run out; then the next one takes over, as before. The known models also survive a restart, and signing in to one account no longer makes Omni forget the others.
+- **`omni service restart` waits until no turn is running**, so that an update cuts nobody off. `--now` doesn't wait. An agent that restarts Omni in its own turn doesn't wait for itself.
+- **A crash or a power cut no longer takes the whole answer.** Omni saves what a running turn has every three seconds. At the next start this is in the session, with a note that the turn was cut off.
+- The plugin store's error answers have a `hint` that says what to do next, next to `code` and `message`. `omni.teamofsilicons.com/health` answers just `ok`.
+- The release build tries a failed download up to three times.
+
 ## v2.4.2 — 2026-12-27
 
 **Update if you have long conversations.** Before this version, a conversation that was too long for its model could use up the limits of all your accounts.

@@ -29,6 +29,7 @@ use crate::registry::{LoadedPlugin, Registry};
 use crate::store::{SessionStore, StoreError, now_iso};
 use crate::trace::{RequestTrace, TraceStore};
 use crate::transform;
+use crate::turn_file::{Progress, SAVE_EVERY, TurnFile, TurnInfo};
 
 /// How often one message is tried, over all accounts and models. Each try may send the whole
 /// conversation again, so no fault may go on without end.
@@ -196,6 +197,8 @@ struct TurnRoute {
     history_limit: Option<usize>,
     /// Accounts whose lost conversation was already rebuilt during this turn.
     rebuilt: HashSet<String>,
+    /// Plugins the person was already told about, because they cannot take this message's pictures.
+    no_pictures: HashSet<String>,
 }
 
 struct ActiveTurn {
@@ -876,9 +879,7 @@ impl SessionConductor {
     ) -> Result<SessionPromptResult, String> {
         let mut canonical_blocks: Vec<Block> =
             acp_blocks.iter().map(acp_block_to_canonical).collect();
-        self.store
-            .externalize_blocks(&mut canonical_blocks)
-            .map_err(|e| e.to_string())?;
+        let mut blob_pin = None;
 
         let delivery_mode = self.meta.lock().await.delivery_mode.clone();
 
@@ -914,6 +915,11 @@ impl SessionConductor {
                 steering_or_cancel
             {
                 if can_steer {
+                    blob_pin = Some(
+                        self.store
+                            .externalize_blocks_pinned(&mut canonical_blocks)
+                            .map_err(|e| e.to_string())?,
+                    );
                     let plugin = self
                         .registry
                         .get_plugin(&plugin_id)
@@ -946,6 +952,7 @@ impl SessionConductor {
                                 true,
                             )
                             .await?;
+                        drop(blob_pin);
                         let _ = self.tx.send(Arc::new(SessionBroadcast::CanonicalEvent(ev)));
                         return Ok(SessionPromptResult {
                             stop_reason: "end_turn".into(),
@@ -973,13 +980,14 @@ impl SessionConductor {
         // Acquire the serialized turn lock to run the turn cleanly.
         let _guard = self.turn_lock.lock().await;
         self.cancel_requested.store(false, Ordering::Release);
-        self.execute_turn(canonical_blocks, acp_blocks).await
+        self.execute_turn(canonical_blocks, acp_blocks, blob_pin).await
     }
 
     async fn execute_turn(
         &self,
-        canonical_blocks: Vec<Block>,
+        mut canonical_blocks: Vec<Block>,
         raw_acp_blocks: Vec<AcpContentBlock>,
+        prior_blob_pin: Option<crate::store::BlobPinGuard>,
     ) -> Result<SessionPromptResult, String> {
         self.follow_route().await;
         let (primary_target, fallback_targets, route_chain) = {
@@ -1012,6 +1020,13 @@ impl SessionConductor {
             meta.next_turn += 1;
             turn
         };
+        let _blob_pin = match prior_blob_pin {
+            Some(pin) => pin,
+            None => self
+                .store
+                .externalize_blocks_pinned(&mut canonical_blocks)
+                .map_err(|e| e.to_string())?,
+        };
         let primary_account = self.registry.get_account(&primary_target.account_id).ok();
         let user = self.commit_user_event(
             turn_id,
@@ -1022,6 +1037,7 @@ impl SessionConductor {
             },
             primary_account.as_ref().map(|a| (a.id.as_str(), a.plugin_id.as_str(), primary_target.model.as_str())),
         ).await?;
+        drop(_blob_pin);
         let user_seq = user.seq;
         let _ = self.tx.send(Arc::new(SessionBroadcast::CanonicalEvent(user)));
 
@@ -1035,6 +1051,7 @@ impl SessionConductor {
             user_seq,
             history_limit: None,
             rebuilt: HashSet::new(),
+            no_pictures: HashSet::new(),
         };
         while let Some(target) = route.candidates.pop_front() {
             if self.cancel_requested.load(Ordering::Acquire) {
@@ -1147,6 +1164,31 @@ impl SessionConductor {
             } else {
                 outbound_prompt.extend(raw_acp_blocks.clone());
             }
+            let pictures_not_sent = if client.supports_pictures() {
+                0
+            } else {
+                leave_out_pictures(&mut outbound_prompt)
+            };
+            if pictures_not_sent > 0 && route.no_pictures.insert(plugin.manifest.id.clone()) {
+                let ev = self
+                    .commit_event_for_turn(
+                        turn_id,
+                        EventPayload::Meta {
+                            kind: MetaKind::Warning,
+                            message: format!(
+                                "{} can't take pictures through Omni yet. The model was told that you sent {}, but it doesn't see {}.",
+                                plugin.manifest.name,
+                                if pictures_not_sent == 1 { "one".into() } else { pictures_not_sent.to_string() },
+                                if pictures_not_sent == 1 { "it" } else { "them" },
+                            ),
+                            detail: json!({ "picturesNotSent": pictures_not_sent }),
+                        },
+                        Some((&account.id, &plugin.manifest.id, &target.model)),
+                        false,
+                    )
+                    .await?;
+                let _ = self.tx.send(Arc::new(SessionBroadcast::CanonicalEvent(ev)));
+            }
 
             // 4. Subscribe to live ACP updates while executing the prompt.
             let (upd_tx, mut upd_rx) = mpsc::unbounded_channel::<SessionUpdateParams>();
@@ -1178,6 +1220,15 @@ impl SessionConductor {
             let model_stream = target.model.clone();
             let tx_stream = self.tx.clone();
             let in_flight_stream = Arc::clone(&self.in_flight);
+            let turns_dir = self.store.paths().turns_dir();
+            let turn_info = TurnInfo {
+                session_id: self.session_id(),
+                turn: turn_id,
+                from_seq: self.meta.lock().await.next_seq,
+                account_id: account.id.clone(),
+                plugin_id: plugin.manifest.id.clone(),
+                model: target.model.clone(),
+            };
             let collector_handle = tokio::spawn(async move {
                 let mut collected: Vec<EventPayload> = Vec::new();
                 let mut text_buf = String::new();
@@ -1213,7 +1264,55 @@ impl SessionConductor {
                     }
                 };
 
-                while let Some(mut notif) = upd_rx.recv().await {
+                let mut save_at = tokio::time::interval_at(tokio::time::Instant::now() + SAVE_EVERY, SAVE_EVERY);
+                save_at.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                let mut saving: Option<tokio::task::JoinHandle<Option<TurnFile>>> = None;
+                let mut saved = 0;
+                let mut unsaved = false;
+
+                loop {
+                    let mut notif = tokio::select! {
+                        update = upd_rx.recv() => match update {
+                            Some(update) => update,
+                            None => break,
+                        },
+                        _ = save_at.tick(), if unsaved => {
+                            // The stream doesn't wait for a slow disk.
+                            if saving.as_ref().is_some_and(|save| !save.is_finished()) {
+                                continue;
+                            }
+                            let mut progress = Progress { events: collected[saved..].to_vec(), unfinished: None };
+                            let mut last = Vec::new();
+                            flush_thought(&mut thought_seen.clone(), &mut thought_buf.clone(), &mut last);
+                            flush_text(&mut text_buf.clone(), &mut last);
+                            progress.unfinished = last.pop();
+                            saved = collected.len();
+                            unsaved = false;
+                            let before = saving.take();
+                            let (dir, info) = (turns_dir.clone(), turn_info.clone());
+                            saving = Some(tokio::spawn(async move {
+                                let file = match before {
+                                    // An earlier save failed. What follows it would have a gap.
+                                    Some(before) => Some(before.await.ok()??),
+                                    None => None,
+                                };
+                                tokio::task::spawn_blocking(move || {
+                                    let write = || {
+                                        let mut file = file.map_or_else(|| TurnFile::create(&dir, &info), Ok)?;
+                                        file.add(&progress)?;
+                                        Ok::<_, std::io::Error>(file)
+                                    };
+                                    write()
+                                        .inspect_err(|err| tracing::warn!("could not save a running turn: {err}"))
+                                        .ok()
+                                })
+                                .await
+                                .ok()?
+                            }));
+                            continue;
+                        }
+                    };
+                    unsaved = true;
                     // Rewrite session_id to Omni's canonical session_id for northbound consumers.
                     notif.session_id = session_id_stream.clone();
                     notif.meta = Some(json!({
@@ -1388,7 +1487,11 @@ impl SessionConductor {
 
                 flush_thought(&mut thought_seen, &mut thought_buf, &mut collected);
                 flush_text(&mut text_buf, &mut collected);
-                (collected, latest_usage)
+                let turn_file = match saving {
+                    Some(save) => save.await.ok().flatten(),
+                    None => None,
+                };
+                (collected, latest_usage, turn_file)
             });
 
             let prompt_res = if self.cancel_requested.load(Ordering::Acquire) {
@@ -1406,9 +1509,9 @@ impl SessionConductor {
 
             // Close update sink and drain collector.
             client.set_update_sink(None).await;
-            let (mut collected_payloads, streamed_usage) = collector_handle
+            let (mut collected_payloads, streamed_usage, turn_file) = collector_handle
                 .await
-                .unwrap_or_else(|_| (Vec::new(), None));
+                .unwrap_or_else(|_| (Vec::new(), None, None));
 
             let was_preempted = {
                 let mut active = self.active.lock().await;
@@ -1460,6 +1563,9 @@ impl SessionConductor {
                             Some(&account.id),
                         )
                         .await?;
+                    if let Some(file) = turn_file {
+                        file.remove();
+                    }
                     for ev in committed {
                         let _ = self.tx.send(Arc::new(SessionBroadcast::CanonicalEvent(ev)));
                     }
@@ -1482,13 +1588,16 @@ impl SessionConductor {
                     if was_preempted {
                         res.stop_reason = "cancelled".into();
                         res.meta = Some(json!({ "omni": { "reason": "preempted_by_inject" } }));
-                    } else if route.last_failover.is_some() || route.history_limit.is_some() {
+                    } else if route.last_failover.is_some() || route.history_limit.is_some() || pictures_not_sent > 0 {
                         let mut omni = json!({});
                         if let Some(fo) = route.last_failover {
                             omni["failover"] = fo;
                         }
                         if route.history_limit.is_some() {
                             omni["historyShortened"] = json!(true);
+                        }
+                        if pictures_not_sent > 0 {
+                            omni["picturesNotSent"] = json!(pictures_not_sent);
                         }
                         res.meta = Some(json!({ "omni": omni }));
                     }
@@ -1532,6 +1641,9 @@ impl SessionConductor {
                     let outcome = self.failed_attempt(
                         turn_id, &target, &mut route, msg.clone(), collected_payloads, streamed_usage,
                     ).await;
+                    if let Some(file) = turn_file {
+                        file.remove();
+                    }
                     self.traces.finish(
                         &trace_id,
                         duration_ms,
@@ -2489,6 +2601,23 @@ impl SessionConductor {
             h.client.shutdown().await;
         }
     }
+}
+
+/// Puts a note in the place of every picture, for an agent that would drop them without a word.
+/// Most apps show a person only the answer, so the model has to say it. Returns how many there were.
+fn leave_out_pictures(prompt: &mut [AcpContentBlock]) -> usize {
+    let mut count = 0;
+    for block in prompt {
+        if let AcpContentBlock::Image { mime_type, .. } = block {
+            count += 1;
+            *block = AcpContentBlock::Text {
+                text: format!(
+                    "[Note from Omni: the person sent a picture here ({mime_type}), but Omni can't pass pictures on to you yet. You don't see it. Tell them so, and don't guess what it shows.]"
+                ),
+            };
+        }
+    }
+    count
 }
 
 fn extract_text_summary(blocks: &[Block]) -> String {
