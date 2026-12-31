@@ -4,18 +4,21 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, OpenOptions};
 use std::io::{self, BufRead, BufReader, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::SystemTime;
 
 use base64::Engine;
 use chrono::Utc;
 use omni_protocol::{
     Block, DeliveryMode, Event, EventPayload, McpServerConfig, ModelTarget, PermissionMode,
-    RouteOptions, SessionMeta, SessionSummary, SystemPromptConfig, validate_session_id,
+    RouteOptions, SessionMeta, SessionStorage, SessionSummary, SystemPromptConfig, validate_session_id,
 };
 use sha2::{Digest, Sha256};
 
 use crate::paths::{OmniPaths, atomic_write_private, set_private_file_perms};
+use crate::storage::copies::CopyBook;
+use crate::storage::packed::{self, Header};
+use crate::storage::reads::Reads;
 
 const INLINE_BLOB_LIMIT_BYTES: usize = 16 * 1024;
 
@@ -39,6 +42,8 @@ pub enum StoreError {
         expected: u64,
         got: u64,
     },
+    #[error("another Omni process has gone on with session `{0}`; send the message again")]
+    Outdated(String),
     #[error("i/o error: {0}")]
     Io(#[from] io::Error),
     #[error("json error: {0}")]
@@ -59,6 +64,7 @@ pub struct NewSession {
     pub route_chain: Vec<String>,
     pub route_options: Option<RouteOptions>,
     pub mcp_servers: Vec<McpServerConfig>,
+    pub storage: Option<SessionStorage>,
 }
 
 type MetaCache = Arc<Mutex<HashMap<PathBuf, (SystemTime, Option<SessionMeta>)>>>;
@@ -96,17 +102,23 @@ pub struct SessionStore {
     meta_cache: MetaCache,
     /// In-flight blob references pinned between `externalize_blocks_pinned` and event commit.
     pinned_blobs: Arc<Mutex<HashMap<String, usize>>>,
-    /// Serializes fork writing and delete-session blob pruning so shared pictures are never dropped.
+    /// See [`SessionStore::lock_blobs`].
     blob_lock: Arc<Mutex<()>>,
+    /// Which old parts of sessions are read again, if somebody wants to know.
+    pub(crate) reads: Reads,
+    /// Every conversation Omni has opened with a provider and not deleted yet.
+    pub copies: CopyBook,
 }
 
 impl SessionStore {
     pub fn new(paths: OmniPaths) -> Self {
         Self {
+            copies: CopyBook::new(paths.clone()),
             paths,
             meta_cache: Arc::new(Mutex::new(HashMap::new())),
             pinned_blobs: Arc::new(Mutex::new(HashMap::new())),
             blob_lock: Arc::new(Mutex::new(())),
+            reads: Reads::default(),
         }
     }
 
@@ -120,7 +132,7 @@ impl SessionStore {
         let id = match new.session_id {
             Some(raw) => {
                 validate_session_id(&raw).map_err(StoreError::InvalidSessionId)?;
-                if self.paths.session_meta(&raw).exists() || self.paths.session_log(&raw).exists() {
+                if self.is_taken(&raw) {
                     return Err(StoreError::AlreadyExists(raw));
                 }
                 raw
@@ -147,6 +159,7 @@ impl SessionStore {
             next_seq: 1,
             next_turn: 0,
             extra: serde_json::Value::Null,
+            storage: new.storage,
         };
         self.save_meta(&meta)?;
         // Ensure empty JSONL file exists with 0600 permissions.
@@ -203,8 +216,12 @@ impl SessionStore {
     /// of the metadata, or end in half a record that the next event must not be appended to.
     pub fn open_session(&self, session_id: &str) -> Result<SessionMeta, StoreError> {
         let mut meta = self.load_meta(session_id)?;
-        if let Ok(log) = OpenOptions::new().read(true).write(true).open(self.paths.session_log(session_id)) {
-            repair_tail(log)?;
+        if let Some(log) = hold(&self.paths.session_log(session_id), OpenOptions::new().read(true).write(true))? {
+            repair_tail(&log)?;
+        }
+        // The last events may be gone. Their numbers are not free again.
+        if let Some(packed) = packed::read_header(&self.paths.session_packed(session_id))? {
+            meta.next_seq = meta.next_seq.max(packed.through + 1);
         }
         for ev in self.read_events(session_id, Some(meta.next_seq))? {
             meta.next_seq = ev.seq + 1;
@@ -213,21 +230,72 @@ impl SessionStore {
         Ok(meta)
     }
 
+    /// Held while events move from one file to another, and while somebody looks for pictures that no
+    /// file names any more. Otherwise a picture could look unused because its event was on the way.
+    /// Take it before the lock of a log. Turns never wait for it.
+    pub(crate) fn lock_blobs(&self) -> (MutexGuard<'_, ()>, Option<fs::File>) {
+        let guard = self.blob_lock.lock().unwrap_or_else(|e| e.into_inner());
+        // Commands may run next to the daemon.
+        let file = OpenOptions::new().create(true).append(true).open(self.paths.root.join(".blobs.lock")).ok();
+        let file = file.filter(|file| fs2::FileExt::lock_exclusive(file).is_ok());
+        (guard, file)
+    }
+
+    /// True if the files of a session have events that whoever holds `next_seq` does not know:
+    /// another Omni process has gone on with it.
+    pub fn is_ahead(&self, session_id: &str, next_seq: u64) -> Result<bool, StoreError> {
+        let packed = packed::read_header(&self.paths.session_packed(session_id))?;
+        Ok(packed.is_some_and(|header| header.through >= next_seq)
+            || !self.read_events(session_id, Some(next_seq))?.is_empty())
+    }
+
+    /// Save what an app has said about storing a session. Whoever shrinks it right now either is
+    /// done already or finds the new settings.
+    pub fn save_storage(&self, meta: &SessionMeta) -> Result<(), StoreError> {
+        let _held = hold(&self.paths.session_log(&meta.session_id), OpenOptions::new().read(true))?;
+        self.save_meta(meta)
+    }
+
+    fn is_taken(&self, session_id: &str) -> bool {
+        self.paths.session_meta(session_id).exists()
+            || self.paths.session_log(session_id).exists()
+            || self.paths.session_packed(session_id).exists()
+    }
+
+    /// The plain log and the header of the packed part, as they belong together. While the log is
+    /// open, nobody replaces either of them.
+    pub(crate) fn snapshot(&self, session_id: &str) -> Result<Option<(fs::File, Option<Header>)>, StoreError> {
+        let packed = self.paths.session_packed(session_id);
+        let log = match hold(&self.paths.session_log(session_id), OpenOptions::new().read(true))? {
+            Some(log) => log,
+            None if packed.exists() => tempfile::tempfile()?,
+            None => return Ok(None),
+        };
+        Ok(Some((log, packed::read_header(&packed)?)))
+    }
+
     /// Delete a session's `.meta.json`, `.jsonl`, and any blobs no longer referenced by other sessions.
     pub fn delete_session(&self, session_id: &str) -> Result<(), StoreError> {
-        let _blob_guard = self.blob_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let _blobs = self.lock_blobs();
         let meta_path = self.paths.session_meta(session_id);
         let log_path = self.paths.session_log(session_id);
-        if !meta_path.exists() && !log_path.exists() {
+        let packed_path = self.paths.session_packed(session_id);
+        if !self.is_taken(session_id) {
             return Err(StoreError::NotFound(session_id.to_owned()));
         }
+        // Whoever shrinks this session right now must find it gone, not bring it back.
+        let _held = hold_exclusive(&log_path)?;
         let mut candidate_blobs = HashSet::new();
+        if let Ok(Some(header)) = packed::read_header(&packed_path) {
+            candidate_blobs.extend(header.blobs);
+        }
         if log_path.exists() {
             collect_file_blob_ids(&log_path, &mut candidate_blobs);
         }
         if meta_path.exists() {
             let _ = fs::remove_file(&meta_path);
         }
+        let _ = fs::remove_file(&packed_path);
         if log_path.exists() {
             let _ = fs::remove_file(&log_path);
         }
@@ -236,50 +304,87 @@ impl SessionStore {
             cache.remove(&meta_path);
         }
         if !candidate_blobs.is_empty() {
-            self.prune_unreferenced_blobs(candidate_blobs);
+            self.remove_unused(candidate_blobs);
         }
         Ok(())
     }
 
-    fn prune_unreferenced_blobs(&self, mut candidates: HashSet<String>) {
+    /// Delete those of these pictures that no session needs. Returns the bytes that are free now.
+    pub fn prune_blobs(&self, candidates: HashSet<String>) -> u64 {
+        let _blobs = self.lock_blobs();
+        self.remove_unused(candidates)
+    }
+
+    /// Pictures nobody has touched since `before`. Whether a session needs them is not known yet.
+    pub fn old_blobs(&self, before: SystemTime) -> HashSet<String> {
+        let Ok(entries) = fs::read_dir(self.paths.blobs_dir()) else {
+            return HashSet::new();
+        };
+        entries
+            .flatten()
+            .filter(|e| e.metadata().and_then(|md| md.modified()).is_ok_and(|time| time < before))
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|name| is_valid_blob_id(name))
+            .collect()
+    }
+
+    fn remove_unused(&self, mut candidates: HashSet<String>) -> u64 {
+        let started = SystemTime::now();
         // Keep blobs pinned by in-flight prompts.
         {
             let pinned = self.pinned_blobs.lock().unwrap_or_else(|e| e.into_inner());
             candidates.retain(|id| !pinned.contains_key(id));
         }
-        if candidates.is_empty() {
-            return;
+        if candidates.is_empty() || !self.drop_used_blobs(&mut candidates).unwrap_or(false) {
+            return 0;
         }
-        // Keep blobs that any remaining session log names, also in a line this version can't parse.
-        // If a log can't be read, nothing is removed.
-        let Ok(entries) = fs::read_dir(self.paths.sessions_dir()) else {
-            return;
-        };
-        for entry in entries {
-            let Ok(path) = entry.map(|entry| entry.path()) else {
-                return;
-            };
-            if path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
+        let mut freed = 0;
+        for blob_id in candidates.iter().filter(|id| is_valid_blob_id(id)) {
+            let path = self.paths.blob_path(blob_id);
+            // While this looked through the sessions, somebody may have sent the same picture again.
+            let pinned = self.pinned_blobs.lock().unwrap_or_else(|e| e.into_inner());
+            let Ok(md) = fs::metadata(&path) else { continue };
+            if pinned.contains_key(blob_id) || md.modified().is_ok_and(|time| time >= started) {
                 continue;
             }
-            let Ok(file) = fs::File::open(&path) else {
-                return;
+            if fs::remove_file(&path).is_ok() {
+                freed += md.len();
+            }
+        }
+        freed
+    }
+
+    /// Take out every picture that a session or a running turn names, also in a line this version
+    /// can't parse. False or an error if one of them can't be read: then nothing may be removed.
+    fn drop_used_blobs(&self, candidates: &mut HashSet<String>) -> io::Result<bool> {
+        for dir in [self.paths.sessions_dir(), self.paths.turns_dir()] {
+            let entries = match fs::read_dir(&dir) {
+                Ok(entries) => entries,
+                Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+                Err(err) => return Err(err),
             };
-            for line in BufReader::new(file).split(b'\n') {
-                let Ok(line) = line else {
-                    return;
-                };
-                let line = String::from_utf8_lossy(&line);
-                if line.contains("\"blob_id\"") {
-                    candidates.retain(|id| !line.contains(id.as_str()));
+            for entry in entries {
+                let path = entry?.path();
+                match path.extension().and_then(|e| e.to_str()) {
+                    Some("zst") => {
+                        if let Some(header) = packed::read_header(&path)? {
+                            candidates.retain(|id| !header.blobs.contains(id));
+                        }
+                    }
+                    Some("jsonl") => {
+                        for line in BufReader::new(fs::File::open(&path)?).split(b'\n') {
+                            let line = line?;
+                            let line = String::from_utf8_lossy(&line);
+                            if line.contains("\"blob_id\"") {
+                                candidates.retain(|id| !line.contains(id.as_str()));
+                            }
+                        }
+                    }
+                    _ => {}
                 }
             }
         }
-        for blob_id in candidates {
-            if is_valid_blob_id(&blob_id) {
-                let _ = fs::remove_file(self.paths.blob_path(&blob_id));
-            }
-        }
+        Ok(true)
     }
 
     /// Atomically rename a session's Omni ID on disk while preserving all canonical events,
@@ -297,13 +402,19 @@ impl SessionStore {
 
         let new_meta_path = self.paths.session_meta(new_id);
         let new_log_path = self.paths.session_log(new_id);
+        let (old_packed, new_packed) = (self.paths.session_packed(old_id), self.paths.session_packed(new_id));
         let case_only_rename = old_id.eq_ignore_ascii_case(new_id);
-        if !case_only_rename && (new_meta_path.exists() || new_log_path.exists()) {
+        if !case_only_rename && self.is_taken(new_id) {
             return Err(StoreError::AlreadyExists(new_id.to_owned()));
         }
 
+        // Nobody may shrink it between here and the end, or miss its pictures.
+        let _blobs = self.lock_blobs();
+        let _held = hold(&old_log_path, OpenOptions::new().read(true))?;
         let mut meta = self.load_meta(old_id)?;
-        let mut events = self.read_events(old_id, None)?;
+        // The packed part moves as it is. Reading it fills in the ID.
+        let through = packed::read_header(&old_packed)?.map(|h| h.through);
+        let mut events = self.read_events(old_id, through.map(|seq| seq + 1))?;
         for ev in &mut events {
             ev.session_id = new_id.to_owned();
         }
@@ -318,19 +429,21 @@ impl SessionStore {
         let meta_bytes = serde_json::to_vec_pretty(&meta)?;
 
         if case_only_rename {
-            // Case-insensitive filesystems (macOS APFS / Windows) need a two-step rename
-            // so the on-disk filename casing updates cleanly.
-            let nonce = uuid::Uuid::new_v4().simple().to_string();
-            let tmp_meta = self.paths.sessions_dir().join(format!(".rename-{nonce}.meta.json"));
-            let tmp_log = self.paths.sessions_dir().join(format!(".rename-{nonce}.jsonl"));
-            atomic_write_private(&tmp_log, log_bytes.as_bytes())?;
-            atomic_write_private(&tmp_meta, &meta_bytes)?;
-            let _ = fs::remove_file(&old_meta_path);
-            let _ = fs::remove_file(&old_log_path);
-            fs::rename(&tmp_log, &new_log_path)?;
-            fs::rename(&tmp_meta, &new_meta_path)?;
+            // On a file system that ignores case, both names are the same file. So the content goes
+            // in under the old name, and each file changes its name afterwards. If Omni stops in
+            // between, everything is still there.
+            atomic_write_private(&old_log_path, log_bytes.as_bytes())?;
+            atomic_write_private(&old_meta_path, &meta_bytes)?;
+            if through.is_some() {
+                fs::rename(&old_packed, &new_packed)?;
+            }
+            fs::rename(&old_log_path, &new_log_path)?;
+            fs::rename(&old_meta_path, &new_meta_path)?;
         } else {
             // Write new files atomically first; only remove old files once new files are durable.
+            if through.is_some() {
+                share_file(&old_packed, &new_packed)?;
+            }
             atomic_write_private(&new_log_path, log_bytes.as_bytes())?;
             atomic_write_private(&new_meta_path, &meta_bytes)?;
             if old_meta_path.exists() {
@@ -339,6 +452,7 @@ impl SessionStore {
             if old_log_path.exists() {
                 let _ = fs::remove_file(&old_log_path);
             }
+            let _ = fs::remove_file(&old_packed);
         }
 
         if let Ok(mut cache) = self.meta_cache.lock() {
@@ -364,13 +478,16 @@ impl SessionStore {
         new_target: Option<ModelTarget>,
         new_title: Option<String>,
     ) -> Result<SessionMeta, StoreError> {
-        let _blob_guard = self.blob_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let _blobs = self.lock_blobs();
         let source = self.load_meta(source_id)?;
+        let _held = hold(&self.paths.session_log(source_id), OpenOptions::new().read(true))?;
+        let packed = self.paths.session_packed(source_id);
+        let through = packed::read_header(&packed)?.map_or(0, |h| h.through);
         let all_events = self.read_events(source_id, None)?;
         let new_id = match new_session_id {
             Some(raw) => {
                 validate_session_id(&raw).map_err(StoreError::InvalidSessionId)?;
-                if self.paths.session_meta(&raw).exists() || self.paths.session_log(&raw).exists() {
+                if self.is_taken(&raw) {
                     return Err(StoreError::AlreadyExists(raw));
                 }
                 raw
@@ -388,7 +505,9 @@ impl SessionStore {
             })
             .collect();
 
-        let last_seq = forked_events.last().map(|e| e.seq).unwrap_or(0);
+        // The packed part is never changed in place, so both sessions can have the same file.
+        let share_packed = through > 0 && cutoff >= through;
+        let last_seq = forked_events.last().map_or(0, |e| e.seq).max(if share_packed { through } else { 0 });
         let next_turn = forked_events
             .iter()
             .map(|e| e.turn + 1)
@@ -437,8 +556,16 @@ impl SessionStore {
                 "forkedFrom": source_id,
                 "forkedAtSeq": last_seq,
             }),
+            // Somebody goes on with it, so it is no longer a finished job, and not archived.
+            storage: source.storage.filter(|storage| storage.profile.is_some()).map(|storage| {
+                SessionStorage { profile: storage.profile, ..Default::default() }
+            }),
         };
 
+        if share_packed {
+            forked_events.retain(|ev| ev.seq > through);
+            share_file(&packed, &self.paths.session_packed(&new_id))?;
+        }
         self.save_meta(&meta)?;
         let log_path = self.paths.session_log(&new_id);
         let mut file = OpenOptions::new().create(true).write(true).truncate(true).open(&log_path)?;
@@ -460,7 +587,8 @@ impl SessionStore {
         Ok(())
     }
 
-    /// Append events without waiting for the disk. The caller syncs the returned file.
+    /// Append events without waiting for the disk. The caller syncs the returned file. Until it is
+    /// closed, nobody shrinks this session.
     pub fn write_events(&self, events: &[Event]) -> Result<Option<fs::File>, StoreError> {
         let Some(first) = events.first() else {
             return Ok(None);
@@ -472,7 +600,13 @@ impl SessionStore {
             serde_json::to_writer(&mut buf, ev)?;
             buf.push(b'\n');
         }
-        let mut file = OpenOptions::new().create(true).append(true).open(&path)?;
+        let mut file = hold(&path, OpenOptions::new().create(true).append(true))?
+            .ok_or_else(|| StoreError::NotFound(first.session_id.clone()))?;
+        // Numbers up to the end of the packed part are taken: nobody would ever read these events.
+        let packed = packed::read_header(&self.paths.session_packed(&first.session_id))?;
+        if packed.is_some_and(|header| first.seq <= header.through) {
+            return Err(StoreError::Outdated(first.session_id.clone()));
+        }
         set_private_file_perms(&path)?;
         file.write_all(&buf)?;
         Ok(Some(file))
@@ -483,7 +617,7 @@ impl SessionStore {
         self.append_events_batch(std::slice::from_ref(event))
     }
 
-    /// Read canonical events from `<session_id>.jsonl`, optionally starting at `since_seq`.
+    /// Read canonical events of a session, optionally starting at `since_seq`.
     ///
     /// Ignores a torn incomplete trailing line without newline (crash recovery) while
     /// failing visibly on any malformed complete line.
@@ -493,70 +627,49 @@ impl SessionStore {
         since_seq: Option<u64>,
     ) -> Result<Vec<Event>, StoreError> {
         let path = self.paths.session_log(session_id);
-        if !path.exists() {
+        let Some((mut file, header)) = self.snapshot(session_id)? else {
             if self.paths.session_meta(session_id).exists() {
                 return Ok(Vec::new());
             }
             return Err(StoreError::NotFound(session_id.to_owned()));
-        }
-
-        let mut file = fs::File::open(&path)?;
-        let offset = tail_offset(&mut file, since_seq.unwrap_or(0))?;
-        file.seek(SeekFrom::Start(offset))?;
-        let mut reader = BufReader::new(file);
+        };
+        let mut since = since_seq.unwrap_or(0);
         let mut out = Vec::new();
-        let mut buf = String::new();
-        let mut line_no = 0usize;
-
-        loop {
-            buf.clear();
-            let n = reader.read_line(&mut buf)?;
-            if n == 0 {
-                break;
-            }
-            line_no += 1;
-            let ended_with_newline = buf.ends_with('\n');
-            let trimmed = buf.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-            match serde_json::from_str::<Event>(trimmed) {
-                Ok(ev) => {
-                    if since_seq.is_none_or(|min| ev.seq >= min) {
-                        out.push(ev);
-                    }
+        if let Some(header) = header {
+            if since <= header.through {
+                let packed = self.paths.session_packed(session_id);
+                read_lines(packed::open_lines(&packed)?, &packed, since, &mut out)?;
+                // A rename leaves the packed part as it is.
+                for ev in &mut out {
+                    ev.session_id = session_id.to_owned();
                 }
-                Err(err) if !ended_with_newline => {
-                    // Recoverable torn write at EOF.
-                    tracing::warn!(
-                        session_id,
-                        line = line_no,
-                        "ignoring incomplete trailing JSONL record: {err}"
-                    );
-                    break;
-                }
-                Err(err) => {
-                    let skipped = fs::read(&path)?.iter().take(offset as usize).filter(|b| **b == b'\n').count();
-                    return Err(StoreError::CorruptLog {
-                        path: path.display().to_string(),
-                        line: skipped + line_no,
-                        reason: err.to_string(),
-                    });
-                }
+                self.reads.count(&header, &out);
             }
+            since = since.max(header.through + 1);
         }
+
+        let offset = tail_offset(&mut file, since)?;
+        file.seek(SeekFrom::Start(offset))?;
+        read_lines(BufReader::new(file), &path, since, &mut out).map_err(|err| match err {
+            StoreError::CorruptLog { path: name, line, reason } => {
+                let skipped = fs::read(&path)
+                    .map_or(0, |all| all.iter().take(offset as usize).filter(|b| **b == b'\n').count());
+                StoreError::CorruptLog { path: name, line: line + skipped, reason }
+            }
+            other => other,
+        })?;
         Ok(out)
     }
 
-    /// List all persisted sessions sorted by `updated_at` descending.
+    /// The metadata of all sessions.
     /// Uses an mtime-keyed cache so untouched/legacy `.meta.json` files are never re-parsed.
-    pub fn list_sessions(&self, busy_ids: &[String]) -> Result<Vec<SessionSummary>, StoreError> {
+    pub fn all_metas(&self) -> Result<Vec<SessionMeta>, StoreError> {
         let dir = self.paths.sessions_dir();
         if !dir.exists() {
             return Ok(Vec::new());
         }
-        let mut summaries = Vec::new();
-        let mut seen_paths = std::collections::HashSet::new();
+        let mut metas = Vec::new();
+        let mut seen_paths = HashSet::new();
         let mut cache = self.meta_cache.lock().unwrap_or_else(|e| e.into_inner());
 
         for entry in fs::read_dir(&dir)? {
@@ -575,23 +688,29 @@ impl SessionStore {
                 .and_then(|m| m.modified())
                 .unwrap_or(SystemTime::UNIX_EPOCH);
 
-            let meta_opt = if let Some((cached_mtime, cached_val)) = cache.get(&path)
+            if let Some((cached_mtime, cached_val)) = cache.get(&path)
                 && *cached_mtime == mtime
             {
-                cached_val.clone()
+                metas.extend(cached_val.clone());
             } else {
                 let parsed = fs::read_to_string(&path)
                     .ok()
                     .and_then(|raw| serde_json::from_str::<SessionMeta>(&raw).ok());
                 cache.insert(path, (mtime, parsed.clone()));
-                parsed
-            };
+                metas.extend(parsed);
+            }
+        }
+        cache.retain(|p, _| seen_paths.contains(p));
+        Ok(metas)
+    }
 
-            let Some(meta) = meta_opt else {
-                continue;
-            };
-            let busy = busy_ids.iter().any(|id| id == &meta.session_id);
-            summaries.push(SessionSummary {
+    /// List all persisted sessions sorted by `updated_at` descending.
+    pub fn list_sessions(&self, busy_ids: &[String]) -> Result<Vec<SessionSummary>, StoreError> {
+        let mut summaries: Vec<_> = self
+            .all_metas()?
+            .into_iter()
+            .map(|meta| SessionSummary {
+                busy: busy_ids.contains(&meta.session_id),
                 session_id: meta.session_id,
                 title: meta.title,
                 cwd: meta.cwd,
@@ -603,10 +722,9 @@ impl SessionStore {
                 event_count: meta.next_seq.saturating_sub(1),
                 turn_count: meta.next_turn,
                 bound_accounts: meta.bindings.keys().cloned().collect(),
-                busy,
-            });
-        }
-        cache.retain(|p, _| seen_paths.contains(p));
+                storage: meta.storage,
+            })
+            .collect();
         summaries.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
         Ok(summaries)
     }
@@ -616,9 +734,13 @@ impl SessionStore {
         self.paths.ensure_layout()?;
         let digest = hex::encode(Sha256::digest(bytes));
         let path = self.paths.blob_path(&digest);
+        // Nobody may remove it as unused between here and the end.
+        let _pinned = self.pinned_blobs.lock().unwrap_or_else(|e| e.into_inner());
         if !path.exists() {
             atomic_write_private(&path, bytes)?;
         }
+        // Used again, so it is not one that was forgotten here.
+        let _ = fs::File::open(&path).and_then(|file| file.set_modified(SystemTime::now()));
         Ok(digest)
     }
 
@@ -721,7 +843,7 @@ fn collect_blocks_blob_ids(blocks: &[Block], out: &mut HashSet<String>) {
     }
 }
 
-fn collect_event_blob_ids(ev: &Event, out: &mut HashSet<String>) {
+pub(crate) fn event_blob_ids(ev: &Event, out: &mut HashSet<String>) {
     match &ev.payload {
         EventPayload::User { blocks, .. } | EventPayload::Text { blocks } => {
             collect_blocks_blob_ids(blocks, out);
@@ -748,11 +870,103 @@ fn collect_file_blob_ids(path: &Path, out: &mut HashSet<String>) {
                     continue;
                 }
                 if let Ok(ev) = serde_json::from_str::<Event>(line.trim()) {
-                    collect_event_blob_ids(&ev, out);
+                    event_blob_ids(&ev, out);
                 }
             }
         }
     }
+}
+
+/// Add every event from `since` on.
+fn read_lines(
+    mut reader: impl BufRead,
+    path: &Path,
+    since: u64,
+    out: &mut Vec<Event>,
+) -> Result<(), StoreError> {
+    let mut buf = String::new();
+    let mut line_no = 0usize;
+    loop {
+        buf.clear();
+        if reader.read_line(&mut buf)? == 0 {
+            return Ok(());
+        }
+        line_no += 1;
+        let trimmed = buf.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        match serde_json::from_str::<Event>(trimmed) {
+            Ok(ev) if ev.seq >= since => out.push(ev),
+            Ok(_) => {}
+            Err(err) if !buf.ends_with('\n') => {
+                // Recoverable torn write at EOF.
+                tracing::warn!(
+                    log = %path.display(),
+                    line = line_no,
+                    "ignoring incomplete trailing JSONL record: {err}"
+                );
+                return Ok(());
+            }
+            Err(err) => {
+                return Err(StoreError::CorruptLog {
+                    path: path.display().to_string(),
+                    line: line_no,
+                    reason: err.to_string(),
+                });
+            }
+        }
+    }
+}
+
+/// Open a session's plain log so that nobody replaces it until the file is closed. `None` if there
+/// is none.
+fn hold(path: &Path, options: &OpenOptions) -> io::Result<Option<fs::File>> {
+    hold_with(path, options, fs2::FileExt::lock_shared)
+}
+
+/// Like [`hold`], once everybody else is done with the log.
+pub(crate) fn hold_exclusive(path: &Path) -> io::Result<Option<fs::File>> {
+    hold_with(path, OpenOptions::new().read(true), fs2::FileExt::lock_exclusive)
+}
+
+fn hold_with(
+    path: &Path,
+    options: &OpenOptions,
+    lock: fn(&fs::File) -> io::Result<()>,
+) -> io::Result<Option<fs::File>> {
+    use std::os::unix::fs::MetadataExt;
+    loop {
+        let file = match options.open(path) {
+            Ok(file) => file,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(err) => return Err(err),
+        };
+        while let Err(err) = lock(&file) {
+            if err.kind() != io::ErrorKind::Interrupted {
+                return Err(err);
+            }
+        }
+        // Another process may have put a new file here while this one waited.
+        let held = file.metadata()?;
+        match fs::metadata(path) {
+            Ok(now) if (now.dev(), now.ino()) == (held.dev(), held.ino()) => return Ok(Some(file)),
+            Ok(_) => {}
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err),
+        }
+    }
+}
+
+/// Give a file that is never changed in place a second name.
+fn share_file(from: &Path, to: &Path) -> io::Result<()> {
+    // It has no log or metadata yet. The clean-up leaves it alone as long as it looks new.
+    fs::File::open(from)?.set_modified(SystemTime::now())?;
+    if fs::hard_link(from, to).is_err() {
+        fs::copy(from, to)?;
+        fs::File::open(to)?.sync_all()?;
+    }
+    Ok(())
 }
 
 /// Where to start reading to get every event from `since` on. The log is in `seq` order, so this
@@ -781,7 +995,7 @@ fn tail_offset(file: &mut fs::File, since: u64) -> io::Result<u64> {
 }
 
 /// End the log with a newline: complete a whole last record, drop half of one.
-fn repair_tail(mut file: fs::File) -> io::Result<()> {
+fn repair_tail(mut file: &fs::File) -> io::Result<()> {
     let len = file.metadata()?.len();
     let mut tail = Vec::new();
     let mut window = 64 * 1024;

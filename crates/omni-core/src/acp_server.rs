@@ -18,7 +18,8 @@ use omni_protocol::{
     RoutingConfig, RequestPermissionResult, RpcError, RpcId, RpcMessage, RpcNotification, RpcRequest, RpcResponse,
     SessionCancelParams, SessionLoadParams, SessionLoadResult, SessionNewParams, SessionNewResult,
     SessionPromptParams, SessionSetConfigOptionParams, SessionSetConfigOptionResult,
-    SessionUpdateParams, SystemPromptConfig, SystemPromptMode, acp_method, omni_method,
+    SessionStorage, SessionStorageOptions, SessionUpdateParams, StorageLevel, SystemPromptConfig,
+    SystemPromptMode, acp_method, omni_method,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -28,6 +29,8 @@ use tokio::sync::{Mutex, broadcast, mpsc, oneshot};
 use crate::acp_client::PermissionCallback;
 use crate::conductor::{SessionBroadcast, SessionConductor};
 use crate::engine::OmniEngine;
+use crate::storage::janitor::CleanOptions;
+use crate::storage::policy;
 use crate::store::{NewSession, now_iso};
 use crate::trace::{RequestTrace, kept_error, kept_params};
 
@@ -256,6 +259,7 @@ impl AcpConnection {
                     | omni_method::SUBSCRIBE
                     | omni_method::MODELS_LIST
                     | omni_method::MODELS_CATALOG
+                    | omni_method::STORAGE_GET
                     | omni_method::SESSIONS_LIST
                     | omni_method::SESSIONS_INSPECT
                     | omni_method::FS_LIST_DIRS
@@ -351,6 +355,8 @@ impl AcpConnection {
                                 "preWarm": true,
                                 "permissionForwarding": true,
                                 "inFlightRecovery": true,
+                                "archive": true,
+                                "storageProfiles": true,
                                 "defaultSystemPromptMode": "overwrite",
                                 "defaultPermissionMode": "allow_all",
                                 "defaultDeliveryMode": "inject"
@@ -376,6 +382,18 @@ impl AcpConnection {
                     .and_then(|m| m.get("omni"))
                     .and_then(|v| serde_json::from_value(v.clone()).ok())
                     .unwrap_or_default();
+                let storage = p
+                    .meta
+                    .as_ref()
+                    .and_then(|m| m.pointer("/omni/storage"))
+                    .map(storage_options)
+                    .transpose()?
+                    .map(|options| {
+                        let mut storage = SessionStorage::default();
+                        options.apply_to(&mut storage);
+                        storage
+                    })
+                    .filter(|storage| !storage.is_default());
 
                 let system_prompt = p
                     .system_prompt
@@ -442,6 +460,7 @@ impl AcpConnection {
                             ..Default::default()
                         }),
                         mcp_servers: p.mcp_servers,
+                        storage,
                     })
                     .await
                     .map_err(|e| {
@@ -1196,11 +1215,77 @@ impl AcpConnection {
                     .get("sessionId")
                     .and_then(Value::as_str)
                     .ok_or_else(|| RpcError::invalid_params("missing `sessionId`"))?;
-                self.engine
-                    .delete_session(session_id)
+                // Provider conversations go in any case. `everywhere` waits for them and says which
+                // ones a provider still has.
+                let wait = p.get("everywhere").and_then(Value::as_bool).unwrap_or(false);
+                let left = self
+                    .engine
+                    .delete_session(session_id, wait)
                     .await
                     .map_err(|e| RpcError::new(RpcError::NOT_FOUND, e))?;
-                Ok(json!({ "ok": true, "sessionId": session_id }))
+                let mut result = json!({ "ok": true, "sessionId": session_id });
+                if wait {
+                    result["notDeleted"] = json!(left);
+                }
+                Ok(result)
+            }
+
+            omni_method::SESSIONS_ARCHIVE => {
+                let p = params.unwrap_or(Value::Null);
+                let level = match p.get("level").and_then(Value::as_str) {
+                    Some(name) => Some(StorageLevel::parse(name).map_err(RpcError::invalid_params)?),
+                    None => None,
+                };
+                self.engine
+                    .archive_session(session_id_in(&p)?, level)
+                    .await
+                    .map_err(session_error)
+            }
+
+            omni_method::SESSIONS_UNARCHIVE => {
+                let p = params.unwrap_or(Value::Null);
+                let meta = self
+                    .engine
+                    .unarchive_session(session_id_in(&p)?)
+                    .await
+                    .map_err(session_error)?;
+                Ok(json!({ "ok": true, "sessionId": meta.session_id, "storage": meta.storage }))
+            }
+
+            omni_method::SESSIONS_STORAGE => {
+                let p = params.unwrap_or(Value::Null);
+                let options = storage_options(&p["storage"])?;
+                let meta = self
+                    .engine
+                    .change_storage(session_id_in(&p)?, |storage| options.apply_to(storage))
+                    .await
+                    .map_err(session_error)?;
+                Ok(json!({
+                    "ok": true,
+                    "sessionId": meta.session_id,
+                    "storage": meta.storage.unwrap_or_default(),
+                }))
+            }
+
+            omni_method::STORAGE_GET => Ok(self.engine.storage_report().await),
+
+            omni_method::STORAGE_SET => {
+                let config = params.as_ref().map_or(&Value::Null, |p| &p["config"]);
+                self.engine.set_storage_config(config).await.map_err(RpcError::invalid_params)
+            }
+
+            omni_method::STORAGE_APPLY => {
+                let is = |key: &str| {
+                    params.as_ref().and_then(|p| p.get(key)).and_then(Value::as_bool).unwrap_or(false)
+                };
+                let options = CleanOptions { dry_run: is("dryRun"), past: is("past"), exact: true };
+                to_json(self.engine.clean_storage(options).await)
+            }
+
+            omni_method::STORAGE_UNPACK => {
+                let id = params.as_ref().and_then(|p| p.get("sessionId")).and_then(Value::as_str);
+                let count = self.engine.unpack_sessions(id).await.map_err(session_error)?;
+                Ok(json!({ "ok": true, "unpacked": count }))
             }
 
             omni_method::SESSIONS_FORK => {
@@ -1610,6 +1695,36 @@ fn notification_line<T: serde::Serialize>(method: &str, params: &T) -> serde_jso
 fn parse<T: DeserializeOwned>(params: Option<Value>) -> Result<T, RpcError> {
     serde_json::from_value(params.unwrap_or(Value::Null))
         .map_err(|e| RpcError::invalid_params(e.to_string()))
+}
+
+/// What an app says about storing one session.
+fn storage_options(given: &Value) -> Result<SessionStorageOptions, RpcError> {
+    if given.is_null() {
+        return Ok(SessionStorageOptions::default());
+    }
+    let options: SessionStorageOptions = serde_json::from_value(given.clone())
+        .map_err(|e| RpcError::invalid_params(format!("`storage`: {e}")))?;
+    if let Some(name) = options.profile.as_deref().filter(|name| !name.is_empty()) {
+        policy::profile(name).map_err(RpcError::invalid_params)?;
+    }
+    Ok(options)
+}
+
+fn session_id_in(params: &Value) -> Result<&str, RpcError> {
+    params
+        .get("sessionId")
+        .and_then(Value::as_str)
+        .ok_or_else(|| RpcError::invalid_params("missing `sessionId`"))
+}
+
+fn session_error(err: String) -> RpcError {
+    if err.contains("not found") {
+        RpcError::new(RpcError::NOT_FOUND, err)
+    } else if err.contains("while a turn is") {
+        RpcError::invalid_params(err)
+    } else {
+        RpcError::internal(err)
+    }
 }
 
 fn to_json<T: serde::Serialize>(val: T) -> Result<Value, RpcError> {

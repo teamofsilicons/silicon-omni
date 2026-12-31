@@ -92,14 +92,29 @@ fn agy_env(home: &Path) -> std::io::Result<Vec<(String, String)>> {
     ])
 }
 
+/// Older versions of `agy` stop at an option they do not know.
+async fn knows_log_file(bin: &Path) -> bool {
+    static KNOWN: tokio::sync::OnceCell<bool> = tokio::sync::OnceCell::const_new();
+    *KNOWN
+        .get_or_init(|| async {
+            let help = Command::new(bin).arg("--help").stdin(Stdio::null()).kill_on_drop(true).output();
+            let Ok(Ok(out)) = tokio::time::timeout(Duration::from_secs(8), help).await else {
+                return false;
+            };
+            [out.stdout, out.stderr].iter().any(|text| String::from_utf8_lossy(text).contains("--log-file"))
+        })
+        .await
+}
+
 /// Run a non-interactive `agy` command for an account: the account's own home, no browser, input
 /// a pipe that is closed at once, killed (with anything it started) if it outlives `timeout`.
 ///
 /// A signed-out `agy -p ...` asks for a Google sign-in and waits a minute for a code; that is
-/// answered at once as a failed run instead.
+/// answered at once as a failed run instead. The next run with the same `log` writes over it.
 async fn run_agy(
     bin: &Path,
     account_dir: &str,
+    log: &str,
     args: &[&str],
     use_api_key: bool,
     timeout: Duration,
@@ -109,6 +124,10 @@ async fn run_agy(
 
     let home = ensure_agy_home(account_dir).ok()?;
     let mut cmd = Command::new(bin);
+    // Every run leaves a log of its own otherwise, some 1,500 a day.
+    if knows_log_file(bin).await {
+        cmd.arg("--log-file").arg(home.join(log));
+    }
     cmd.args(args)
         .envs(agy_env(&home).ok()?)
         .stdin(Stdio::piped())
@@ -181,7 +200,7 @@ async fn run_agy(
 
 /// True when this account's `agy` is signed in with Google: `agy -p /usage` only succeeds then.
 async fn google_signed_in(bin: &Path, account_dir: &str, timeout: Duration) -> bool {
-    run_agy(bin, account_dir, &["-p", "/usage"], false, timeout)
+    run_agy(bin, account_dir, "sign-in.log", &["-p", "/usage"], false, timeout)
         .await
         .is_some_and(|o| o.status.success())
 }
@@ -538,6 +557,7 @@ impl AntigravityPlugin {
         let out = run_agy(
             &bin,
             account_dir,
+            "models.log",
             &["models"],
             true,
             Duration::from_secs(20),
@@ -949,6 +969,7 @@ impl PluginHandler for AntigravityPlugin {
         let out = run_agy(
             &bin,
             &params.account_dir,
+            "usage.log",
             &["--output-format", "stream-json", "-p=/usage"],
             false,
             Duration::from_secs(30),

@@ -514,9 +514,20 @@ impl PluginHandler for MockPlugin {
     }
 
     async fn discard_session(&self, params: DiscardSessionParams) -> Result<Value, RpcError> {
-        let path = native_session_path(&params.account_dir, &params.native_session_id);
-        fs::remove_file(path).map_err(|e| RpcError::internal(e.to_string()))?;
-        Ok(json!({ "discarded": true }))
+        let path = |id: &str| native_session_path(&params.account_dir, id);
+        // As a plugin from before 2.6.0, which knows of only one.
+        if Path::new(&params.account_dir).join("mock_old_discard").exists() {
+            fs::remove_file(path(&params.native_session_id)).map_err(|e| RpcError::internal(e.to_string()))?;
+            return Ok(json!({ "discarded": true }));
+        }
+        let discarded = fs::remove_file(path(&params.native_session_id)).is_ok();
+        let mut all = vec![params.native_session_id.clone()];
+        all.extend(params.also.clone());
+        for id in &params.also {
+            let _ = fs::remove_file(path(id));
+        }
+        all.retain(|id| !path(id).exists());
+        Ok(json!({ "discarded": discarded, "all": all }))
     }
 }
 

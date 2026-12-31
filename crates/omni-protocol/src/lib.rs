@@ -11,6 +11,7 @@ pub mod limits;
 pub mod plugin;
 pub mod routing;
 pub mod session;
+pub mod storage;
 
 pub use acp::*;
 pub use auth::*;
@@ -20,3 +21,4 @@ pub use limits::*;
 pub use plugin::*;
 pub use routing::*;
 pub use session::*;
+pub use storage::*;

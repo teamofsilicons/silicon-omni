@@ -1,6 +1,6 @@
 # `@teamofsilicons/omni-acp`
 
-Last updated: 2026-12-29
+Last updated: 2027-01-01
 
 Zero-dependency TypeScript / Node.js ACP v1 client SDK for **Silicon Omni** — the multi-harness agent orchestrator with predictable 4-key model routing.
 
@@ -76,6 +76,29 @@ console.log("Categories synced:", syncReport.revision, syncReport.results);
 await omni.deleteSession(sessionId);
 omni.close();
 ```
+
+## Storage and archive
+
+Omni makes old history smaller by itself. Say what a session is for, and it knows how soon:
+
+```ts
+const { sessionId } = await omni.createSession({
+  cwd: process.cwd(),
+  model: "code",
+  storage: { role: "subagent" }, // or "job"; also: profile: "editor", pin: true
+});
+
+await omni.archiveSession(sessionId); // compress it now, delete the providers' copies
+await omni.unarchiveSession(sessionId);
+
+const { notDeleted } = await omni.deleteSession(sessionId, { everywhere: true });
+
+const report = await omni.getStorage(); // sizes, settings, and the profiles with descriptions
+await omni.setStorage({ profile: "editor" });
+await omni.applyStorage({ dryRun: true }); // what a clean-up would free now
+```
+
+The profiles and what each one keeps are in [storage](../../docs/storage.md). An older Omni does not know these methods. `initialize` answers `storageProfiles: true` in `_meta.omni` if it does.
 
 ## Watching provider failures and retries
 

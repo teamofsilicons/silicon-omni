@@ -5,6 +5,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::storage::SessionStorage;
+
 /// Validate a custom Omni session ID.
 ///
 /// Rules:
@@ -277,6 +279,9 @@ pub struct SessionMeta {
     pub next_turn: u64,
     #[serde(default, skip_serializing_if = "Value::is_null")]
     pub extra: Value,
+    /// What the app has said about storing this session: its profile, its role, archived, pinned.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub storage: Option<SessionStorage>,
 }
 
 impl SessionMeta {
@@ -337,6 +342,9 @@ pub struct SessionSummary {
     pub turn_count: u64,
     pub bound_accounts: Vec<String>,
     pub busy: bool,
+    /// Its role, and whether it is archived or pinned, if the app has said so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub storage: Option<SessionStorage>,
 }
 
 #[cfg(test)]

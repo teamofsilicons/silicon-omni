@@ -9,6 +9,7 @@ use crate::auth::{AccountAuthReport, AuthMethodDescriptor, AuthStep, FormField};
 use crate::event::Block;
 use crate::limits::{PlanInfo, QuotaMeter};
 use crate::session::{McpServerConfig, PermissionMode, SystemPromptConfig};
+use crate::storage::StorageLayout;
 
 pub const PLUGIN_PROTOCOL_VERSION: u32 = 1;
 
@@ -86,6 +87,9 @@ pub struct PluginManifest {
     pub capabilities: PluginCapabilities,
     #[serde(default)]
     pub harness: HarnessMeta,
+    /// Where the provider keeps its files in the account's folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub storage: Option<StorageLayout>,
 }
 
 fn default_plugin_protocol_version() -> u32 {
@@ -420,6 +424,21 @@ pub struct DiscardSessionParams {
     pub account_dir: String,
     pub cwd: String,
     pub native_session_id: String,
+    /// More conversations to delete in the same go. A plugin that knows this field answers with
+    /// [`DiscardSessionResult::all`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also: Vec<String>,
+}
+
+/// Answer to `session/discard`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DiscardSessionResult {
+    /// True if `native_session_id` was there and is deleted.
+    pub discarded: bool,
+    /// Every ID of the request that is gone now, deleted or never there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub all: Option<Vec<String>>,
 }
 
 /// How the seeded history was (or should be) delivered to the harness.

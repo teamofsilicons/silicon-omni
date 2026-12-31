@@ -1,6 +1,6 @@
 id = "antigravity"
 name = "Google Antigravity (agy)"
-version = "2.5.0"
+version = "2.6.0"
 protocol_version = 1
 entrypoint = "./omni-plugin-antigravity"
 description = "Drives Google Antigravity (`agy acp`) over native ACP with per-account Google sign-in (agy runs with HOME set to the account's own folder), Gemini API key auth, and 5h/7d usage window reporting."
@@ -18,3 +18,9 @@ limits = true
 [harness]
 binary = "agy"
 install_hint = "Install Google Antigravity CLI (`agy`) and ensure it is on PATH."
+
+# What this harness writes in an account folder, so that Omni can keep it small.
+[storage]
+conversations = ["agy-home/.gemini/antigravity-cli/conversations/{id}.db*"]
+attachments = ["agy-home/.gemini/antigravity-cli/brain/{id}"]
+logs = ["agy-home/.gemini/antigravity-cli/log/*", "agy-home/.gemini/antigravity-cli/crashes/*"]

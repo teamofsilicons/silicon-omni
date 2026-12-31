@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use omni_protocol::{
     AccountAuthReport, AccountDirParams, AuthLogoutParams, AuthMethodDescriptor,
-    AuthMethodsResult, AuthStartParams, AuthStep, AuthSubmitParams, DiscardSessionParams,
+    AuthMethodsResult, AuthStartParams, AuthStep, AuthSubmitParams, DiscardSessionParams, DiscardSessionResult,
     LimitsGetResult, ModelsListResult, PluginActionDescriptor, PluginActionsResult, PluginHealth, PluginPong,
     PrepareSpawnParams, RpcError, RpcMessage, RpcRequest, RunActionParams, RunActionResult,
     SeedSessionParams, SeedSessionResult, SpawnSpec, SteerParams, TransformBlocksParams,
@@ -575,9 +575,9 @@ impl PluginClientPool {
         &self,
         plugin: &LoadedPlugin,
         params: &DiscardSessionParams,
-    ) -> Result<Value, PluginClientError> {
-        self.call_with_retry(plugin, pcp_method::DISCARD, Some(params), Duration::from_secs(15))
-            .await
+        timeout: Duration,
+    ) -> Result<DiscardSessionResult, PluginClientError> {
+        self.call_with_retry(plugin, pcp_method::DISCARD, Some(params), timeout).await
     }
 
     pub async fn steer(

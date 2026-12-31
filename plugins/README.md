@@ -1,6 +1,6 @@
 # Plugins
 
-Last updated: 2026-12-29
+Last updated: 2027-01-01
 
 One folder per agent program that Omni can drive. Each is a small Rust program that Omni starts, built with `crates/omni-plugin-sdk`. People get them from the plugin store with `omni add <id>`: Omni itself comes without any.
 
@@ -19,6 +19,21 @@ One folder per agent program that Omni can drive. Each is a small Rust program t
 2. Omni starts `omni-plugin-<id>` and asks for health, sign-in steps, models and limits (`src/main.rs`).
 3. For a session, Omni calls `prepare_spawn`. The plugin writes the settings for that account and returns the command to start.
 4. Omni starts it and speaks the Agent Client Protocol with it. Where a program does not speak it, the plugin translates in between.
+5. When no session uses a conversation any more, Omni calls `session/discard`, and then deletes what is left of the files that `[storage]` names.
+
+### `[storage]` in `plugin.toml`
+
+It says where the program keeps its files, from the account folder on. `*` is any part of one name, and `{id}` is the program's own session ID.
+
+| Line | Files | What Omni does |
+| --- | --- | --- |
+| `conversations` | One conversation | Deletes it when no session uses it |
+| `attachments` | What belongs to one, such as saved tool results | Deletes it once the history no longer points to it |
+| `logs` | Running logs | Limits their age and size |
+| `leftovers` | Files that are only needed while the program runs | Deletes them after 3 days |
+| `databases` | SQLite files with a table of log lines | Deletes old log lines and gives the space back |
+
+A plugin without `[storage]` works as before. Omni then deletes only through `session/discard`.
 
 Special parts: `codex/src/runtime.rs` unpacks and updates Codex, `codex/src/tools.rs` translates its tools, and `antigravity/src/login.rs` drives Google's sign-in screen in a hidden terminal.
 
@@ -37,7 +52,7 @@ The tests need no account. Real sign-in and real answers have to be tried by han
 
 ## Where data is kept
 
-Everything for an account is in `OMNI_HOME/accounts/<account>/`. The unpacked Codex is shared, in `~/.cache/silicon-omni/codex/`.
+Everything for an account is in `OMNI_HOME/accounts/<account>/`. The unpacked Codex is shared, in `~/.cache/silicon-omni/codex/`. Every program that runs a version of it holds a lock on its `in-use` file, so that it is not deleted.
 
 ## Things that surprise people
 
