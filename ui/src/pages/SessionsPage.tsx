@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
+  Archive,
   Brain,
   Check,
   ChevronDown,
@@ -87,6 +88,7 @@ interface SessionsPageProps {
     }
   ) => Promise<void>;
   onForkSession: (sessionId: string) => Promise<void>;
+  onArchiveSession: (sessionId: string, archive: boolean) => Promise<void>;
   onDeleteSession: (sessionId: string) => Promise<void>;
   onSendPrompt: (sessionId: string, text: string) => void;
   onCancel: (sessionId: string) => void;
@@ -929,6 +931,7 @@ export function SessionsPage({
   onCreateSession,
   onApplyConfig,
   onForkSession,
+  onArchiveSession,
   onDeleteSession,
   onSendPrompt,
   onCancel,
@@ -966,6 +969,7 @@ export function SessionsPage({
   const [forking, setForking] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [archiving, setArchiving] = useState(false);
   const [ctrlSessionId, setCtrlSessionId] = useState("");
   const [ctrlTitle, setCtrlTitle] = useState("");
   const [ctrlFallbacks, setCtrlFallbacks] = useState("");
@@ -1219,6 +1223,7 @@ export function SessionsPage({
   );
 
   const busy = Boolean(detail?.busy || liveStream.active);
+  const archived = sessions.some((s) => s.sessionId === selectedSessionId && s.storage?.archivedAt);
   const resolvedDisplayCwd =
     detail?.meta.cwd === "." && defaultCwd ? defaultCwd : detail?.meta.cwd || "";
 
@@ -1281,7 +1286,7 @@ export function SessionsPage({
                       {s.title || (s.sessionId.startsWith("sess_") ? s.sessionId.slice(0, 16) : s.sessionId)}
                     </span>
                     <Badge tone={s.busy ? "warning" : "neutral"} size="sm">
-                      {s.busy ? "Running" : `${s.turnCount}t`}
+                      {s.busy ? "Running" : s.storage?.archivedAt ? "Archived" : `${s.turnCount}t`}
                     </Badge>
                   </div>
                   <div className="chatSessionTarget" title={target}>
@@ -1816,8 +1821,24 @@ export function SessionsPage({
                 </div>
               </details>
 
-              <div className="dialogActions" style={{ justifyContent: "space-between" }}>
-                <div>
+              <div className="dialogActions" style={{ justifyContent: "space-between", flexWrap: "wrap" }}>
+                <div style={{ display: "flex", gap: 8 }}>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    loading={archiving}
+                    disabled={busy}
+                    onClick={() => {
+                      setArchiving(true);
+                      void onArchiveSession(detail.meta.sessionId, !archived)
+                        .then(() => setSettingsOpen(false))
+                        .finally(() => setArchiving(false));
+                    }}
+                  >
+                    <Archive size={13} strokeWidth={2} />
+                    {archived ? "Unarchive" : "Archive"}
+                  </Button>
                   {confirmDelete ? (
                     <Button
                       type="button"
@@ -1835,7 +1856,7 @@ export function SessionsPage({
                       }}
                     >
                       <Trash2 size={13} strokeWidth={2} />
-                      Confirm Delete
+                      Confirm
                     </Button>
                   ) : (
                     <Button
@@ -1845,7 +1866,7 @@ export function SessionsPage({
                       onClick={() => setConfirmDelete(true)}
                     >
                       <Trash2 size={13} strokeWidth={2} />
-                      Delete Session
+                      Delete
                     </Button>
                   )}
                 </div>

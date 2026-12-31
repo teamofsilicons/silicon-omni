@@ -125,8 +125,11 @@ pub trait PluginHandler: Send + Sync {
         })
     }
 
-    /// Delete a native session that never finished a turn. Omni has everything in it, so without
-    /// this every failed try leaves another copy of the history behind.
+    /// Delete a native session that Omni does not use any more, and those in `also`. Omni has
+    /// everything in it, so without this every one stays on the disk for good. The answer is a
+    /// `DiscardSessionResult`: put every ID that is gone in `all`, and take 10 seconds at most. Omni
+    /// asks for the rest again. If `[storage]` in `plugin.toml` names the files of a conversation,
+    /// Omni deletes those that are still there, so many plugins do not need this.
     async fn discard_session(&self, _params: DiscardSessionParams) -> Result<Value, RpcError> {
         Err(RpcError::method_not_found(pcp_method::DISCARD))
     }

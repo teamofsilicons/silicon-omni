@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 use chrono::{DateTime, Utc};
 use futures::future::join_all;
 use omni_protocol::{
-    AccountAuthReport, AccountLimitsReport, AccountRecord, AuthLogoutParams, AuthMethodDescriptor,
-    AuthStartParams, AuthStep, AuthSubmitParams, CanonicalModelInfo, CategoriesSyncReport,
+    AccountAuthReport, AccountBinding, AccountLimitsReport, AccountRecord, AuthLogoutParams,
+    AuthMethodDescriptor, AuthStartParams, AuthStep, AuthSubmitParams, CanonicalModelInfo, CategoriesSyncReport,
     ConfigOptionChoice, CustomModelHint, DeliveryMode, Event, InstalledPluginView,
     MeterState, ModelDescriptor, ModelTarget, PermissionMode, PlanTier, PluginActionDescriptor,
     QuotaKind, RouteResolution, RoutingConfig, RunActionParams, RunActionResult,
@@ -26,6 +26,7 @@ use crate::registry::{LoadedPlugin, Registry};
 use crate::routing::{
     RoutingStore, classify_model_descriptor, detect_plan_tier, resolve_route_from,
 };
+use crate::storage::copies::Copies;
 use crate::store::{NewSession, SessionStore};
 use crate::trace::TraceStore;
 
@@ -215,6 +216,8 @@ pub struct OmniEngine {
     sleeping_since: std::sync::Mutex<Option<String>>,
     last_plugin_ping: std::sync::Mutex<Option<String>>,
     conductors: Mutex<HashMap<String, Arc<SessionConductor>>>,
+    /// What the clean-up knows from its last round. Held during a round.
+    pub(crate) storage_memory: Mutex<crate::storage::janitor::Memory>,
     plugins_cache: std::sync::Mutex<HashMap<String, CachedPluginEntry>>,
     models_cache: std::sync::Mutex<HashMap<String, CachedModelsEntry>>,
     models_fetch_lock: Mutex<()>,
@@ -289,6 +292,7 @@ impl OmniEngine {
             sleeping_since: std::sync::Mutex::new(None),
             last_plugin_ping: std::sync::Mutex::new(None),
             conductors: Mutex::new(HashMap::new()),
+            storage_memory: Mutex::default(),
             plugins_cache: std::sync::Mutex::new(HashMap::new()),
             models_cache: std::sync::Mutex::new(persisted_models),
             models_fetch_lock: Mutex::new(()),
@@ -1984,20 +1988,71 @@ impl OmniEngine {
         Ok(conductor)
     }
 
-    /// Delete a session cleanly: cancel/shutdown any warm harnesses, remove conductor, delete files.
-    pub async fn delete_session(&self, session_id: &str) -> Result<(), String> {
+    /// Delete a session everywhere: its history, its pictures, its words in the request history, and
+    /// every conversation that providers have of it. With `wait`, returns those that a provider still
+    /// has. The clean-up tries them again.
+    pub async fn delete_session(&self, session_id: &str, wait: bool) -> Result<Vec<Value>, String> {
+        let copies = self.delete_history(session_id).await?;
+        // First on the list, so that a later round finds them if Omni stops now.
+        self.let_go_of(&copies).await;
+        if wait {
+            return Ok(self.delete_copies(copies).await);
+        }
+        if let Some(engine) = self.self_weak.get().and_then(Weak::upgrade) {
+            tokio::spawn(async move { engine.delete_copies(copies).await });
+        }
+        Ok(vec![])
+    }
+
+    /// Delete what Omni itself has of a session. Returns what providers still have of it.
+    pub(crate) async fn delete_history(&self, session_id: &str) -> Result<Copies, String> {
         let existing = self.conductors.lock().await.remove(session_id);
         if let Some(conductor) = existing {
             conductor.cancel().await;
             conductor.shutdown().await;
         }
+        // Its log says which ones there are, so look before it goes.
+        let copies = self.copies_of(session_id).await?;
         self.store
             .delete_session(session_id)
             .map_err(|e| e.to_string())?;
         self.traces.forget_session(session_id);
         self.notify_state("sessions");
         tracing::info!(session_id, "deleted omni session");
-        Ok(())
+        Ok(copies)
+    }
+
+    pub(crate) async fn open_sessions(&self) -> Vec<Arc<SessionConductor>> {
+        self.conductors.lock().await.values().cloned().collect()
+    }
+
+    pub(crate) async fn conductor_of(&self, session_id: &str) -> Option<Arc<SessionConductor>> {
+        self.conductors.lock().await.get(session_id).cloned()
+    }
+
+    /// Let go of the provider conversations of a session that were not used since `before`.
+    pub(crate) async fn drop_idle_bindings(
+        &self,
+        session_id: &str,
+        before: i64,
+    ) -> Result<Vec<AccountBinding>, String> {
+        // Held, so that nobody opens the session while its file changes.
+        let open = self.conductors.lock().await;
+        if let Some(conductor) = open.get(session_id).cloned() {
+            drop(open);
+            return conductor.drop_idle_copies(before).await;
+        }
+        // Another process may have it open, and stops the provider's program a while after a turn.
+        let before = before.min(chrono::Utc::now().timestamp_millis() - 3_600_000);
+        let mut meta = self.store.load_meta(session_id).map_err(|e| e.to_string())?;
+        let dropped = crate::conductor::idle_bindings(&meta, before, |_| false);
+        for binding in &dropped {
+            meta.bindings.remove(&binding.account_id);
+        }
+        if !dropped.is_empty() {
+            self.store.save_meta(&meta).map_err(|e| e.to_string())?;
+        }
+        Ok(dropped)
     }
 
     /// Atomically rename an Omni session ID while keeping all canonical history,
@@ -2031,6 +2086,7 @@ impl OmniEngine {
         };
 
         self.traces.rename_session(old_id, &updated.session_id);
+        self.store.copies.rename_session(old_id, &updated.session_id);
         self.notify_state("sessions");
         tracing::info!(old_id, new_id = %updated.session_id, "renamed omni session ID");
         Ok(updated)

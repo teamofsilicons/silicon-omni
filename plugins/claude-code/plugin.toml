@@ -1,6 +1,6 @@
 id = "claude-code"
 name = "Claude Code"
-version = "2.5.0"
+version = "2.6.0"
 protocol_version = 1
 entrypoint = "./omni-plugin-claude-code"
 description = "Drives Claude Code over ACP (native claude-agent-acp or built-in stream-json ACP bridge) with multi-account CLAUDE_CONFIG_DIR isolation, OAuth & API key auth, 5h/7d usage limits, and native JSONL session seeding."
@@ -18,3 +18,10 @@ limits = true
 [harness]
 binary = "claude"
 install_hint = "Install Claude Code (`claude`) and optionally `@zed-industries/claude-agent-acp`."
+
+# What this harness writes in an account folder, so that Omni can keep it small.
+[storage]
+conversations = ["projects/*/{id}.jsonl"]
+attachments = ["projects/*/{id}", "session-env/{id}", "file-history/{id}"]
+logs = ["telemetry/*", "debug/*"]
+leftovers = ["sessions/*", "shell-snapshots/*", "backups/*", "prompts/*"]

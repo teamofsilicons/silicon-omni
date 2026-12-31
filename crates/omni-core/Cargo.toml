@@ -32,5 +32,6 @@ toml.workspace = true
 tracing.workspace = true
 uuid.workspace = true
 flate2 = "1"
+zstd = { version = "0.13", default-features = false }
 tar = { version = "0.4", default-features = false }
 tempfile.workspace = true

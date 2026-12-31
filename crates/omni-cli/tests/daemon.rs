@@ -203,3 +203,46 @@ async fn the_daemon_refuses_websites_and_serves_the_command_line() {
     let (_daemon, second_key) = start(home.path(), port).await;
     assert_ne!(first_key, second_key, "every start makes a new key");
 }
+
+/// `omni` with these arguments, and what it prints.
+fn says(home: &Path, args: &[&str]) -> String {
+    let output = omni(home).args(args).output().unwrap();
+    assert!(output.status.success(), "{args:?}: {}", String::from_utf8_lossy(&output.stderr));
+    String::from_utf8(output.stdout).unwrap()
+}
+
+#[test]
+fn storage_commands_work_with_and_without_the_daemon() {
+    let mut lab = Lab::new();
+    let new = json!({ "cwd": lab.home.path(), "mcpServers": [], "_meta": { "omni": { "model": "m/mock-smart" } } });
+    let ids: Vec<String> = (0..2)
+        .map(|_| {
+            let id = lab.call("session/new", new.clone())["sessionId"].as_str().unwrap().to_owned();
+            lab.call("session/prompt", json!({ "sessionId": id, "prompt": [{ "type": "text", "text": "hello" }] }));
+            id
+        })
+        .collect();
+    let home = lab.home.path().to_owned();
+    let chats = || std::fs::read_dir(home.join("accounts/m/sessions")).unwrap().count();
+    assert_eq!(chats(), 2);
+    assert!(says(&home, &["storage"]).contains("Profile: agent"));
+    assert!(says(&home, &["session", "archive", &ids[0]]).contains("Archived session"));
+    assert_eq!(chats(), 1);
+    let listed = lab.call("_omni/sessions/list", json!({}));
+    let archived = listed.as_array().unwrap().iter().find(|s| s["sessionId"] == ids[0].as_str()).unwrap();
+    assert!(archived["storage"]["archivedAt"].is_string(), "the running Omni knows it: {archived}");
+    let round: Value = serde_json::from_str(&says(&home, &["storage", "apply", "--dry-run", "--json"])).unwrap();
+    assert_eq!((&round["dryRun"], &round["problems"]), (&json!(true), &json!([])));
+
+    drop(lab.daemon);
+    assert!(says(&home, &["storage", "unpack"]).contains("Unpacked sessions: 1."));
+    assert!(says(&home, &["session", "unarchive", &ids[0]]).contains("no longer archived"));
+    assert_eq!(says(&home, &["session", "delete", &ids[1]]), format!("Deleted session `{}`\n", ids[1]));
+    assert_eq!(chats(), 0);
+    assert!(says(&home, &["storage", "use", "editor"]).contains("now uses `editor`"));
+    let profiles = says(&home, &["storage", "profiles"]);
+    assert!(profiles.contains("editor  (in use)") && profiles.contains("4 GB where `complete` needs 100 GB"));
+    assert!(says(&home, &["storage", "apply"]).starts_with("Freed "));
+    let wrong = omni(&home).args(["storage", "use", "tiny"]).output().unwrap();
+    assert!(!wrong.status.success() && String::from_utf8_lossy(&wrong.stderr).contains("unknown storage profile"));
+}

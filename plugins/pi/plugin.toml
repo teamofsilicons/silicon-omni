@@ -1,6 +1,6 @@
 id = "pi"
 name = "Pi Coding Agent"
-version = "2.5.0"
+version = "2.6.0"
 protocol_version = 1
 entrypoint = "./omni-plugin-pi"
 description = "Lightweight bare-bones general-purpose harness over `pi --mode rpc` (<1k token core, isolated PI_CODING_AGENT_DIR, file-backed system prompt overwrite, Ollama, OpenRouter, custom OpenAI-compatible endpoints, and direct API keys)."
@@ -18,3 +18,8 @@ limits = true
 [harness]
 binary = "pi"
 install_hint = "Install Pi Coding Agent (`npm i -g @earendil-works/pi-coding-agent` or ensure `pi` is on PATH / ~/bin/pi)."
+
+# What this harness writes in an account folder, so that Omni can keep it small.
+[storage]
+conversations = ["sessions/*_{id}.jsonl"]
+leftovers = ["prompts/*"]

@@ -1,5 +1,29 @@
 # Changelog
 
+## v2.6.0 — 2027-01-01
+
+**Omni now cleans up after itself, and old data gets smaller with the update.** On a server with 1,095 sessions, three quarters of everything were provider conversations that no session used any more.
+
+1. **Want to keep every detail of your old sessions?** Write `profile = "complete"` into `~/.omni/storage.toml` before you update. With `apply_to_past = false` instead, only new history gets smaller.
+2. Update Omni. It works with the plugins you have. Omni runs as a background service: `omni service restart` is enough. The clean-up starts 30 seconds later.
+3. `omni storage` shows what it freed.
+4. Update your plugins too when their new versions are out, for example `omni add codex`. They write fewer files in the first place.
+
+What changes:
+
+- **Four profiles say what stays.** Where `complete` needs 100 GB after a year, `agent` needs 4 GB, `editor` 12 GB and `ephemeral` 1 GB. `agent` is the default: today stays complete, and after 7 days every prompt and answer stays, with its pictures and one line for the tools of each turn. `editor` is for apps where people scroll back, `ephemeral` for short sessions nobody comes back to, `complete` for audits. `omni storage use <profile>` changes it, and `storage.toml` can change every single value.
+- **Finished subagents and jobs are deleted**, after 7 days with `agent`. Only sessions that an app has marked as `subagent` or `job` count, so none of your old ones.
+- **Provider conversations that no session uses are deleted**, also those from earlier versions. The one in use goes after a quiet day (`agent`), because Omni can give the provider the whole history again. The first answer after such a break takes a little longer.
+- **Sessions can be archived**: `omni session archive <id>`, a button in the dashboard, `_omni/sessions/archive` for apps. An archived session is compressed right away and cut sooner. A new message brings it back.
+- **Deleting a session deletes it everywhere**, at every provider it ever used, and says so if one could not be reached.
+- Logs of Omni and the providers stay 3 days and 50 MB at most. Old versions of Codex go a day after a newer one came, once nothing runs from them.
+- Apps can set `role`, `profile` and `pin` for each session in `_meta.omni.storage`. The TypeScript SDK has methods for all of it.
+- A picture that a Codex tool returns together with text is saved in Omni's history too. This needs version 2.6.0 of the plugin `codex`.
+- Two Omni processes can go on with the same session, such as the daemon and `omni acp --standalone`. Until now they gave the same numbers to different messages.
+- Going back to an older Omni: it shows only the newest part of a compressed session. Run `omni storage unpack` with 2.6.0 first. What was cut stays cut.
+
+Everything about it is in [docs/storage.md](docs/storage.md).
+
 ## v2.5.0 — 2026-12-30
 
 - Pictures you send to Claude Code, Codex or Pi no longer disappear without a word. These three can't take pictures through Omni yet. Now the model is told that you sent one and that it doesn't see it, so it can tell you. The dashboard shows a notice too, and apps get the number in `_meta.omni.picturesNotSent`. OpenCode and Antigravity get pictures as before.

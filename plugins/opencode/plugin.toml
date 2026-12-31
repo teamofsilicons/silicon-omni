@@ -1,6 +1,6 @@
 id = "opencode"
 name = "OpenCode (OpenRouter / API Keys / Ollama)"
-version = "2.5.0"
+version = "2.6.0"
 protocol_version = 1
 entrypoint = "./omni-plugin-opencode"
 description = "Runs OpenCode over native ACP with isolated multi-slot auth for OpenRouter, Anthropic, OpenAI/Codex, Google API keys, and local Ollama models."
@@ -18,3 +18,8 @@ limits = true
 [harness]
 binary = "opencode"
 install_hint = "curl -fsSL https://opencode.ai/install | bash"
+
+# What this harness writes in an account folder, so that Omni can keep it small.
+[storage]
+logs = ["data/opencode/log/*"]
+leftovers = ["config/opencode/prompts/*"]

@@ -1,6 +1,6 @@
 # omni-core
 
-Last updated: 2026-12-29
+Last updated: 2027-01-01
 
 The engine of Omni. It keeps sessions, picks the provider and model for each turn, runs plugins and agent programs, and answers clients. `omni-cli` runs it as a daemon, and `omni-dashboard` shows it.
 
@@ -15,6 +15,8 @@ One prompt, from start to end:
 5. The answer streams to every connected client and is saved as events when the turn ends (`src/store.rs`). Until then, `src/turn_file.rs` saves what there is every three seconds. The next start puts that into the session if Omni was cut off.
 6. If the provider fails, the turn goes on with the next target on the route. If none is left, the client gets one clear error. One message is tried at most 8 times.
 7. A conversation that is too long is nobody's fault, so nothing else is tried. The same target gets it once more, shortened to about 200 KB (`shorten` in `src/transform.rs`): long tool results are cut first, then the oldest part goes, but the first and the latest request stay. If that does not fit either, the turn ends with one plain sentence. A history of more than 5 MB fits no model and is shortened before the first try. The session remembers it (`historyLimit` in its metadata), so other providers get the short form too.
+
+The clean-up runs next to all this, 30 seconds after the start and then every hour (`src/storage/`). `janitor.rs` runs one round. `policy.rs` has the profiles and reads `storage.toml`. `shrink.rs` cuts one session to a level from `levels.rs` and writes the older part compressed (`packed.rs`). `copies.rs` lists and deletes the conversations providers keep, `layout.rs` knows where their files are, and `logs.rs` limits logs. What it does for a user is in [storage](../../docs/storage.md).
 
 Other files: `registry.rs` (installed plugins and accounts), `plugin_store.rs` (calls the plugin store), `trace.rs` (request history for the dashboard), `env.rs` (reads your login shell so agent programs are found), `paths.rs` (where files live).
 
@@ -42,16 +44,18 @@ The first command is needed: `tests/` drives the real mock plugin. No account or
 
 All in `OMNI_HOME`, readable only by its owner:
 
-- `sessions/<id>.jsonl` (the events, only ever added to) and `<id>.meta.json`, with large content in `blobs/`
+- `sessions/<id>.jsonl` (the newest events) and `<id>.meta.json`, with large content in `blobs/`. Older events are in `<id>.jsonl.zst`, compressed and perhaps cut
+- `storage.toml` (the settings, if somebody made any), `storage-state.json` (the last clean-up) and `provider-copies.json` (every conversation opened with a provider and not deleted yet)
 - `accounts.json`, and `accounts/<id>/` with each account's own sign-in
 - `turns/<id>.jsonl`, only while a turn runs longer than three seconds
 - `plugins/<id>/`, `routing.json`, `traces.db`, `limits-cache.json`, `models-cache.json`
 
-`traces.db` is the history of the last 5,000 requests and turns: when, which method, session, account and model, how it ended, tokens, and for a turn the beginning of the message, with known kinds of keys left out. Of a request's parameters it keeps only a fixed list of harmless fields (`KEPT` in `src/trace.rs`). Keys, sign-in codes, pictures, system prompts and the settings of MCP servers are not in it. A new parameter is left out until somebody adds it to the list.
+`traces.db` is the history of the last 5,000 requests and turns, not older than the logs may be (3 days with the profile `agent`): when, which method, session, account and model, how it ended, tokens, and for a turn the beginning of the message, with known kinds of keys left out. Of a request's parameters it keeps only a fixed list of harmless fields (`KEPT` in `src/trace.rs`). Keys, sign-in codes, pictures, system prompts and the settings of MCP servers are not in it. A new parameter is left out until somebody adds it to the list.
 
 ## Things that surprise people
 
-- Omni's saved session is the real one. Provider conversations are copies that can be rebuilt, so a session can move between providers. A copy that never finished a turn is deleted again (`session/discard`).
+- Omni's saved session is the real one. Provider conversations are copies that can be rebuilt, so a session can move between providers. A copy that no session uses any more is deleted (`session/discard`, or its files if the plugin cannot).
+- Read a session only through `SessionStore`. Its history can be in two files, and the older one can have gaps in the event numbers. Whoever writes or replaces one of these files holds the lock on the `.jsonl`.
 - A running session follows its route. Changing a category moves open sessions on their next turn, unless they were set to one exact `account/model`.
 - Plugins and agents get every variable of the daemon and of your login shell, API keys included. Some agents use such a key before your subscription, for example Claude Code with `ANTHROPIC_API_KEY`.
 - Private reasoning is never passed from one provider to another.

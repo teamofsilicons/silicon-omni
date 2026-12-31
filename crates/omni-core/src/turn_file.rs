@@ -43,6 +43,11 @@ pub(crate) struct TurnFile {
     file: File,
 }
 
+/// True while any Omni process on this computer runs a longer turn of this session.
+pub(crate) fn is_running(turns_dir: &Path, session_id: &str) -> bool {
+    File::open(turns_dir.join(format!("{session_id}.jsonl"))).is_ok_and(|file| file.try_lock_shared().is_err())
+}
+
 impl TurnFile {
     pub fn create(dir: &Path, info: &TurnInfo) -> io::Result<Self> {
         ensure_private_dir(dir)?;

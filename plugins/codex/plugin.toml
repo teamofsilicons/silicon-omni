@@ -1,6 +1,6 @@
 id = "codex"
 name = "OpenAI Codex"
-version = "2.5.0"
+version = "2.6.0"
 protocol_version = 1
 assets = ["codex-package.tar.zst", "codex-release.json", "codex.LICENSE", "codex.NOTICE"]
 entrypoint = "./omni-plugin-codex"
@@ -19,3 +19,11 @@ limits = true
 [harness]
 binary = "codex"
 install_hint = "Release packages include Codex. For a custom installation, set OMNI_CODEX_BIN to an absolute path."
+
+# What this harness writes in an account folder, so that Omni can keep it small.
+[storage]
+conversations = ["sessions/*/*/*/rollout-*-{id}.jsonl", "archived_sessions/rollout-*-{id}.jsonl"]
+attachments = ["thread-writer-locks/{id}.lock"]
+logs = ["log/*"]
+leftovers = ["shell_snapshots/*", ".tmp/plugins-clone-*", "prompts/*"]
+databases = ["*.sqlite"]

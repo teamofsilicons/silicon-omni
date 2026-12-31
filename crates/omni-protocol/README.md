@@ -1,6 +1,6 @@
 # omni-protocol
 
-Last updated: 2026-12-27
+Last updated: 2027-01-01
 
 The shared vocabulary of Omni: every message and saved record as a Rust type. Only data, no network, files or async code, so plugins and other programs can use it too. Every other crate here depends on it.
 
@@ -15,6 +15,7 @@ The shared vocabulary of Omni: every message and saved record as a Rust type. On
 | `src/session.rs` | A session's settings, and which provider conversations belong to it |
 | `src/routing.rs` | Model names (`family/name/version/effort`, optionally `/fast`), plan ranking, work categories, replacement rules, and `routing.json` |
 | `src/auth.rs` | The steps of a provider sign-in: a form, a browser redirect, a device code |
+| `src/storage.rs` | What an app can say about storing a session (role, profile, pin), and the levels old history is cut to |
 | `src/limits.rs` | Usage limits and plans, in one form for all providers |
 
 ## Run and test

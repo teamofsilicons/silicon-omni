@@ -1,10 +1,10 @@
 # Releasing Omni
 
-Last updated: 2026-12-29
+Last updated: 2027-01-01
 
 A release has five parts. Each can be done only once per version, so check before you go on to the next.
 
-1. **Version.** Set the same number in `Cargo.toml` (the workspace and its four `omni-*` dependencies), in every `plugins/*/plugin.toml` and in `apps/web/package.json`, and run `cargo check` so that `Cargo.lock` follows. Give `Unreleased` in `CHANGELOG.md` the number and the date. Merge to `staging`, then `staging` to `main`. The merge to `main` puts the website live.
+1. **Version.** Set the same number in `Cargo.toml` (the workspace and its four `omni-*` dependencies), in every `plugins/*/plugin.toml`, in `apps.yaml`, in `package.json` and `package-lock.json` of `apps/web` and `ui`, in `ui/src/acp.ts` and in `apps/web/app/docs/docs.tsx`. Run `cargo check` so that `Cargo.lock` follows, and build the dashboard again ([ui](../ui/README.md)). Give `Unreleased` in `CHANGELOG.md` the number and the date. Merge to `staging`, then `staging` to `main`. The merge to `main` puts the website live.
 2. **GitHub.** Push the tag `v<version>` on `main`. `.github/workflows/release.yml` builds for four systems and makes a draft. Download its files and check them with `scripts/verify-release.py`, then publish the draft. From then on `install.sh` installs this version.
 3. **Plugins.** An owner or admin of the organization runs the checked `publish-plugins.sh`. The commands are in [plugin-store.md](plugin-store.md#release-and-deployment).
 4. **crates.io.** Publish the crates in this order, because each needs the ones before it:

@@ -764,6 +764,22 @@ function DashboardApp() {
               toast({ type: "error", title: e instanceof Error ? e.message : String(e) });
             }
           }}
+          onArchiveSession={async (sessionId, archive) => {
+            const client = clientRef.current;
+            if (!client) return;
+            try {
+              const method = archive ? "_omni/sessions/archive" : "_omni/sessions/unarchive";
+              await client.request(method, { sessionId });
+              toast({
+                type: "success",
+                title: archive ? "Archived. A new message takes it out again." : "Taken out of the archive",
+              });
+              await refreshSessionsAndTraces();
+              await loadSessionDetail(sessionId);
+            } catch (e) {
+              toast({ type: "error", title: e instanceof Error ? e.message : String(e) });
+            }
+          }}
           onDeleteSession={async (sessionId) => {
             const client = clientRef.current;
             if (!client) return;

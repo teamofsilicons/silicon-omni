@@ -946,15 +946,33 @@ impl PluginHandler for ClaudeCodePlugin {
     }
 }
 
-/// Delete the log of one conversation. The folder next to it stays unless it is empty: Claude Code
-/// saves long tool results there, and the history that goes on may point to them.
+/// Delete the logs of these conversations. The folder next to one stays unless it is empty: Claude
+/// Code saves long tool results there, and the history that goes on may point to them.
 fn discard(params: &DiscardSessionParams) -> Result<Value, RpcError> {
-    uuid::Uuid::parse_str(&params.native_session_id)
-        .map_err(|_| RpcError::invalid_params("not a Claude Code session ID"))?;
-    let log = claude_session_path(&params.account_dir, &params.cwd, &params.native_session_id);
-    let removed = fs::remove_file(&log).is_ok();
-    let _ = fs::remove_dir(log.with_extension(""));
-    Ok(json!({ "discarded": removed }))
+    let ids: Vec<_> = std::iter::once(&params.native_session_id).chain(&params.also).collect();
+    for id in &ids {
+        uuid::Uuid::parse_str(id).map_err(|_| RpcError::invalid_params("not a Claude Code session ID"))?;
+    }
+    // Each can have worked in another folder than this one.
+    let own = claude_session_path(&params.account_dir, &params.cwd, "x").with_file_name("");
+    let folders = fs::read_dir(Path::new(&params.account_dir).join("projects"));
+    let mut folders: Vec<_> = folders.into_iter().flatten().flatten().map(|entry| entry.path()).collect();
+    folders.push(own);
+    let (mut gone, mut discarded) = (Vec::new(), false);
+    for id in ids {
+        let logs = folders.iter().map(|folder| folder.join(format!("{id}.jsonl")));
+        let mut left = false;
+        for log in logs.filter(|log| log.exists()) {
+            let removed = fs::remove_file(&log).is_ok();
+            let _ = fs::remove_dir(log.with_extension(""));
+            left |= !removed;
+            discarded |= removed && *id == params.native_session_id;
+        }
+        if !left {
+            gone.push(id);
+        }
+    }
+    Ok(json!({ "discarded": discarded, "all": gone }))
 }
 
 fn parse_minor_money(obj: &Value) -> Option<f64> {
@@ -2360,6 +2378,7 @@ mod tests {
             account_dir: account_dir.clone(),
             cwd: "/work/app".into(),
             native_session_id: id.into(),
+            also: vec![],
         };
         assert_eq!(discard(&params(&gone)).unwrap()["discarded"], true);
         assert!(!path(&gone).exists() && !path(&gone).with_extension("").exists());
@@ -2369,6 +2388,18 @@ mod tests {
         assert_eq!(discard(&params(&kept)).unwrap()["discarded"], true);
         assert!(!path(&kept).exists() && saved.exists());
         assert!(discard(&params("../../../work")).is_err());
+
+        // Many at once, from any folder. One that was never there is gone too.
+        let elsewhere = claude_session_path(&account_dir, "/other", &gone);
+        fs::create_dir_all(elsewhere.parent().unwrap()).unwrap();
+        for log in [&elsewhere, &path(&kept)] {
+            fs::write(log, "{}").unwrap();
+        }
+        let never = uuid::Uuid::new_v4().to_string();
+        let many = DiscardSessionParams { also: vec![gone.clone(), never.clone()], ..params(&kept) };
+        assert_eq!(discard(&many).unwrap(), json!({ "discarded": true, "all": [&kept, &gone, &never] }));
+        assert!(!elsewhere.exists() && !path(&kept).exists());
+        assert!(discard(&DiscardSessionParams { also: vec!["../x".into()], ..params(&kept) }).is_err());
         fs::remove_dir_all(dir).unwrap();
     }
 
