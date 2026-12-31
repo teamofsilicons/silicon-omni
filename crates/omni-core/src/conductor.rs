@@ -10,11 +10,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use omni_protocol::{
-    AccountBinding, AcpContentBlock, AcpSessionUpdate, Block, DeliveryMode, DiscardSessionParams,
-    ErrorKind, Event, EventPayload, MetaKind, ModelTarget, PermissionMode, RouteOptions, RpcError,
-    SeedSessionParams, SeedSessionResult,
-    SessionMeta, SessionPromptResult, SessionUpdateParams, SteerParams, SystemPromptConfig,
-    SystemPromptMode, ToolKind, ToolLocation, ToolStatus, TransformBlocksParams, TurnStopReason,
+    AccountBinding, AcpContentBlock, AcpSessionUpdate, Block, DeliveryMode, ErrorKind, Event,
+    EventPayload, MetaKind, ModelTarget, PermissionMode, RouteOptions, RpcError, SeedSessionParams,
+    SeedSessionResult, SessionMeta, SessionPromptResult, SessionStorage, SessionUpdateParams,
+    SteerParams, SystemPromptConfig, SystemPromptMode, ToolKind, ToolLocation, ToolStatus, TransformBlocksParams, TurnStopReason,
     TurnUsage, acp_block_to_canonical, acp_tool_content_to_blocks, canonical_block_to_acp,
     classify_error,
 };
@@ -26,6 +25,9 @@ use tokio::sync::{Mutex, Notify, RwLock, broadcast, mpsc};
 use crate::acp_client::{AcpClient, AcpClientError, PermissionCallback};
 use crate::plugin_client::PluginClientPool;
 use crate::registry::{LoadedPlugin, Registry};
+use crate::storage::copies::{ProviderCopy, Remover, now};
+use crate::storage::levels::is_tally;
+use crate::storage::policy::millis;
 use crate::store::{SessionStore, StoreError, now_iso};
 use crate::trace::{RequestTrace, TraceStore};
 use crate::transform;
@@ -165,6 +167,24 @@ pub fn resolve_cwd(raw: &str, must_exist: bool) -> Result<String, String> {
         return Err(format!("directory does not exist: {}", resolved.display()));
     }
     Ok(resolved.display().to_string())
+}
+
+/// The provider conversations of a session that were last used before `before`.
+pub(crate) fn idle_bindings(
+    meta: &SessionMeta,
+    before: i64,
+    running: impl Fn(&str) -> bool,
+) -> Vec<AccountBinding> {
+    meta.bindings
+        .values()
+        .filter(|binding| !running(&binding.account_id))
+        .filter(|binding| {
+            // One without a readable time was used when the session was.
+            let used = millis(&binding.updated_at).or_else(|| millis(&meta.updated_at));
+            used.is_some_and(|used| used < before)
+        })
+        .cloned()
+        .collect()
 }
 
 fn normalize_lexical(path: &Path) -> PathBuf {
@@ -445,6 +465,7 @@ impl SessionConductor {
             return Ok(json!({ "warmed": false, "busy": true }));
         }
         let _guard = self.turn_lock.lock().await;
+        self.catch_up().await;
         self.follow_route().await;
         let target = {
             let meta = self.meta.lock().await;
@@ -480,8 +501,41 @@ impl SessionConductor {
         }))
     }
 
+    /// The metadata, for a change that does not belong to a turn.
+    async fn meta_to_change(&self) -> tokio::sync::MutexGuard<'_, SessionMeta> {
+        if self.is_outdated().await
+            && let Ok(_guard) = self.turn_lock.try_lock()
+        {
+            self.catch_up().await;
+        }
+        self.meta.lock().await
+    }
+
+    /// True if another Omni process has gone on with this session, or a turn is just being saved.
+    async fn is_outdated(&self) -> bool {
+        let next_seq = self.meta.lock().await.next_seq;
+        self.store.is_ahead(&self.session_id(), next_seq).unwrap_or(false)
+    }
+
+    /// If another Omni process has gone on with this session, take over what it has saved. Its
+    /// events would be overwritten or written twice otherwise. Only while no turn runs.
+    async fn catch_up(&self) {
+        if !self.is_outdated().await {
+            return;
+        }
+        let id = self.session_id();
+        // These do not know what happened in the other process.
+        for (_, harness) in self.warm.lock().await.drain() {
+            harness.client.shutdown().await;
+        }
+        match self.store.open_session(&id) {
+            Ok(meta) => *self.meta.lock().await = meta,
+            Err(err) => tracing::warn!(session_id = %id, "could not load what another process has saved: {err}"),
+        }
+    }
+
     pub async fn set_title(&self, title: Option<String>) -> Result<SessionMeta, String> {
-        let mut meta = self.meta.lock().await;
+        let mut meta = self.meta_to_change().await;
         meta.title = title.and_then(|t| {
             let trimmed = t.trim();
             (!trimmed.is_empty()).then(|| trimmed.to_owned())
@@ -510,7 +564,7 @@ impl SessionConductor {
                 .map_err(|e| e.to_string())?;
         }
         self.forget_failures(None);
-        let mut meta = self.meta.lock().await;
+        let mut meta = self.meta_to_change().await;
         // The route is resolved again later. Never resurrect a replaced or cleared backup.
         meta.route_chain = meta.active_target.iter().map(ModelTarget::to_spec)
             .chain(selectors).collect();
@@ -533,7 +587,7 @@ impl SessionConductor {
             .get_account(&target.account_id)
             .map_err(|e| e.to_string())?;
         self.forget_failures(None);
-        let mut meta = self.meta.lock().await;
+        let mut meta = self.meta_to_change().await;
         let prev = meta.active_target.clone();
         meta.active_target = Some(target.clone());
         meta.route_chain.clear();
@@ -589,7 +643,7 @@ impl SessionConductor {
                 .map_err(|e| e.to_string())?;
         }
         self.forget_failures(None);
-        let mut meta = self.meta.lock().await;
+        let mut meta = self.meta_to_change().await;
         let (effort, fast_mode) = meta.route_defaults();
         meta.route_options = Some(RouteOptions { effort, fast_mode, ..Default::default() });
         self.move_to(&mut meta, &account.plugin_id, route_chain, target, fallback_targets)?;
@@ -732,7 +786,7 @@ impl SessionConductor {
     }
 
     pub async fn set_effort(&self, effort: Option<String>) -> Result<SessionMeta, String> {
-        let mut meta = self.meta.lock().await;
+        let mut meta = self.meta_to_change().await;
         let options = meta.route_options_mut();
         options.session_effort = effort.clone();
         if effort.is_none() {
@@ -747,7 +801,7 @@ impl SessionConductor {
     }
 
     pub async fn set_fast_mode(&self, fast_mode: bool) -> Result<SessionMeta, String> {
-        let mut meta = self.meta.lock().await;
+        let mut meta = self.meta_to_change().await;
         meta.route_options_mut().session_fast_mode = Some(fast_mode);
         if let Some(target) = meta.active_target.as_mut() {
             target.fast_mode = fast_mode;
@@ -759,7 +813,7 @@ impl SessionConductor {
 
     pub async fn set_permission_mode(&self, mode: PermissionMode) -> Result<SessionMeta, String> {
         let (snapshot, changed) = {
-            let mut meta = self.meta.lock().await;
+            let mut meta = self.meta_to_change().await;
             let changed = meta.permission_mode != mode;
             meta.permission_mode = mode.clone();
             meta.updated_at = now_iso();
@@ -783,7 +837,7 @@ impl SessionConductor {
     }
 
     pub async fn set_delivery_mode(&self, mode: DeliveryMode) -> Result<SessionMeta, String> {
-        let mut meta = self.meta.lock().await;
+        let mut meta = self.meta_to_change().await;
         meta.delivery_mode = mode;
         meta.updated_at = now_iso();
         self.store.save_meta(&meta).map_err(|e| e.to_string())?;
@@ -794,7 +848,7 @@ impl SessionConductor {
         &self,
         prompt: Option<SystemPromptConfig>,
     ) -> Result<SessionMeta, String> {
-        let mut meta = self.meta.lock().await;
+        let mut meta = self.meta_to_change().await;
         meta.system_prompt = prompt;
         meta.updated_at = now_iso();
         self.store.save_meta(&meta).map_err(|e| e.to_string())?;
@@ -808,8 +862,9 @@ impl SessionConductor {
     /// in the new directory while preserving full canonical Omni history.
     pub async fn set_cwd(&self, raw_cwd: String) -> Result<SessionMeta, String> {
         let resolved = resolve_cwd(&raw_cwd, true)?;
+        let old_bindings;
         let (snapshot, ev_opt) = {
-            let mut meta = self.meta.lock().await;
+            let mut meta = self.meta_to_change().await;
             let current_resolved = resolve_cwd(&meta.cwd, false).unwrap_or_else(|_| meta.cwd.clone());
             if meta.cwd == resolved || current_resolved == resolved {
                 if meta.cwd != resolved {
@@ -821,7 +876,7 @@ impl SessionConductor {
             }
             let prev = meta.cwd.clone();
             meta.cwd = resolved.clone();
-            meta.bindings.clear();
+            old_bindings = std::mem::take(&mut meta.bindings);
             meta.updated_at = now_iso();
             let seq = meta.next_seq;
             meta.next_seq += 1;
@@ -850,6 +905,9 @@ impl SessionConductor {
             h.client.shutdown().await;
         }
         drop(warm);
+        for binding in old_bindings.into_values() {
+            self.let_go(binding).await;
+        }
 
         if let Some(ev) = ev_opt {
             let _ = self.tx.send(Arc::new(SessionBroadcast::CanonicalEvent(ev)));
@@ -989,6 +1047,7 @@ impl SessionConductor {
         raw_acp_blocks: Vec<AcpContentBlock>,
         prior_blob_pin: Option<crate::store::BlobPinGuard>,
     ) -> Result<SessionPromptResult, String> {
+        self.catch_up().await;
         self.follow_route().await;
         let (primary_target, fallback_targets, route_chain) = {
             let meta = self.meta.lock().await;
@@ -1015,6 +1074,12 @@ impl SessionConductor {
             let mut meta = self.meta.lock().await;
             if !user_summary.is_empty() && meta.title.is_none() {
                 meta.title = Some(auto_title(&user_summary));
+            }
+            // Whoever goes on with an archived session wants it back.
+            if let Some(mut storage) = meta.storage.take() {
+                storage.archived_at = None;
+                storage.archive_level = None;
+                meta.storage = Some(storage).filter(|storage| !storage.is_default());
             }
             let turn = meta.next_turn;
             meta.next_turn += 1;
@@ -1619,7 +1684,7 @@ impl SessionConductor {
                         self.traces.finish(
                             &trace_id, duration_ms, "failover", Some("error"), None, None, Some(&msg),
                         );
-                        self.meta.lock().await.bindings.remove(&account.id);
+                        let lost = self.meta.lock().await.bindings.remove(&account.id);
                         let event = self.commit_event_for_turn(
                             turn_id,
                             EventPayload::Meta {
@@ -1634,6 +1699,9 @@ impl SessionConductor {
                             false,
                         ).await?;
                         let _ = self.tx.send(Arc::new(SessionBroadcast::CanonicalEvent(event)));
+                        if let Some(binding) = lost {
+                            self.let_go(binding).await;
+                        }
                         route.attempted.remove(&target_key);
                         route.candidates.push_front(target);
                         continue;
@@ -1787,7 +1855,7 @@ impl SessionConductor {
         ).await?;
         // Only now, when Omni has saved everything that happened in it.
         if let Some(binding) = dropped {
-            self.discard_unfinished(binding).await;
+            self.let_go(binding).await;
         }
         for event in events {
             let _ = self.tx.send(Arc::new(SessionBroadcast::CanonicalEvent(event)));
@@ -1838,24 +1906,53 @@ impl SessionConductor {
         }
     }
 
-    /// Have the provider delete its log of a conversation that is no longer used. Only one that
-    /// never finished a turn: Omni has saved what it sent, pictures included, and what came back.
-    /// Only a picture that a Codex tool returned together with text is not saved anywhere else.
-    async fn discard_unfinished(&self, binding: AccountBinding) {
-        if binding.synced_seq > 0 {
-            return;
-        }
-        let Ok(plugin) = self.registry.get_plugin(&binding.plugin_id) else {
-            return;
+    /// Have the provider delete a conversation that this session does not use any more. Omni has
+    /// saved what was sent, pictures included, and what came back. Long tool results that the
+    /// provider keeps next to it stay for a while, because the history may point to them. If it
+    /// fails, the clean-up tries again later.
+    async fn let_go(&self, binding: AccountBinding) {
+        let copy = ProviderCopy::of(&binding, &self.session_id(), &self.meta.lock().await.cwd);
+        self.store.copies.let_go(&binding.account_id, &binding.native_session_id, copy.clone(), now());
+        let remover = Remover {
+            registry: self.registry.clone(),
+            plugins: self.plugins.clone(),
+            book: self.store.copies.clone(),
         };
-        let params = DiscardSessionParams {
-            account_dir: self.registry.account_dir(&binding.account_id).display().to_string(),
-            cwd: self.meta.lock().await.cwd.clone(),
-            native_session_id: binding.native_session_id,
+        tokio::spawn(async move {
+            let one = [(binding.native_session_id, copy)].into();
+            remover.remove(&binding.account_id, &one, false).await;
+        });
+    }
+
+    /// Let go of the conversations at providers that nobody has used since `before`, in milliseconds
+    /// since 1970. The next message starts a new one from Omni's history. Not while a turn or a
+    /// provider's process is running. The clean-up deletes them afterwards.
+    pub async fn drop_idle_copies(&self, before: i64) -> Result<Vec<AccountBinding>, String> {
+        let Ok(_guard) = self.turn_lock.try_lock() else {
+            return Ok(vec![]);
         };
-        if let Err(err) = self.plugins.discard_session(&plugin, &params).await {
-            tracing::debug!(plugin = %binding.plugin_id, "could not discard an unused conversation: {err}");
+        self.catch_up().await;
+        let warm = self.warm.lock().await;
+        let mut meta = self.meta.lock().await;
+        let dropped = idle_bindings(&meta, before, |account| warm.contains_key(account));
+        if !dropped.is_empty() {
+            for binding in &dropped {
+                meta.bindings.remove(&binding.account_id);
+            }
+            self.store.save_meta(&meta).map_err(|e| e.to_string())?;
         }
+        Ok(dropped)
+    }
+
+    /// Change what the app has said about storing this session.
+    pub async fn set_storage(
+        &self,
+        change: impl FnOnce(Option<SessionStorage>) -> Option<SessionStorage>,
+    ) -> Result<SessionMeta, String> {
+        let mut meta = self.meta_to_change().await;
+        meta.storage = change(meta.storage.take()).filter(|storage| !storage.is_default());
+        self.store.save_storage(&meta).map_err(|e| e.to_string())?;
+        Ok(meta.clone())
     }
 
     /// Re-run the session's `route_chain` from the start on failure so any higher-priority
@@ -1947,13 +2044,14 @@ impl SessionConductor {
                 .map(|h| h.native_session_id.clone())
         };
         let shortening = history_limit.is_some();
+        let mut stale = None;
         let (cwd, binding, system_prompt, history_limit) = {
             let mut meta = self.meta.lock().await;
             // A conversation that never finished a turn only exists while its process runs.
             if meta.bindings.get(account_id).is_some_and(|b| {
                 b.synced_seq == 0 && running.as_ref() != Some(&b.native_session_id)
             }) {
-                meta.bindings.remove(account_id);
+                stale = meta.bindings.remove(account_id);
             }
             (
                 meta.cwd.clone(),
@@ -1962,6 +2060,10 @@ impl SessionConductor {
                 history_limit.or(meta.history_limit),
             )
         };
+
+        if let Some(binding) = stale {
+            self.let_go(binding).await;
+        }
 
         // Only read events past this account's synced watermark to keep delta seeding O(delta).
         let since_seq = binding.as_ref().map(|b| b.synced_seq + 1);
@@ -2046,6 +2148,7 @@ impl SessionConductor {
                     self.meta.lock().await.bindings.entry(account_id.to_owned()).or_insert_with(|| {
                         new_binding(account_id, &plugin.manifest.id, &native_session_id)
                     });
+                    self.note_copy(account_id, plugin, &native_session_id).await;
                     let ev = self
                         .commit_event(
                             EventPayload::Meta {
@@ -2341,8 +2444,9 @@ impl SessionConductor {
 
         // Prepared for this process, but it could not be resumed.
         if let Some(binding) = unused {
-            self.discard_unfinished(binding).await;
+            self.let_go(binding).await;
         }
+        self.note_copy(account_id, plugin, &native_session_id).await;
 
         // Saves the binding too.
         let ev = self
@@ -2381,6 +2485,17 @@ impl SessionConductor {
         );
 
         Ok((client, native_session_id, spec.system_prompt_applied))
+    }
+
+    /// Remember that the provider has a conversation of this session, until it is deleted there.
+    async fn note_copy(&self, account_id: &str, plugin: &LoadedPlugin, native_id: &str) {
+        let binding = new_binding(account_id, &plugin.manifest.id, native_id);
+        let copy = ProviderCopy::of(&binding, &self.session_id(), &self.meta.lock().await.cwd);
+        let book = self.store.copies.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            book.note(&binding.account_id, &binding.native_session_id, copy);
+        })
+        .await;
     }
 
     async fn commit_event(
@@ -2544,10 +2659,14 @@ impl SessionConductor {
                     out.push(SessionUpdateParams {
                         session_id: sid.clone(),
                         update: AcpSessionUpdate::ToolCall {
+                            status: if is_tally(&call_id) {
+                                ToolStatus::Completed
+                            } else {
+                                ToolStatus::InProgress
+                            },
                             tool_call_id: call_id,
                             title: name,
                             kind,
-                            status: ToolStatus::InProgress,
                             raw_input: input,
                             locations,
                             content: vec![],

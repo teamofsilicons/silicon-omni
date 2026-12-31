@@ -182,9 +182,11 @@ enum CodexAuthSession {
         step: AuthStep,
         completed: Arc<Mutex<Option<Result<(), String>>>>,
         cancel_tx: Mutex<Option<oneshot::Sender<()>>>,
+        _in_use: Option<fs::File>,
     },
     DeviceCode {
         cli: Arc<CliAuthSession>,
+        _in_use: Option<fs::File>,
     },
 }
 
@@ -196,7 +198,7 @@ impl CodexAuthSession {
                     let _ = tx.send(());
                 }
             }
-            Self::DeviceCode { cli } => cli.cancel().await,
+            Self::DeviceCode { cli, .. } => cli.cancel().await,
         }
     }
 }
@@ -429,6 +431,7 @@ impl PluginHandler for CodexPlugin {
             "oauth" => {
                 let bin = runtime::binary().await
                     .ok_or_else(|| RpcError::internal("Codex unavailable. Check OMNI_CODEX_BIN, the bundled runtime or PATH."))?;
+                let (bin, in_use) = runtime::hold(bin);
                 fs::create_dir_all(&params.account_dir)
                     .map_err(|e| RpcError::internal(e.to_string()))?;
 
@@ -602,6 +605,7 @@ impl PluginHandler for CodexPlugin {
                         step: step.clone(),
                         completed,
                         cancel_tx: Mutex::new(Some(cancel_tx)),
+                        _in_use: in_use,
                     }),
                 );
 
@@ -610,6 +614,7 @@ impl PluginHandler for CodexPlugin {
             "device_code" => {
                 let bin = runtime::binary().await
                     .ok_or_else(|| RpcError::internal("Codex unavailable. Check OMNI_CODEX_BIN, the bundled runtime or PATH."))?;
+                let (bin, in_use) = runtime::hold(bin);
                 fs::create_dir_all(&params.account_dir)
                     .map_err(|e| RpcError::internal(e.to_string()))?;
 
@@ -648,7 +653,7 @@ impl PluginHandler for CodexPlugin {
                 self.auth_sessions
                     .lock()
                     .await
-                    .insert(step_id, Arc::new(CodexAuthSession::DeviceCode { cli }));
+                    .insert(step_id, Arc::new(CodexAuthSession::DeviceCode { cli, _in_use: in_use }));
                 Ok(step)
             }
             other => Err(RpcError::invalid_params(format!(
@@ -766,7 +771,7 @@ impl PluginHandler for CodexPlugin {
                         None => Ok(step.clone()),
                     }
                 }
-                CodexAuthSession::DeviceCode { cli } => {
+                CodexAuthSession::DeviceCode { cli, .. } => {
                     if let Some(ex) = cli.exit_outcome().await {
                         self.auth_sessions.lock().await.remove(&params.step_id);
                         if ex.success {
@@ -952,16 +957,25 @@ impl PluginHandler for CodexPlugin {
     }
 
     async fn discard_session(&self, params: DiscardSessionParams) -> Result<Value, RpcError> {
-        let discarded = tokio::time::timeout(Duration::from_secs(10), async {
-            CodexProbe::start(&params.account_dir)
-                .await?
-                .call("thread/delete", &json!({ "threadId": params.native_session_id }))
-                .await
-        });
-        match discarded.await {
-            Ok(Some(_)) => Ok(json!({ "discarded": true })),
-            _ => Err(RpcError::internal("Codex could not delete the thread")),
+        // Omni asks for the rest again if these ten seconds are not enough.
+        let (mut gone, mut discarded) = (Vec::new(), false);
+        let _ = tokio::time::timeout(Duration::from_secs(10), async {
+            let mut probe = CodexProbe::start(&params.account_dir).await?;
+            for id in std::iter::once(&params.native_session_id).chain(&params.also) {
+                match probe.ask("thread/delete", &json!({ "threadId": id })).await? {
+                    Ok(_) => discarded |= *id == params.native_session_id,
+                    Err(err) if err.contains("no rollout found") => {}
+                    Err(_) => continue,
+                }
+                gone.push(id);
+            }
+            Some(())
+        })
+        .await;
+        if gone.is_empty() {
+            return Err(RpcError::internal("Codex could not delete the thread"));
         }
+        Ok(json!({ "discarded": discarded, "all": gone }))
     }
 }
 
@@ -1176,11 +1190,13 @@ struct CodexProbe {
     stdin: ChildStdin,
     lines: tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
     next_id: i64,
+    _in_use: Option<fs::File>,
 }
 
 impl CodexProbe {
     async fn start(account_dir: &str) -> Option<Self> {
-        let mut child = Command::new(runtime::binary().await?)
+        let (bin, in_use) = runtime::hold(runtime::binary().await?);
+        let mut child = Command::new(bin)
             .args(BARE_CODEX_FLAGS)
             .envs(codex_env(account_dir))
             .stdin(std::process::Stdio::piped())
@@ -1194,6 +1210,7 @@ impl CodexProbe {
             lines: BufReader::new(child.stdout.take()?).lines(),
             child,
             next_id: 1,
+            _in_use: in_use,
         };
         let init = json!({"clientInfo": {"name": "omni", "version": env!("CARGO_PKG_VERSION")}});
         probe.call("initialize", &init).await?;
@@ -1206,6 +1223,11 @@ impl CodexProbe {
     }
 
     async fn call(&mut self, method: &str, params: &Value) -> Option<Value> {
+        self.ask(method, params).await?.ok()
+    }
+
+    /// What Codex answers, or its error. `None` if it is gone.
+    async fn ask(&mut self, method: &str, params: &Value) -> Option<Result<Value, String>> {
         let id = self.next_id;
         self.next_id += 1;
         let request = json!({"jsonrpc":"2.0", "id":id, "method":method, "params":params});
@@ -1219,7 +1241,10 @@ impl CodexProbe {
                 && message.get("method").is_none()
                 && message["id"] == id
             {
-                return message.get_mut("result").map(Value::take);
+                return Some(match message.get_mut("result") {
+                    Some(result) => Ok(result.take()),
+                    None => Err(message["error"]["message"].as_str().unwrap_or_default().to_owned()),
+                });
             }
         }
         None
@@ -1245,6 +1270,8 @@ struct AppServerConn {
     turn_done: Arc<Mutex<Option<oneshot::Sender<Result<SessionPromptResult, RpcError>>>>>,
     active_thread: Arc<Mutex<Option<String>>>,
     next_id: AtomicI64,
+    /// Keeps this version of Codex on the disk while it runs.
+    _in_use: Option<fs::File>,
 }
 
 impl AppServerConn {
@@ -1256,6 +1283,7 @@ impl AppServerConn {
         next_client_req_id: Arc<AtomicI64>,
     ) -> Result<Arc<Self>, RpcError> {
         let bin = runtime::binary().await.ok_or_else(|| RpcError::internal("codex binary not found"))?;
+        let (bin, in_use) = runtime::hold(bin);
         let mut child = Command::new(bin)
             .args(BARE_CODEX_FLAGS)
             .current_dir(cwd)
@@ -1518,6 +1546,7 @@ impl AppServerConn {
         });
 
         let conn = Arc::new(Self {
+            _in_use: in_use,
             stdin,
             pending,
             turn_done,

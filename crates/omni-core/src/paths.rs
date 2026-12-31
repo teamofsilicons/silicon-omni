@@ -61,6 +61,11 @@ impl OmniPaths {
         self.sessions_dir().join(format!("{session_id}.jsonl"))
     }
 
+    /// The older part of a session, see `storage::packed`.
+    pub fn session_packed(&self, session_id: &str) -> PathBuf {
+        self.sessions_dir().join(format!("{session_id}.jsonl.zst"))
+    }
+
     pub fn session_meta(&self, session_id: &str) -> PathBuf {
         self.sessions_dir().join(format!("{session_id}.meta.json"))
     }

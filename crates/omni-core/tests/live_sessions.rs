@@ -132,8 +132,15 @@ impl Lab {
         noted.lines().map(|size| size.parse().unwrap()).collect()
     }
 
-    /// How many conversations this account's provider keeps on disk.
-    fn provider_logs(&self, id: &str) -> usize {
+    /// How many conversations this account's provider keeps on disk, once Omni is done deleting.
+    async fn provider_logs(&self, id: &str) -> usize {
+        for _ in 0..500 {
+            let copies = self.engine.store.copies.all().unwrap();
+            if copies.values().flat_map(|c| c.values()).all(|copy| copy.let_go.is_none()) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
         fs::read_dir(self.account_file(id, "sessions")).map_or(0, |dir| dir.count())
     }
 
@@ -483,7 +490,7 @@ async fn a_history_too_long_is_shortened_once_on_the_same_model() {
             assert!(reply.contains(part), "{part} is missing");
         }
         assert!(!reply.contains("answer 1."));
-        assert_eq!(lab.provider_logs("a"), 1, "the failed try leaves no copy behind");
+        assert_eq!(lab.provider_logs("a").await, 1, "the failed try leaves no copy behind");
 
         // The next message goes on from there, and so does another account.
         say(&session, "and on").await.unwrap();
@@ -517,7 +524,7 @@ async fn a_history_too_long_even_when_shortened_stops_and_says_so() {
     let calls = lab.calls("a");
     assert!(calls[0] > 1_000_000 && calls[1..].iter().all(|size| *size < 210_000), "{calls:?}");
     assert!(lab.calls("b").is_empty() && lab.calls("c").is_empty());
-    assert_eq!(lab.provider_logs("a"), 0, "failed tries leave no copies behind");
+    assert_eq!(lab.provider_logs("a").await, 0, "failed tries leave no copies behind");
 
     // It also knows after a restart that this conversation has to be short.
     let id = session.session_id();
@@ -555,10 +562,10 @@ async fn pictures_that_are_too_much_stay_with_omni_and_the_model_is_told() {
     // The very first message fails: the provider's copy goes, the picture stays with Omni.
     let session = lab.session(&["a/mock-smart"], None).await;
     lab.set("a", "mock_window", "1000");
-    let logs = lab.provider_logs("a");
+    let logs = lab.provider_logs("a").await;
     let error = show(&session).await.unwrap_err();
     assert!(error.starts_with("This message is too long"), "{error}");
-    assert_eq!(lab.provider_logs("a"), logs);
+    assert_eq!(lab.provider_logs("a").await, logs);
     assert!(omni_has_it(&session));
 }
 
@@ -631,7 +638,9 @@ async fn a_message_is_never_tried_more_than_eight_times() {
     assert!(error.starts_with("Omni tried this message 8 times and stopped."), "{error}");
     assert!(error.contains("503"), "{error}");
     assert_eq!(lab.errors(&session).len(), 8);
-    assert_eq!(ids.iter().map(|id| lab.provider_logs(id)).sum::<usize>(), 0);
+    for id in &ids {
+        assert_eq!(lab.provider_logs(id).await, 0);
+    }
 }
 
 #[tokio::test]
@@ -646,7 +655,7 @@ async fn a_turn_that_outgrows_the_model_goes_on_once_with_what_it_did() {
     let calls = lab.calls("a");
     assert!(calls.len() == 2 && calls[1] > calls[0], "the second try knows the first: {calls:?}");
     assert!(lab.calls("b").is_empty());
-    assert_eq!(lab.provider_logs("a"), 0);
+    assert_eq!(lab.provider_logs("a").await, 0);
 }
 
 #[tokio::test]
@@ -672,7 +681,7 @@ async fn an_account_without_quota_hands_on_the_short_form() {
         assert_eq!(lab.calls("a").len(), 2);
         let calls = lab.calls("b");
         assert!(calls.len() == 1 && calls[0] < 210_000, "{calls:?}");
-        assert_eq!(lab.provider_logs("a"), 0);
+        assert_eq!(lab.provider_logs("a").await, 0);
     }
 }
 

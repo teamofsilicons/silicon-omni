@@ -62,28 +62,22 @@ pub fn update(item: &Value, completed: bool) -> Option<AcpSessionUpdate> {
         || item["exitCode"].as_i64().is_some_and(|v| v != 0)
         || !item["error"].is_null()
         || item["success"] == false;
-    let mut content = vec![];
-    for text in [
-        item["aggregatedOutput"].as_str(),
-        item["error"]["message"].as_str(),
-    ]
-    .into_iter()
-    .flatten()
-    .chain(
-        item["result"]["content"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|c| c["text"].as_str()),
-    )
-    .filter(|s| !s.is_empty())
-    {
-        content.push(AcpToolCallContent::Content {
-            content: AcpContentBlock::Text {
-                text: text.to_owned(),
-            },
-        });
-    }
+    let text = |text: &str| AcpContentBlock::Text { text: text.to_owned() };
+    let blocks = [item["aggregatedOutput"].as_str(), item["error"]["message"].as_str()]
+        .into_iter()
+        .flatten()
+        .filter(|s| !s.is_empty())
+        .map(text)
+        .chain(item["result"]["content"].as_array().into_iter().flatten().filter_map(|part| {
+            match (part["type"].as_str(), part["data"].as_str(), part["mimeType"].as_str()) {
+                // Without this, only Codex itself would have the picture.
+                (Some("image"), Some(data), Some(mime_type)) => {
+                    Some(AcpContentBlock::Image { mime_type: mime_type.to_owned(), data: data.to_owned() })
+                }
+                _ => part["text"].as_str().filter(|s| !s.is_empty()).map(text),
+            }
+        }));
+    let content: Vec<_> = blocks.map(|content| AcpToolCallContent::Content { content }).collect();
     Some(AcpSessionUpdate::ToolCallUpdate {
         tool_call_id,
         title: Some(title),
@@ -180,6 +174,17 @@ mod tests {
             })
         ));
         assert!(update(&json!({"type":"agentMessage","id":"m"}), true).is_none());
+        let item = json!({"id":"shot","type":"mcpToolCall","result":{"content":[
+            {"type":"text","text":"the page"},
+            {"type":"image","data":"aGk=","mimeType":"image/png"},
+        ]}});
+        let Some(AcpSessionUpdate::ToolCallUpdate { content: Some(content), .. }) = update(&item, true) else {
+            panic!("no result");
+        };
+        assert!(matches!(&content[..], [
+            AcpToolCallContent::Content { content: AcpContentBlock::Text { text } },
+            AcpToolCallContent::Content { content: AcpContentBlock::Image { mime_type, data } },
+        ] if text == "the page" && mime_type == "image/png" && data == "aGk="));
     }
 
     #[test]

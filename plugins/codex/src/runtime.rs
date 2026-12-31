@@ -21,6 +21,8 @@ const MAX_UNPACKED: u64 = 768 << 20;
 const ARCHIVE: &str = "codex-package.tar.zst";
 const ENTRY: &str = "bin/codex";
 const HOST: &str = "bin/codex-code-mode-host";
+/// Locked by everything that runs a version.
+const IN_USE: &str = "in-use";
 
 fn target() -> String {
     let platform = if cfg!(target_os = "macos") {
@@ -259,33 +261,77 @@ async fn install(release: Release, archive: PathBuf, dir: &Path) -> Result<()> {
     // original executable directory and can still start matching helpers.
     #[cfg(unix)]
     {
-        let previous = fs::read_link(&current).ok();
         let link = staged.path().join("next");
         std::os::unix::fs::symlink(staged.path(), &link)?;
         fs::rename(link, &current)?;
-        let active = staged.keep();
-        // Keep one previous version and leave recently used installations intact.
-        for item in fs::read_dir(dir)?.flatten() {
-            let path = item.path();
-            if path != active
-                && Some(&path) != previous.as_ref()
-                && item.file_name().to_string_lossy().starts_with("runtime-")
-                && item.file_type().is_ok_and(|t| t.is_dir())
-                && path.join("codex-package.json").is_file()
-                && item
-                    .metadata()
-                    .and_then(|m| m.modified())
-                    .ok()
-                    .and_then(|t| t.elapsed().ok())
-                    .is_some_and(|age| age > 7 * 24 * HOUR)
-            {
-                let _ = fs::remove_dir_all(path);
-            }
-        }
+        let _active = staged.keep();
         Ok(())
     }
     #[cfg(not(unix))]
     anyhow::bail!("managed Codex packages require macOS or Linux")
+}
+
+/// Use this Codex until the file is dropped: `prune` leaves it alone for as long. The path is the
+/// version itself and not `current`, so that it finds the helpers that belong to it.
+pub fn hold(bin: PathBuf) -> (PathBuf, Option<File>) {
+    for _ in 0..3 {
+        let Ok(real) = bin.canonicalize() else { break };
+        let Some(root) = real.ancestors().nth(2).filter(|root| is_version(root)) else { break };
+        let open = File::options().create(true).append(true).open(root.join(IN_USE));
+        let Ok(file) = open else { break };
+        // If it went in this very moment, `current` is a newer one.
+        if fs2::FileExt::lock_shared(&file).is_ok() && real.is_file() {
+            return (real, Some(file));
+        }
+    }
+    (bin, None)
+}
+
+fn is_version(dir: &Path) -> bool {
+    dir.file_name().is_some_and(|name| name.to_string_lossy().starts_with("runtime-"))
+}
+
+/// Delete the versions that nothing runs from any more, and downloads that were never finished.
+/// Each one takes half a gigabyte. `grace` after the switch to the newer one at the earliest: until
+/// then, something may still run that an older plugin has started, and that holds no lock.
+fn prune(dir: &Path, grace: Duration) {
+    let old = |path: &Path| {
+        fs::symlink_metadata(path)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age > grace)
+    };
+    let Ok(lock) = File::create(dir.join("install.lock")) else { return };
+    let Ok(active) = dir.join("current").canonicalize() else { return };
+    let settled = old(&dir.join("current"));
+    if fs2::FileExt::try_lock_exclusive(&lock).is_err() {
+        return;
+    }
+    for item in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = item.path();
+        let Ok(kind) = item.file_type() else { continue };
+        if kind.is_file() && item.file_name().to_string_lossy().starts_with(".tmp") && old(&path) {
+            let _ = fs::remove_file(path);
+        } else if kind.is_dir() && is_version(&path) && path.file_name() != active.file_name() {
+            let unused = match File::open(path.join(IN_USE)) {
+                Ok(file) => fs2::FileExt::try_lock_exclusive(&file).is_ok(),
+                // Perhaps just being unpacked.
+                Err(_) => old(&path),
+            };
+            if settled && unused {
+                let _ = fs::remove_dir_all(path);
+            }
+        }
+    }
+}
+
+/// The archive is as good as the version unpacked from it. If that ever breaks, Codex is
+/// downloaded again. Only in Omni's own folder: elsewhere it is a package that is being made.
+fn drop_archive(bundle: &Path) {
+    if bundle.join("../../sessions").is_dir() && bundle.join("../../accounts").is_dir() {
+        let _ = fs::remove_file(bundle.join(ARCHIVE));
+    }
 }
 
 async fn update(dir: &Path) -> Result<()> {
@@ -327,20 +373,29 @@ async fn managed(bundle: &Path, dir: PathBuf) -> Result<PathBuf> {
     fs::create_dir_all(&dir)?;
     let active = dir.join("current");
     let current = package_version(&active).await;
-    if current.as_ref().is_none_or(|v| *v < release.version) {
-        if let Err(err) = install(release, bundle.join(ARCHIVE), &dir).await {
-            if current.is_none() {
-                return Err(err);
-            }
-            eprintln!("Keeping existing Codex: {err}");
-        }
+    let installed = if current.as_ref().is_some_and(|v| *v >= release.version) {
+        Ok(())
+    } else if bundle.join(ARCHIVE).is_file() {
+        install(release, bundle.join(ARCHIVE), &dir).await
+    } else {
+        let archive = release.download(&client()?, &dir).await?;
+        install(release, archive.path().to_owned(), &dir).await
+    };
+    match installed {
+        Ok(()) => drop_archive(bundle),
+        Err(err) if current.is_none() => return Err(err),
+        Err(err) => eprintln!("Keeping existing Codex: {err}"),
     }
+    let tidy = dir.clone();
+    tokio::task::spawn_blocking(move || prune(&tidy, 24 * HOUR));
     if std::env::var("OMNI_CODEX_AUTO_UPDATE").as_deref() != Ok("0") {
         tokio::spawn(async move {
             loop {
                 if let Err(error) = update(&dir).await {
                     eprintln!("Codex update deferred: {error}");
                 }
+                let tidy = dir.clone();
+                let _ = tokio::task::spawn_blocking(move || prune(&tidy, 24 * HOUR)).await;
                 tokio::time::sleep(HOUR).await;
             }
         });
@@ -475,7 +530,28 @@ mod tests {
             .unwrap();
         assert_eq!(package_version(&active).await, Some(Version::new(0, 1, 2)));
         fs::remove_file(active.join(HOST)).unwrap();
-        install(stage(2, 2, ok), archive, dir).await.unwrap();
+        install(stage(2, 2, ok), archive.clone(), dir).await.unwrap();
         assert_eq!(package_version(&active).await, Some(Version::new(0, 1, 2)));
+
+        // A version goes once nothing runs from it.
+        let versions = || {
+            let names = fs::read_dir(dir).unwrap().map(|e| e.unwrap().path());
+            names.filter(|path| path.is_dir() && !path.is_symlink()).count()
+        };
+        prune(dir, 24 * HOUR);
+        assert_eq!(versions(), 3, "an older plugin may still run what nobody holds");
+        let (bin, held) = hold(active.join(ENTRY));
+        let second = active.canonicalize().unwrap();
+        assert!(held.is_some() && bin.starts_with(&second));
+        install(stage(3, 3, ok), archive, dir).await.unwrap();
+        prune(dir, Duration::ZERO);
+        assert!(second.exists(), "held");
+        assert_eq!(versions(), 2, "nobody holds the others");
+        drop(held);
+        prune(dir, 24 * HOUR);
+        assert!(second.exists(), "it was replaced only just now");
+        prune(dir, Duration::ZERO);
+        assert!(!second.exists() && active.join(ENTRY).is_file());
+        assert_eq!(hold("/usr/bin/true".into()).1.map(drop), None);
     }
 }

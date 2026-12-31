@@ -17,6 +17,7 @@ use tokio::net::{UnixListener, UnixStream};
 
 mod init;
 mod silicon_accounts;
+mod storage;
 
 #[derive(Parser)]
 #[command(
@@ -154,6 +155,14 @@ enum Commands {
     Session {
         #[command(subcommand)]
         action: SessionCmd,
+    },
+    /// Show what Omni keeps on this disk, and choose how much of old sessions stays
+    #[command(args_conflicts_with_subcommands = true)]
+    Storage {
+        #[command(subcommand)]
+        action: Option<storage::StorageCmd>,
+        #[arg(long)]
+        json: bool,
     },
     /// Run the standalone local web dashboard (talks to Omni purely over ACP)
     Dashboard {
@@ -397,7 +406,17 @@ enum SessionCmd {
         #[arg(long)]
         title: Option<String>,
     },
+    /// Delete a session, and every conversation that providers have of it
     Delete { session_id: String },
+    /// Mark a session as archived: it shrinks now, and a new message takes it out again
+    Archive {
+        session_id: String,
+        /// Shrink at least this far right away: packed, trimmed, steps, talk, summary or deleted
+        #[arg(long)]
+        level: Option<String>,
+    },
+    /// Take a session out of the archive
+    Unarchive { session_id: String },
     Fork {
         session_id: String,
         #[arg(long)]
@@ -976,6 +995,18 @@ Fallback order ({}):", res.candidates.len());
             Ok(())
         }
 
+        Commands::Storage { action, json } => storage::run(&paths, action, json).await,
+
+        Commands::Session { action: SessionCmd::Delete { session_id } } => {
+            storage::delete(&paths, &session_id).await
+        }
+        Commands::Session { action: SessionCmd::Archive { session_id, level } } => {
+            storage::archive(&paths, &session_id, level).await
+        }
+        Commands::Session { action: SessionCmd::Unarchive { session_id } } => {
+            storage::unarchive(&paths, &session_id).await
+        }
+
         Commands::Session { action } => {
             let engine = OmniEngine::open(paths)?;
             match action {
@@ -1037,12 +1068,8 @@ Fallback order ({}):", res.candidates.len());
                         meta.bindings.len()
                     );
                 }
-                SessionCmd::Delete { session_id } => {
-                    engine
-                        .delete_session(&session_id)
-                        .await
-                        .map_err(anyhow::Error::msg)?;
-                    println!("Deleted session `{session_id}`");
+                SessionCmd::Delete { .. } | SessionCmd::Archive { .. } | SessionCmd::Unarchive { .. } => {
+                    unreachable!("handled above")
                 }
                 SessionCmd::Fork {
                     session_id,
@@ -1209,6 +1236,7 @@ async fn run_daemon(
         "omni ACP unix socket listening"
     );
 
+    engine.start_cleaning();
     let accept_engine = Arc::clone(&engine);
     let unix_task = tokio::spawn(async move {
         loop {

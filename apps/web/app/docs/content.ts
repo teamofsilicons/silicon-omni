@@ -409,7 +409,7 @@ console.log(syncReport.revision, syncReport.results)`,
     number: "11",
     title: "ACP reference",
     summary:
-      "Standard JSON-RPC 2.0 ACP methods plus _omni/routing/* extensions for dashboards, CLIs, and SDKs.",
+      "Standard JSON-RPC 2.0 ACP methods plus _omni/* extensions for dashboards, CLIs, and SDKs.",
     blocks: [
       {
         type: "table",
@@ -424,6 +424,21 @@ console.log(syncReport.revision, syncReport.results)`,
             "session/prompt",
             "Send a turn with automatic restart-from-start failover across the session's route chain.",
             "`sessionId`, `prompt` content blocks.",
+          ],
+          [
+            "_omni/sessions/archive",
+            "Compress a session now and delete the copies providers keep of it. `_omni/sessions/unarchive` takes it out again.",
+            "`{ sessionId: string, level?: string }`",
+          ],
+          [
+            "_omni/sessions/delete",
+            "Delete a session. With `everywhere`, wait for the providers and list what one still has.",
+            "`{ sessionId: string, everywhere?: boolean }`",
+          ],
+          [
+            "_omni/storage/get",
+            "Sizes, settings, the profiles with their descriptions and the last clean-up. `_omni/storage/set` and `_omni/storage/apply` change and run it.",
+            "`{}`",
           ],
           [
             "_omni/routing/get",
@@ -510,6 +525,70 @@ omni route tier <account-id> 20x
 omni auth methods claude-code
 omni auth login claude-work
 omni auth status claude-work`,
+      },
+    ],
+  },
+  {
+    id: "storage",
+    number: "13",
+    title: "Storage and archive",
+    summary:
+      "Omni makes old history smaller by itself. Choose a profile, archive what is done and delete a session at every provider.",
+    blocks: [
+      {
+        type: "p",
+        text: "Agents write a lot: tool results, retries and logs. Omni cleans up 30 seconds after it starts and then every hour. A profile decides what stays. The sizes show what each one needs after a year where `complete` needs 100 GB. They come from 26 days of a real server.",
+      },
+      {
+        type: "table",
+        headers: ["Profile", "Made for", "What stays", "Size"],
+        rows: [
+          [
+            "agent (default)",
+            "Agents that work on their own and keep long conversations.",
+            "Today stays complete. After 7 days, every prompt and answer and one line per turn. Finished subagents and jobs are deleted after 7 days.",
+            "4\u00a0GB",
+          ],
+          [
+            "editor",
+            "Apps where a person works in the session and scrolls back.",
+            "Everything for 2 weeks. After that, long tool output keeps its start and end.",
+            "12\u00a0GB",
+          ],
+          [
+            "ephemeral",
+            "Many short sessions that nobody comes back to: a website chat, a bot, a build job.",
+            "After 1 hour, prompts and answers and one line per turn. Deleted after 30 days.",
+            "1\u00a0GB",
+          ],
+          [
+            "complete",
+            "Audits and debugging.",
+            "Everything. Older history is only compressed.",
+            "100\u00a0GB",
+          ],
+        ],
+      },
+      {
+        type: "code",
+        label: "See and change what Omni keeps",
+        text: `omni storage
+omni storage profiles
+omni storage use editor
+omni storage apply --dry-run
+
+# Compress a session now, or delete it at every provider too
+omni session archive <id>
+omni session delete <id>`,
+      },
+      {
+        type: "p",
+        text: "An app can say what a session is for when it creates it: `_meta.omni.storage` takes `role` (`main`, `subagent` or `job`), `profile` and `pin`. In the TypeScript SDK this is `createSession({ storage })`, next to `archiveSession`, `deleteSession` and `getStorage`.",
+      },
+      {
+        type: "callout",
+        tone: "blue",
+        text: "Every profile also deletes provider conversations that no session uses and logs that are too old. Omni touches only its own folder. To keep every detail of older sessions, set the profile `complete` in ~/.omni/storage.toml before you update to 2.6.0.",
       },
     ],
   },

@@ -281,6 +281,102 @@ export interface SessionSummary {
   turnCount: number;
   boundAccounts: string[];
   busy: boolean;
+  /** What an app has said about storing this session. Missing if it said nothing. */
+  storage?: SessionStorage;
+}
+
+/** `agent` is the default. `getStorage()` says what each one keeps, whom it is for and how much it saves. */
+export type StorageProfile = "agent" | "editor" | "ephemeral" | "complete";
+
+/** How much is left of an older part of a session. Each level keeps less than the one before. */
+export type StorageLevel = "full" | "packed" | "trimmed" | "steps" | "talk" | "summary" | "deleted";
+
+export interface SessionStorageOptions {
+  /** Another profile for this session only. An empty string goes back to Omni's own. */
+  profile?: StorageProfile | "";
+  /** `subagent` and `job` count as finished once they go quiet, so they shrink sooner than `main`. */
+  role?: "main" | "subagent" | "job";
+  /** Never shrink this session, and keep the provider's copy. */
+  pin?: boolean;
+}
+
+export interface SessionStorage {
+  profile?: StorageProfile;
+  role: "main" | "subagent" | "job";
+  pin?: boolean;
+  archivedAt?: string;
+  archiveLevel?: StorageLevel;
+}
+
+export interface StorageProfileInfo {
+  name: StorageProfile;
+  madeFor: string;
+  whatItDoes: string;
+  default: boolean;
+  /** GB left where `complete` needs 100, after a year of the same work. */
+  gbOf100: number;
+  gbOf100AfterAMonth: number;
+  /** Level to age, such as `{ trimmed: "1d", steps: "3d", talk: "7d" }`. */
+  history: Partial<Record<StorageLevel, string>>;
+  finished: Partial<Record<StorageLevel, string>>;
+  archived: Partial<Record<StorageLevel, string>>;
+  providerCopies: string;
+  logs: { keep: string; maxSize: string };
+}
+
+/** `storage.toml`. Every value is optional and changes the one of the profile. */
+export interface StorageConfig {
+  profile?: StorageProfile;
+  max_total?: string;
+  apply_to_past?: boolean;
+  count_reads?: boolean;
+  history?: Partial<Record<`${Exclude<StorageLevel, "full">}_after`, string>>;
+  finished?: Partial<Record<`${Exclude<StorageLevel, "full">}_after`, string>>;
+  archived?: Partial<Record<`${Exclude<StorageLevel, "full">}_after`, string>>;
+  provider_copies?: { keep?: string };
+  logs?: { keep?: string; max_size?: string };
+}
+
+export interface StorageFreed {
+  count: number;
+  bytes: number;
+}
+
+export interface StorageRound {
+  at: string;
+  dryRun: boolean;
+  profile: string;
+  durationMs: number;
+  sessions: StorageFreed;
+  deletedSessions: StorageFreed;
+  pictures: StorageFreed;
+  providerCopies: StorageFreed;
+  logs: StorageFreed;
+  freedBytes: number;
+  problems: string[];
+}
+
+export interface StorageReport {
+  profile: StorageProfile;
+  config: StorageConfig;
+  configPath: string;
+  /** What is wrong with `storage.toml`. Omni cuts nothing until it is fixed. */
+  problem: string | null;
+  profiles: StorageProfileInfo[];
+  usage: {
+    sessions: StorageFreed & { packedBytes: number };
+    pictures: { bytes: number };
+    providerCopies: StorageFreed & { inUseCount: number; inUseBytes: number };
+    logs: { bytes: number };
+    providerSettings: { bytes: number };
+    programs: { bytes: number };
+    olderVersions: StorageFreed;
+    total: { bytes: number };
+  };
+  freedSoFar: number;
+  lastCheck: string;
+  /** The last clean-up that freed anything or had a problem. */
+  lastRound: StorageRound | null;
 }
 
 export interface TurnUsage {
@@ -372,6 +468,8 @@ export interface CreateSessionOptions {
   deliveryMode?: DeliveryMode;
   systemPrompt?: string | { mode?: SystemPromptMode; text: string };
   mcpServers?: unknown[];
+  /** How long this session keeps its details. */
+  storage?: SessionStorageOptions;
 }
 
 export interface ForkSessionOptions {
@@ -1272,6 +1370,7 @@ export class OmniClient {
           ...(opts.fallbackTargets?.length ? { fallbackTargets: opts.fallbackTargets } : {}),
           ...(opts.permissionMode ? { permissionMode: opts.permissionMode } : {}),
           ...(opts.deliveryMode ? { deliveryMode: opts.deliveryMode } : {}),
+          ...(opts.storage ? { storage: opts.storage } : {}),
         },
       },
     };
@@ -1337,8 +1436,58 @@ export class OmniClient {
     });
   }
 
-  deleteSession(sessionId: string): Promise<{ ok: boolean; sessionId: string }> {
-    return this.request("_omni/sessions/delete", { sessionId });
+  /**
+   * Delete a session, and every conversation that providers have of it. With `everywhere`, wait for
+   * the providers: `notDeleted` lists what one of them still has. Omni tries those again.
+   */
+  deleteSession(
+    sessionId: string,
+    opts: { everywhere?: boolean } = {}
+  ): Promise<{
+    ok: boolean;
+    sessionId: string;
+    notDeleted?: Array<{ accountId: string; pluginId: string; nativeSessionId: string }>;
+  }> {
+    return this.request("_omni/sessions/delete", { sessionId, ...opts });
+  }
+
+  /**
+   * Mark a session as archived. The provider's copy goes and its history is packed at once, then its
+   * profile decides. `level` shrinks it at least that far now. A new prompt takes it out again.
+   */
+  archiveSession(
+    sessionId: string,
+    opts: { level?: StorageLevel } = {}
+  ): Promise<{ ok: boolean; sessionId: string; storage?: SessionStorage; freedBytes: number; deleted?: boolean }> {
+    return this.request("_omni/sessions/archive", { sessionId, ...opts });
+  }
+
+  /** Take a session out of the archive. What was cut from it stays cut. */
+  unarchiveSession(sessionId: string): Promise<{ ok: boolean; sessionId: string; storage?: SessionStorage }> {
+    return this.request("_omni/sessions/unarchive", { sessionId });
+  }
+
+  /** Change how long a session keeps its details. What is left out stays as it is. */
+  setSessionStorage(
+    sessionId: string,
+    storage: SessionStorageOptions
+  ): Promise<{ ok: boolean; sessionId: string; storage: SessionStorage }> {
+    return this.request("_omni/sessions/storage", { sessionId, storage });
+  }
+
+  /** What Omni keeps on this disk, the profiles, the settings, and the last clean-up. */
+  getStorage(): Promise<StorageReport> {
+    return this.request("_omni/storage/get");
+  }
+
+  /** Replace the settings in `storage.toml`. To change one value, start from `getStorage()`. */
+  setStorage(config: StorageConfig): Promise<StorageReport> {
+    return this.request("_omni/storage/set", { config });
+  }
+
+  /** Clean up now instead of within the hour. `dryRun` only says what would be freed. */
+  applyStorage(opts: { dryRun?: boolean; past?: boolean } = {}): Promise<StorageRound> {
+    return this.request("_omni/storage/apply", opts);
   }
 
   setConfigOption(sessionId: string, configId: string, value: string) {

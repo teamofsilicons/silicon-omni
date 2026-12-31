@@ -534,6 +534,38 @@ fn rewrite(db_path: &std::path::Path) -> rusqlite::Result<()> {
     Ok(())
 }
 
+fn limit(conn: &Connection, age: chrono::Duration, max: u64) -> rusqlite::Result<u64> {
+    let size = || conn.path().and_then(|path| std::fs::metadata(path).ok()).map_or(0, |md| md.len());
+    // What is still in the log beside the database counts as well.
+    let checkpoint = || conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
+    checkpoint()?;
+    let was = size();
+    let number = |sql: &str| conn.query_row(sql, [], |row| row.get::<_, i64>(0));
+    if let Some(before) = Utc::now().checked_sub_signed(age) {
+        conn.execute(
+            "DELETE FROM traces WHERE started_at < ?1",
+            [before.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)],
+        )?;
+    }
+    let page = number("PRAGMA page_size")?;
+    let used = (number("PRAGMA page_count")? - number("PRAGMA freelist_count")?) * page;
+    let rows = number("SELECT COUNT(*) FROM traces")?;
+    if used as u64 > max && rows > 0 {
+        // Rows are about the same size, so this comes close. The next round does the rest.
+        let keep = (rows as f64 * max as f64 / used as f64 * 0.9) as i64;
+        conn.execute(
+            "DELETE FROM traces WHERE id NOT IN (SELECT id FROM traces ORDER BY started_at DESC LIMIT ?1)",
+            [keep],
+        )?;
+    }
+    let free = number("PRAGMA freelist_count")? * page;
+    if free > 1_000_000 && free * 4 > number("PRAGMA page_count")? * page {
+        conn.execute_batch("VACUUM")?;
+    }
+    checkpoint()?;
+    Ok(was.saturating_sub(size()))
+}
+
 #[derive(Clone)]
 pub struct TraceStore {
     conn: Arc<Mutex<Connection>>,
@@ -697,6 +729,20 @@ impl TraceStore {
         );
     }
 
+    /// Forget requests that are older than `age`, and the oldest ones while the file is larger than
+    /// `max` bytes. Returns the bytes that are free now.
+    pub fn limit(&self, age: chrono::Duration, max: u64) -> u64 {
+        // Right after the start, this can still be busy with the same file.
+        self.wait_for_cleanup();
+        let Ok(conn) = self.conn.lock() else {
+            return 0;
+        };
+        limit(&conn, age, max).unwrap_or_else(|err| {
+            tracing::warn!("could not shorten the request history: {err}");
+            0
+        })
+    }
+
     pub fn rename_session(&self, old_id: &str, new_id: &str) {
         let Ok(conn) = self.conn.lock() else {
             return;
@@ -846,6 +892,42 @@ mod tests {
         )
         .unwrap();
         conn
+    }
+
+    #[test]
+    fn stays_within_its_age_and_size() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = TraceStore::open(&OmniPaths::new(dir.path())).unwrap();
+        let day = |i: i64| (Utc::now() - chrono::Duration::hours(i)).to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        for i in 0..100 {
+            store.record(&RequestTrace {
+                id: format!("t{i}"),
+                started_at: day(i),
+                finished_at: None,
+                duration_ms: None,
+                direction: "turn".into(),
+                method: "session/prompt".into(),
+                session_id: None,
+                account_id: None,
+                plugin_id: None,
+                model: None,
+                status: "ok".into(),
+                stop_reason: None,
+                input_tokens: None,
+                output_tokens: None,
+                summary: String::new(),
+                error: None,
+                payload: json!("x".repeat(50_000)),
+            });
+        }
+        let freed = store.limit(chrono::Duration::hours(72), 50_000_000);
+        assert!(freed > 1_000_000, "{freed}");
+        assert_eq!(store.list(None, 500).len(), 72);
+        store.limit(chrono::Duration::hours(72), 2_000_000);
+        let left = store.list(None, 500);
+        assert!((30..40).contains(&left.len()), "{}", left.len());
+        assert_eq!(left[0].id, "t0");
+        assert!(std::fs::metadata(dir.path().join("traces.db")).unwrap().len() < 2_200_000);
     }
 
     #[test]

@@ -8,6 +8,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
@@ -24,7 +25,7 @@ use omni_plugin_sdk::{
 use omni_protocol::{
     AccountAuthReport, AccountDirParams, ActionScope, AuthLogoutParams, AuthMethodDescriptor,
     AuthMethodKind, AuthSlotStatus, AuthStartParams, AuthStatus, AuthStep, AuthSubmitParams,
-    BillingModel, FormField, FormFieldKind, LimitsGetResult, MeterState, ModelDescriptor,
+    BillingModel, DiscardSessionParams, FormField, FormFieldKind, LimitsGetResult, MeterState, ModelDescriptor,
     ModelsListResult, OAuthCallback, PlanInfo, PluginActionDescriptor, PluginHealth,
     PrepareSpawnParams, QuotaKind, QuotaMeter, QuotaScope, RpcError, RunActionParams,
     RunActionResult, SpawnSpec, SystemPromptMode,
@@ -1379,6 +1380,39 @@ impl PluginHandler for OpenCodePlugin {
             custom_model_hints,
             cache_ttl_secs: Some(if cli_empty { 15 } else { 180 }),
         })
+    }
+
+    /// OpenCode keeps all conversations in one database, so only it can delete one.
+    async fn discard_session(&self, params: DiscardSessionParams) -> Result<Value, RpcError> {
+        let bin = find_opencode().ok_or_else(|| RpcError::internal("opencode binary not found"))?;
+        let v2 = is_opencode_v2(&bin).await;
+        let env = isolated_env(&params.account_dir, &load_creds(&params.account_dir));
+        // Omni asks for the rest again if these ten seconds are not enough.
+        let until = Instant::now() + Duration::from_secs(10);
+        let (mut gone, mut discarded) = (Vec::new(), false);
+        for id in std::iter::once(&params.native_session_id).chain(&params.also) {
+            if id.starts_with('-') {
+                return Err(RpcError::invalid_params("not an OpenCode session ID"));
+            }
+            let mut cmd = Command::new(&bin);
+            cmd.args(["session", "delete", id]).envs(&env).stdin(Stdio::null()).kill_on_drop(true);
+            if v2 {
+                cmd.arg("--standalone");
+            }
+            let left = until.saturating_duration_since(Instant::now());
+            let Ok(Ok(out)) = tokio::time::timeout(left, cmd.output()).await else { break };
+            let said = [out.stdout, out.stderr].concat();
+            if out.status.success() {
+                discarded |= *id == params.native_session_id;
+            } else if !String::from_utf8_lossy(&said).contains("Session not found") {
+                continue;
+            }
+            gone.push(id);
+        }
+        if gone.is_empty() {
+            return Err(RpcError::internal("OpenCode could not delete the session"));
+        }
+        Ok(json!({ "discarded": discarded, "all": gone }))
     }
 
     async fn prepare_spawn(&self, params: PrepareSpawnParams) -> Result<SpawnSpec, RpcError> {

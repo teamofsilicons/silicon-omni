@@ -8,6 +8,7 @@ use serde_json::Value;
 
 use crate::event::{PlanEntry, ToolDiff, ToolKind, ToolLocation, ToolStatus, TurnUsage};
 use crate::session::{DeliveryMode, McpServerConfig, PermissionMode, SystemPromptConfig};
+use crate::storage::SessionStorageOptions;
 
 pub const ACP_PROTOCOL_VERSION: u32 = 1;
 
@@ -52,9 +53,16 @@ pub mod omni_method {
     pub const SESSIONS_FORK: &str = "_omni/sessions/fork";
     pub const SESSIONS_RENAME: &str = "_omni/sessions/rename";
     pub const SESSIONS_WARM: &str = "_omni/sessions/warm";
+    pub const SESSIONS_ARCHIVE: &str = "_omni/sessions/archive";
+    pub const SESSIONS_UNARCHIVE: &str = "_omni/sessions/unarchive";
+    pub const SESSIONS_STORAGE: &str = "_omni/sessions/storage";
     pub const SESSION_INJECT: &str = "_omni/session/inject";
     pub const TRACES_LIST: &str = "_omni/traces/list";
     pub const FS_LIST_DIRS: &str = "_omni/fs/list_dirs";
+    pub const STORAGE_GET: &str = "_omni/storage/get";
+    pub const STORAGE_SET: &str = "_omni/storage/set";
+    pub const STORAGE_APPLY: &str = "_omni/storage/apply";
+    pub const STORAGE_UNPACK: &str = "_omni/storage/unpack";
     pub const METRICS: &str = "_omni/metrics";
     pub const DAEMON_SLEEP: &str = "_omni/daemon/sleep";
     pub const ROUTING_GET: &str = "_omni/routing/get";
@@ -129,6 +137,9 @@ pub struct OmniSessionOptions {
     pub permission_mode: Option<PermissionMode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivery_mode: Option<DeliveryMode>,
+    /// How this session is stored: `profile`, `role` (`main`, `subagent`, `job`) and `pin`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub storage: Option<SessionStorageOptions>,
 }
 
 /// ACP `systemPrompt` field on `session/new` (supports either string or `{ mode, text }`).
